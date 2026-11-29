@@ -477,6 +477,7 @@ public final class OrdreMachines {
      */
     private static final class Allocation<T> {
         private final List<StockSource<T>> stock;
+        private final Map<PlanRetrait.Contenant, BitSet> contenants = new HashMap<>();
         private final Map<Integer, Composante> parSource = new HashMap<>();
         private final Map<Object, Composante> parOutil = new HashMap<>();
         private final Map<Regle<T>, BitSet> correspondances = new IdentityHashMap<>();
@@ -485,6 +486,11 @@ public final class OrdreMachines {
 
         Allocation(List<StockSource<T>> stock) {
             this.stock = List.copyOf(stock);
+            for (int i = 0; i < stock.size(); i++) {
+                var contenant = stock.get(i).stock().contenant();
+                if (contenant != null)
+                    contenants.computeIfAbsent(contenant, k -> new BitSet()).set(i);
+            }
         }
 
         Essai essayer(List<Regle<T>> regles, boolean direct, boolean retenues) {
@@ -502,6 +508,10 @@ public final class OrdreMachines {
                 demandes.merge(cle, demande, Allocation::partager);
             }
             var sources = union(demandes);
+            for (int i = sources.nextSetBit(0); i >= 0; i = sources.nextSetBit(i + 1)) {
+                var paire = contenants.get(stock.get(i).stock().contenant());
+                if (paire != null) sources.or(paire);
+            }
             var remplacees = new ArrayList<Composante>();
             if (retenues) {
                 // Les composantes retenues sont disjointes. L'index retrouve celles que cette
@@ -527,10 +537,12 @@ public final class OrdreMachines {
             var ressources = new ArrayList<PlanRetrait.Stock<Integer>>();
             for (int i = sources.nextSetBit(0); i >= 0; i = sources.nextSetBit(i + 1))
                 ressources.add(
-                        new PlanRetrait.Stock<>(
-                                i,
-                                stock.get(i).stock().quantite(),
-                                directe(stock.get(i).origine())));
+                        stock.get(i)
+                                .stock()
+                                .projeter(
+                                        i,
+                                        stock.get(i).stock().quantite(),
+                                        directe(stock.get(i).origine())));
             // Des besoins acceptant exactement les mêmes sources forment une seule capacité.
             // Cela évite un flot quadratique pour des centaines de recettes partageant un lingot.
             var quantites = new LinkedHashMap<BitSet, Quantite>();

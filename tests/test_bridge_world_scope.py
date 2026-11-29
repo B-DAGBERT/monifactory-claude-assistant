@@ -82,8 +82,11 @@ public class BridgeWorldScopeTest {
   String dim="minecraft:overworld";long time=System.currentTimeMillis();
   if(args[0].equals("legacy")){
    publish(view("legacy"),time);assert Pont.vue().get("title").getAsString().equals("legacy");
-   var request=json("{\"type\":\"question\"}");assert Pont.envoyerInventaire(request);
-   assert !read("inventaire_joueur.json").has("monde_actif");
+   context(a,s1,dim);IdentiteMonde.isole=false;
+   var request=json("{\"actif\":true}");assert Pont.envoyerInventaire(request);
+   assert read("inventaire_joueur.json").get("monde_actif").getAsString().equals(a);
+   assert read("inventaire_joueur.json").get("session_monde").getAsString().equals(s1);
+   assert read("inventaire_joueur.json").get("dimension_monde").getAsString().equals(dim);
    assert Pont.publierInventaireDetaille(List.of("ancien","fer x2"));assert Ecritures.attendre(5000);
    assert Files.readString(root.resolve("inventaire_details.txt")).equals("ancien"+FIN+"fer x2"+FIN);
    assert !Files.exists(root.resolve("mondes"));return;

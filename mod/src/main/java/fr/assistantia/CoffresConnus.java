@@ -35,10 +35,10 @@ import net.minecraftforge.fml.loading.FMLPaths;
  * Lecture seule des coffres connus : la mémoire du script client ({@code stockage.json}, coffres
  * ouverts par le joueur) et les relevés du serveur publiés par l'assistant ({@code
  * coffres_connus.json}, tiroirs et coffres jamais ouverts compris, jamais une copie du client).
- * Pour une même position, le relevé le plus récent gagne ; à date égale, celui du serveur. Donne
- * les totaux par objet et les blocs à interface connus. Les fichiers sont lus hors du thread de
- * rendu, seulement quand l’empreinte d’un fichier change ; les variantes NBT ne sont pas
- * distinguées, comme dans les mémoires elles-mêmes.
+ * Pour une même position, un masque serveur prime, puis le relevé le plus récent gagne. Donne les
+ * totaux par objet et les blocs à interface connus. Les fichiers sont lus hors du thread de rendu,
+ * seulement quand l’empreinte d’un fichier change ; les variantes NBT ne sont pas distinguées,
+ * comme dans les mémoires elles-mêmes.
  */
 public final class CoffresConnus {
     private static final Pattern MONDE = Pattern.compile("m1_[0-9a-f]{64}");
@@ -404,6 +404,7 @@ public final class CoffresConnus {
             boolean grand,
             List<Long> jumeau,
             boolean aliasStock,
+            boolean masque,
             boolean fusion) {}
 
     /** Analyse pure de la seule mémoire du client. */
@@ -420,6 +421,7 @@ public final class CoffresConnus {
         List<Releve> releves = new ArrayList<>();
         ajouter(memoire, false, parPosition, releves);
         ajouter(fusion, true, parPosition, releves);
+        parPosition.values().removeIf(Releve::masque);
         releves.addAll(sansJumeaux(new ArrayList<>(parPosition.values())));
         Map<String, Long> objets = new HashMap<>();
         List<Conteneur> conteneurs = new ArrayList<>();
@@ -472,8 +474,9 @@ public final class CoffresConnus {
         }
     }
 
-    /** Plus récent, ou de même date mais venant de la fusion de l'assistant. */
+    /** Un masque serveur reste valable jusqu'à une confirmation dans le fichier de fusion. */
     private static boolean prioritaire(Releve r, Releve autre) {
+        if (r.masque() != autre.masque()) return r.masque();
         return r.t() > autre.t() || r.t() == autre.t() && r.fusion() && !autre.fusion();
     }
 
@@ -493,11 +496,17 @@ public final class CoffresConnus {
                 entier(json, "t"),
                 chaine(json, "nom").startsWith("Large"),
                 complete && TYPES_COFFRES_DOUBLES.contains(bloc) ? jumeau(json, x, z) : null,
-                json.has("alias_stock")
-                        && json.get("alias_stock").isJsonPrimitive()
-                        && json.get("alias_stock").getAsJsonPrimitive().isBoolean()
-                        && json.get("alias_stock").getAsBoolean(),
+                drapeau(json, "alias_stock"),
+                fusion && drapeau(json, "lecture_masquee"),
                 fusion);
+    }
+
+    private static boolean drapeau(JsonObject json, String nom) {
+        var valeur = json.get(nom);
+        return valeur != null
+                && valeur.isJsonPrimitive()
+                && valeur.getAsJsonPrimitive().isBoolean()
+                && valeur.getAsBoolean();
     }
 
     /**

@@ -21,7 +21,7 @@ from monifactory_assistant.game.storage import (
     inventory_key,
     latest_remembered_containers,
 )
-from monifactory_assistant.game.world import _block_observation
+from monifactory_assistant.game.world import _block_observation, scan_read_masks
 from monifactory_assistant.game.world_scope import WorldScope
 
 VERSION = 1
@@ -488,7 +488,9 @@ class _Builder:
             schema_version=2,
         )
         value = {"block": record["bloc"], "name": record.get("nom", record["bloc"])}
-        if record.get("absent") is True:
+        if "lecture_masquee" in record:
+            kind = "masked"
+        elif record.get("absent") is True:
             kind = "absence"
             value["absence_scope"] = "authorized_survey"
             evidence = replace(evidence, completeness=Completeness.COMPLETE)
@@ -552,6 +554,7 @@ class _Builder:
         ):
             raise ValueError("Zone serveur invalide.")
         seen = set()
+        all_hidden, hidden = scan_read_masks(data, dimension, zone)
         for index, block in enumerate(blocks):
             normalized = _block_observation(
                 _plain(block), dimension, zone, proof.received_at_ms or 0
@@ -559,6 +562,8 @@ class _Builder:
             if normalized is None or normalized["cle"] in seen:
                 raise ValueError("Bloc serveur invalide ou répété.")
             seen.add(normalized["cle"])
+            if normalized["cle"] in hidden:
+                continue
             coords = tuple(normalized[key] for key in ("x", "y", "z"))
             value = {"block": normalized["bloc"]}
             if "jumeau" in normalized:
@@ -609,7 +614,13 @@ class _Builder:
             _observation(
                 "coverage",
                 "server",
-                {"complete_chunks": coverage, "zone": zone, "seen": tuple(sorted(seen))},
+                {
+                    "complete_chunks": coverage,
+                    "zone": zone,
+                    "seen": tuple(sorted(seen - hidden)),
+                    "hidden": tuple(sorted(hidden)),
+                    "all_hidden": all_hidden,
+                },
                 replace(proof, completeness=Completeness.PARTIAL),
             )
         )
@@ -850,23 +861,40 @@ def _merge(rows, limitations):
 def _covered_absences(rows):
     """Missing from a completed authorized survey; not proof a physical block was removed.
 
-    Locked/FTB-protected blocks may be omitted while their chunk is marked complete.
+    Preserve protected positions as unknown until a new authorized observation.
     """
     covered = {}
+    live = {}
+    memory_masks = {row.key for row in rows if row.kind == "masked"}
     for row in rows:
         proof = row.evidence[0]
         if row.kind != "coverage" or proof.freshness != Freshness.LIVE:
             continue
+        live[proof.dimension] = row
         for x, z in row.value["complete_chunks"]:
             key = proof.dimension, x, z
             previous = covered.get(key)
             if previous is None or _priority(row) > _priority(previous):
                 covered[key] = row
-    result = list(rows)
+    result = []
     for row in rows:
-        if row.kind not in {"storage", "machine", "block"} or row.position is None:
+        if row.kind == "masked":
+            continue
+        if row.kind not in {"storage", "machine", "block", "absence"} or row.position is None:
+            result.append(row)
             continue
         proof = row.evidence[0]
+        frame = live.get(proof.dimension)
+        if frame is not None and (
+            row.key in frame.value["hidden"]
+            or (frame.value["all_hidden"] and row.key not in frame.value["seen"])
+        ):
+            continue
+        if row.key in memory_masks and (frame is None or row.key not in frame.value["seen"]):
+            continue
+        result.append(row)
+        if row.kind == "absence":
+            continue
         coverage = covered.get((proof.dimension, row.position[0] // 16, row.position[2] // 16))
         if coverage is None or row.key in coverage.value["seen"]:
             continue

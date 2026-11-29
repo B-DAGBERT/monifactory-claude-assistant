@@ -478,7 +478,8 @@ public final class Pont {
 
     /** Export périodique : écrit entièrement sur le fil d'écriture, sans attendre le disque. */
     public static boolean envoyerInventaire(JsonObject inventaire) {
-        if (!annoterContexte(inventaire)) return false;
+        boolean inactif = inventaire.has("actif") && !inventaire.get("actif").getAsBoolean();
+        if (!annoterContexte(inventaire, contexteForge(), inactif)) return false;
         Ecritures.publier(
                 DOSSIER.resolve("inventaire_joueur.json"), Ecritures.json(inventaire, false));
         return true;

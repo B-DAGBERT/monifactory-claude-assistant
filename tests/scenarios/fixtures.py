@@ -98,9 +98,10 @@ public class RetraitCoffre {public static boolean busy;public static Map<String,
  public static List<net.minecraft.world.item.ItemStack> coffreOuvert(){
   if(locaux==null||CoffreTampon.ouvert.isEmpty())return List.of();
   return locaux.entrySet().stream().map(e->new net.minecraft.world.item.ItemStack(e.getKey(),e.getValue())).toList();}
- public static Plan planRessources(net.minecraft.world.inventory.AbstractContainerMenu menu,
+ public static Plan planRessourcesLiees(net.minecraft.world.inventory.AbstractContainerMenu menu,
  java.util.function.Function<List<PlanRetrait.Stock<String>>,List<PlanRetrait.Prise>> selectionner,
- java.util.function.Function<net.minecraft.world.item.ItemStack,RessourceCollecte> identifier){
+ java.util.function.Function<net.minecraft.world.item.ItemStack,RessourceCollecte> identifier,
+ java.util.function.Function<net.minecraft.world.item.ItemStack,RessourceCollecte> fluide){
  var piles=new ArrayList<net.minecraft.world.item.ItemStack>();
  if(locaux!=null)locaux.forEach((item,n)->piles.add(new net.minecraft.world.item.ItemStack(item,n)));
  else for(var c:Pont.liste(Pont.reply,"coffres"))
@@ -109,8 +110,10 @@ public class RetraitCoffre {public static boolean busy;public static Map<String,
  var ressources=new ArrayList<RessourceCollecte>();
  var stock=new ArrayList<PlanRetrait.Stock<String>>();
  for(var pile:piles){
-  var r=identifier.apply(pile);if(r==null)continue;
-  objets.add(pile);ressources.add(r);stock.add(new PlanRetrait.Stock<>(r.id(),r.quantite(pile.getCount()),false));
+  var r=identifier.apply(pile);var f=fluide.apply(pile);
+  for(var source:RessourceCollecte.stocks(r,f,pile.getCount(),false)){
+   objets.add(pile);ressources.add(source.liquide()?f:r);stock.add(source);
+  }
  }
  var result=new HashMap<String,Integer>();
  for(var p:selectionner.apply(stock))result.merge(objets.get(p.index()).item(),ressources.get(p.index()).contenants(p.quantite()),Integer::sum);

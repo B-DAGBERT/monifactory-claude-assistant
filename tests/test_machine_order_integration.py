@@ -113,6 +113,20 @@ public class OrderIntegrationTest {
  static void chest(String id,int n){var items=new JsonObject();items.addProperty(id,n);var source=new JsonObject();source.addProperty("id","coffre");source.add("items",items);var sources=new JsonArray();sources.add(source);var player=new JsonObject();player.addProperty("id","inventaire");var duplicate=new JsonObject();duplicate.addProperty(id,999);player.add("items",duplicate);sources.add(player);StockProduction.packet=new JsonObject();StockProduction.packet.add("sources",sources);}
  public static void main(String[] args){
   switch(args[0]){
+   case "machine_surplus_in_pockets" -> {
+    var pockets=mc.player.inventory.items;
+    var repeated=gt(item("test:tin",2),item("test:tin",1));
+    InventaireJoueur.bags=List.of(new ItemStack("test:tin",100));
+    assert OrdonnancementEmi.surplusDansLesPoches(repeated,68)==0:"backpack is not a direct source";
+    pockets.add(new ItemStack("test:tin",17));
+    assert OrdonnancementEmi.surplusDansLesPoches(repeated,68)==5:"one stack cannot pay twice";
+    assert OrdonnancementEmi.surplusDansLesPoches(repeated,3)==3:"current demand is a ceiling";
+    assert pockets.get(0).getCount()==17;
+    var tool=item("test:mold",1);tool.chance=0;
+    var cell=new ItemStack("test:cell",1);cell.fluid="test:water";cell.amount=1000;pockets.add(cell);
+    assert OrdonnancementEmi.surplusDansLesPoches(gt(item("test:tin",1),fluid("test:water",500),tool),68)==2;
+    assert cell.amount==1000:"read-only";
+   }
    case "pockets_and_conflict" -> {
     mc.player.inventory.items.add(new ItemStack("test:iron",4));var a=recipe(item("test:iron",3));var b=recipe(item("test:iron",3));
     var r=calculate(null,a,b);assert r.lignes().stream().filter(l->l.mode()==OrdreMachines.Mode.PRET).count()==1;
@@ -147,6 +161,22 @@ public class OrderIntegrationTest {
    }
    case "inventory_unknown" -> {
     mc.player.inventory.items.add(new ItemStack("test:iron",3));InventaireJoueur.synced=false;var a=recipe(item("test:iron",3));mode(calculate(null,a),a,OrdreMachines.Mode.INCONNU);assert StockProduction.reads==0;
+   }
+   case "fluid_after_tampon_collection" -> {
+    var screen=machine();var recipe=gt(fluid("test:water",1000));
+    var drum=new ItemStack("test:drum",1);drum.fluid="test:water";drum.amount=1000;
+    CoffreTampon.piles=List.of(drum);
+    EnvoiMachine.plan=new EnvoiMachine.Plan(false,"À collecter : eau");
+    var before=calculate(screen,recipe);
+    mode(before,recipe,OrdreMachines.Mode.PREPARER);
+    assert row(before,recipe).raison().contains(OrdreMachines.DU_TAMPON):row(before,recipe);
+    assert drum.amount==1000&&mc.player.inventory.items.isEmpty();
+    InventaireJoueur.bags=List.of(drum);CoffreTampon.piles=List.of();
+    mode(calculate(screen,recipe),recipe,OrdreMachines.Mode.PREPARER);
+    InventaireJoueur.bags=List.of();mc.player.inventory.items.add(drum);
+    EnvoiMachine.plan=new EnvoiMachine.Plan(true,"");
+    mode(calculate(screen,recipe),recipe,OrdreMachines.Mode.PRET);
+    assert drum.amount==1000&&drum.count==1;
    }
    case "fluid_units_and_no_double_container" -> {
     var cell=new ItemStack("test:cell",1);cell.fluid="test:water";cell.amount=1000;mc.player.inventory.items.add(cell);var water=recipe(fluid("test:water",1000));mode(calculate(null,water),water,OrdreMachines.Mode.PRET);
@@ -272,6 +302,7 @@ class MachineOrderIntegrationTests(unittest.TestCase):
                     "OrdreMachines",
                     "compat/emi/ComparaisonEmi",
                     "compat/emi/OrdonnancementEmi",
+                    "compat/emi/StockPersonnelEmi",
                 )
             )
             result = subprocess.run(
@@ -282,12 +313,14 @@ class MachineOrderIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             for case in (
+                "machine_surplus_in_pockets",
                 "pockets_and_conflict",
                 "bag_and_cursor",
                 "bag_exact_selected_recipe",
                 "chest_coherent_sources",
                 "inventory_unknown",
                 "fluid_units_and_no_double_container",
+                "fluid_after_tampon_collection",
                 "fluid_catalyst_no_double_container",
                 "native_preflight_and_circuit",
                 "machine_inputs_scoped_and_deduplicated",

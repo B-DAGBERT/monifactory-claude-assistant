@@ -26,6 +26,9 @@
 - Confirmer chaque dépôt dans les cases natives ou par la preuve d’un cycle correspondant.
   En cas d’interruption, relire les dépôts confirmés et envoyer seulement le complément.
   Une preuve incomplète laisse **Reprise à vérifier dans la machine**.
+- Après un envoi confirmé, la fenêtre de quantité ne s’ouvre que si les poches couvrent
+  un supplément et si le total atteint le seuil d’affichage. Pour un surplus déjà alimenté
+  par un stockage externe, utiliser **En cours de craft**.
 - Une sortie attendue reste une réservation. Le clic, la baisse dans la case de sortie cliquée
   et le gain de la même variante dans les poches ou au curseur prouvent le retrait. Un Échap
   immédiat et une synchronisation du sac en retard laissent la confirmation se terminer en
@@ -44,6 +47,8 @@
   lorsqu’`InventaireJoueur` remplace sa liste. Une liste modifiable passe toujours par la
   comparaison complète.
 
+Un liquide disponible dans un fût du tampon relevé déclenche « À prendre dans le coffre tampon ». Le panneau vérifie à nouveau les poches et la machine avant de proposer Envoyer.
+
 ## Tests à lancer
 
 Depuis la racine du dépôt, dans l’environnement de développement avec JDK 17.
@@ -56,7 +61,9 @@ python -m unittest tests.test_craft_proof_cost
 
 `PanneauMachineClicTest`, exécuté par `test_machine_inputs.py`, rejoue le passage d’une image
 de la recette A à un panneau préparé pour B. Il vérifie le refus si A a disparu et l’envoi d’A
-à la quantité recalculée si elle est encore nécessaire. Les menus du contrat sont simulés.
+à la quantité recalculée si elle est encore nécessaire. Il vérifie aussi un besoin de 100
+avec 32 fabrications envoyées sans dialogue, et un envoi de 64 avec 5 fabrications supplémentaires
+couvertes dans les poches. Les menus du contrat sont simulés.
 
 `test_envoyer_respecte_les_variantes_nbt_des_branches_et_des_cases` vérifie les deux entrées
 de machine et les poches avant et après les clics simulés. Une recette exigeant A et B bloque

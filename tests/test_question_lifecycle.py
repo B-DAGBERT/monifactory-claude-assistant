@@ -562,11 +562,57 @@ class QuestionLifecycleTests(TestCase):
         self.assertEqual(app.question_scope, original)
         app.conversation.ask.assert_not_called()
 
+    def test_voice_key_keeps_press_identity_in_both_modes_and_off_world(self):
+        app = self.app
+        for isolated in (True, False):
+            for change in ("stay", "new_world", "outside", "join"):
+                with self.subTest(isolated=isolated, change=change):
+                    marker = app.bridge.dir / "isolation_mondes.json"
+                    if not isolated:
+                        marker.unlink(missing_ok=True)
+                    app.busy = app.talk_key_held = False
+                    self.thread.reset_mock()
+                    app.events = Queue()
+                    app.recorder = SimpleNamespace(
+                        stream=None, stop=Mock(return_value=[0.5] * 16000)
+                    )
+                    app.recorder.start = lambda: setattr(app.recorder, "stream", object())
+
+                    def stop():
+                        app.recorder.stream = None
+                        return [0.5] * 16000
+
+                    app.recorder.stop.side_effect = stop
+                    app.safe_screenshot = Mock(return_value=None)
+                    self.enter_world()
+                    if change in {"outside", "join"}:
+                        (app.bridge.dir / "identite_monde.json").unlink()
+                        (app.bridge.dir / "etat.json").unlink()
+                        app.bridge.last_state = None
+                        app.bridge.state()
+                    original = app.world_action_scope()
+                    with patch(
+                        "monifactory_assistant.application.conversation.keyboard"
+                    ) as keyboard:
+                        keyboard.is_pressed.return_value = False
+                        app.talk_key_down(None)
+                    if change in {"new_world", "join"}:
+                        self.enter_world(WORLD_B, SESSION_B)
+                    app.talk_key_up(None)
+                    app.poll()
+                    if change in {"stay", "outside"}:
+                        self.thread.assert_called_once()
+                        self.assertEqual(app.question_action_scope, original)
+                    else:
+                        self.thread.assert_not_called()
+                        self.assertFalse(app.busy)
+
     def test_voice_reads_live_observations_after_transcription(self):
         app = self.app
         original = self.enter_world()
         audio, shot = [0.5] * 16_000, Path("/tmp/capture-lot5.jpg")
         app.talk_cancelled, app.recording_scope, app.shot = False, original, shot
+        app.recording_action_scope = original
         app.recorder = SimpleNamespace(stream=None, stop=Mock(return_value=audio))
 
         def transcribe(samples):

@@ -71,12 +71,33 @@ public final class CoffresConnusFusionTest {
         newestObservationWinsPerPosition();
         equalDatePrefersAssistantFile();
         newerEmptyObservationHidesOldContent();
+        serverMaskOverridesCachedClientUntilAnAuthorizedObservation();
         knownHalvesUseTheLatestObservation();
         machinesAreTheUnionOfBothFiles();
         missingSecondFileKeepsLegacyReading();
         filesAreReadMergedAndKeptWhenUnreadable(Files.createDirectory(Path.of(args[0], "coffres")));
         planCountsOnlyNearbyChestsOfTheSameDimension();
         System.out.println("PASS fusion coffres connus");
+    }
+
+    static void serverMaskOverridesCachedClientUntilAnAuthorizedObservation() {
+        String client =
+                fichier(
+                        "",
+                        c("minecraft:barrel", "Barrel", 3, 0, 20, o("test:private", 7)),
+                        c("minecraft:barrel", "Barrel", 5, 0, 20, o("test:allowed", 2)));
+        String masque =
+                c("minecraft:barrel", null, 3, 0, 10, "")
+                        .replace("'objets'", "'lecture_masquee':true,'objets'");
+        String autorise = c("minecraft:barrel", null, 3, 0, 30, o("test:private", 9));
+        verifier(objets(client, null).get("test:private") == 7L, "mémoire client seule");
+        verifier(
+                objets(client, fichier("", masque)).equals(Map.of("test:allowed", 2L)),
+                "un cache client plus récent ne lève pas un masque");
+        verifier(
+                objets(client, fichier("", autorise))
+                        .equals(Map.of("test:private", 9L, "test:allowed", 2L)),
+                "le relevé autorisé restaure les quantités");
     }
 
     /**
@@ -373,6 +394,13 @@ public final class CoffresConnusFusionTest {
                 client.objets().equals(Map.of("minecraft:sand", 2L)),
                 "client only: " + client.objets());
         verifier(client.revision() > vide.revision(), "revision after a change");
+
+        var masque = c("minecraft:barrel", null, 0, 0, 5, "");
+        ecrire(fusion, fichier("", masque.replace("'objets'", "'lecture_masquee':true,'objets'")));
+        CoffresConnus.lire(dossier, CoffresConnus.etat());
+        var protege = CoffresConnus.etat();
+        verifier(protege.memoire().equals(client.memoire()), "fichier client inchangé");
+        verifier(protege.objets().isEmpty(), "le masque invalide les quantités du cache Java");
 
         ecrire(
                 fusion,

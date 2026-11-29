@@ -38,11 +38,11 @@ public final class PersonalEmiStockTest {
                         objetAttendu("test:reservoir", 4, multiples.getTag().copy()),
                         fluideAttendu("b", 250, 1_000),
                         objetAttendu("test:reservoir", 3, plafond.getTag().copy()),
-                        fluideAttendu("c", 400_000, 1_000_000));
+                        fluideAttendu("c", 400_000, 1_200_000));
         var recette = AnalyseRecette.stockEmi();
         var machines = MachinesEmi.inventaire();
-        assert recette.equals(attendu) : recette;
-        assert machines.equals(attendu) : machines;
+        assert sansIdentites(recette).equals(attendu) : recette;
+        assert sansIdentites(machines).equals(attendu) : machines;
         assert FluidUtil.lectures == 10 : FluidUtil.lectures;
         for (int i = 0; i < piles.size(); i++) {
             assert ItemStack.matches(piles.get(i), avant.get(i)) : "pile source modifiée " + i;
@@ -52,12 +52,12 @@ public final class PersonalEmiStockTest {
         var tampon = new Stock<>(new EmiStack("test:tampon", null, 2, false), 2, true);
         recette.addAll(List.of(coffre, tampon));
         assert recette.subList(attendu.size(), recette.size()).equals(List.of(coffre, tampon));
-        assert AnalyseRecette.stockEmi().equals(attendu) : "stock Recette partagé";
+        assert sansIdentites(AnalyseRecette.stockEmi()).equals(attendu) : "stock Recette partagé";
         try {
             machines.add(coffre);
             throw new AssertionError("stock Machines modifiable");
         } catch (UnsupportedOperationException attenduPourMachines) {
-            assert machines.equals(attendu);
+            assert sansIdentites(machines).equals(attendu);
         }
     }
 
@@ -104,6 +104,12 @@ public final class PersonalEmiStockTest {
         assert reprise != stockPoches && reprise.equals(stockPoches);
         assert MachinesEmi.inventaire() == reprise;
         assert FluidUtil.lectures == 6 : FluidUtil.lectures;
+    }
+
+    private static List<Stock<EmiStack>> sansIdentites(List<Stock<EmiStack>> stocks) {
+        return stocks.stream()
+                .map(s -> new Stock<>(s.objet(), s.quantite(), s.inventaire()))
+                .toList();
     }
 
     private static ItemStack contenant(int nombre, String variante, int volume) {

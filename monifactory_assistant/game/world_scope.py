@@ -39,6 +39,22 @@ class WorldScope:
     def accepts(self, data):
         return isinstance(data, dict) and all(data.get(k) == v for k, v in self.fields().items())
 
+    @classmethod
+    def from_frame(cls, data):
+        world, session, dimension = (
+            data.get("monde_actif"),
+            data.get("session_monde"),
+            data.get("dimension_monde"),
+        )
+        if (
+            matches(_WORLD_ID, world)
+            and matches(_SESSION_ID, session)
+            and matches(_DIMENSION, dimension)
+            and dimension == data.get("dimension")
+        ):
+            return cls(world, session, dimension)
+        return None
+
 
 def installation_id(python_root, game_data):
     roots = {

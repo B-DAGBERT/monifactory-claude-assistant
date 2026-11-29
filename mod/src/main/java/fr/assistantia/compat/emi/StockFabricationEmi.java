@@ -154,9 +154,9 @@ record StockFabricationEmi(
     }
 
     static List<PlanRetrait.Stock<EmiStack>> tampons(List<ItemStack> tampon, boolean sansRetrait) {
-        return tampon.stream()
-                .map(p -> new PlanRetrait.Stock<>(EmiStack.of(p), p.getCount(), sansRetrait))
-                .toList();
+        var stocks = new ArrayList<PlanRetrait.Stock<EmiStack>>();
+        for (var pile : tampon) StockPersonnelEmi.ajouter(stocks, pile, sansRetrait);
+        return List.copyOf(stocks);
     }
 
     /** Le terminal agrège ses bus de stockage. Conserver seulement l'excédent ME par variante. */

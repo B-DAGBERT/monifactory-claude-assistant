@@ -322,7 +322,7 @@ public final class FilonMemoire {
             if (trouves() == 0)
                 return scanEnAttente()
                         ? "Scan en attente · rien trouvé encore"
-                        : "Pas encore scanné";
+                        : scanComplet ? "Aucun minerai détecté" : "Pas encore scanné";
             return presents
                     + " restants sur "
                     + trouves()

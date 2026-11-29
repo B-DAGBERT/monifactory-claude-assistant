@@ -251,14 +251,22 @@ def _published_place(entry):
 def known_chests(observations):
     """Relevés du serveur (drawers, coffres jamais ouverts…) publiés pour l'onglet Recette du mod.
 
-    Seulement ceux du serveur : le mod lit lui-même la mémoire du client (stockage.json) et garde,
+    Le mod lit lui-même la mémoire du client (stockage.json) et garde,
     par position, l'observation la plus récente. Recopier ici les coffres du client garderait un
     coffre que le client a oublié (cassé, « oublie ce coffre ») tant que l'assistant ne republie pas.
     Les relevés vides (coffre vidé, bloc disparu) sont publiés : plus récents qu'un ancien contenu
     mémorisé par le client au même endroit, ils le masquent. Les deux moitiés d'un double coffre vu
     par le serveur portent le même inventaire : la seconde est publiée vide, à la même date.
+    Une décision de masquage est publiée sans quantité, même pour une position connue du seul client.
     """
-    raw = [o for o in observations if isinstance(o, dict) and o.get("etat") is None]
+    raw = []
+    for o in observations:
+        if not isinstance(o, dict) or o.get("etat") is not None:
+            continue
+        if "lecture_masquee" in o:
+            o = {**o, "objets": []}
+            o.pop("jumeau", None)
+        raw.append(o)
     containers, seen, stocks = [], set(), set()
     for chest, stock in grouped_containers(raw):
         place = _published_place(chest)
@@ -276,6 +284,8 @@ def known_chests(observations):
         if isinstance(name, str) and name:
             entry["nom"] = name
         entry.update(place)
+        if "lecture_masquee" in chest:
+            entry["lecture_masquee"] = True
         if chest_twin(chest, here) is not None:
             entry["jumeau"] = chest["jumeau"]
         entry["objets"] = [] if absorbed else [{"item": item, "n": n} for item, n in counts]
@@ -288,7 +298,10 @@ def known_chests(observations):
         for place in (
             _published_place(m)
             for m in observations
-            if isinstance(m, dict) and m.get("etat") is not None and not m.get("absent")
+            if isinstance(m, dict)
+            and m.get("etat") is not None
+            and not m.get("absent")
+            and "lecture_masquee" not in m
         )
         if place is not None
     ]
@@ -388,7 +401,7 @@ class StorageMonitor:
     def __init__(self):
         self.client = self.storage = Storage([])
         self.path = self.stamp = None
-        self.server_blocks = self.merged_client = None
+        self.server_blocks = self.merged_client = self.client_read_mask = None
 
     def refresh(self, bridge, world):
         path = (
@@ -399,7 +412,7 @@ class StorageMonitor:
         if path != self.path:
             self.client = self.storage = Storage([])
             self.path, self.stamp = path, None
-            self.server_blocks = self.merged_client = None
+            self.server_blocks = self.merged_client = self.client_read_mask = None
         if path is None:
             return self.storage
         try:
@@ -410,7 +423,15 @@ class StorageMonitor:
                     self.client, self.stamp = client, stamp
         except OSError:
             pass  # Garder le dernier relevé complet et réessayer au prochain cycle.
-        if world.blocks is not self.server_blocks or self.client is not self.merged_client:
+        mask = getattr(world, "client_read_mask", None)
+        if (
+            world.blocks is not self.server_blocks
+            or self.client is not self.merged_client
+            or mask != self.client_read_mask
+        ):
+            if mask is not None:
+                world.protect_client_observations(self.client)
             self.storage = world.merged(self.client) if world.blocks else self.client
             self.server_blocks, self.merged_client = world.blocks, self.client
+            self.client_read_mask = mask
         return self.storage

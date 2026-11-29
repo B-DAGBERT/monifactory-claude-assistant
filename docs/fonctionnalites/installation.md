@@ -18,6 +18,11 @@ Après l’installation du couple JAR/script, le lanceur verrouille la référen
 
 Si Git refuse une bascule sous le verrou de `HEAD` après avoir copié l’autre branche dans l’index, la relance hors ligne reconnaît l’arbre exact d’une branche locale. Elle termine le passage à la révision installée sous le verrou de `main` et vérifie les fichiers suivis, l’index et le reçu. Une modification en conflit ou un index d’origine inconnue suspend la reprise. Les fichiers non suivis sans conflit sont conservés.
 
+Le démarrage Python initialise le dossier d’échange et lit la version du script installé.
+Seul l’installateur écrit le JAR, le script client et leur reçu. Un démarrage pendant un
+report conserve les trois fichiers, y compris si le dépôt local a déjà avancé. La première
+installation et la reprise passent par la même transaction.
+
 ## Tests à lancer
 
 ```sh

@@ -103,6 +103,9 @@ public class BackpackContainer {
 class BackpackInventoryTests(unittest.TestCase):
     def setUp(self):
         self.state = {
+            "monde_actif": "m1_" + "a" * 64,
+            "session_monde": "1" * 32,
+            "dimension_monde": "minecraft:overworld",
             "t": 100000,
             "joueur": "Damien",
             "dimension": "minecraft:overworld",

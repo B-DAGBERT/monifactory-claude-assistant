@@ -40,6 +40,8 @@
 - Après Échap, confirmer uniquement le dernier déplacement déjà envoyé en vérifiant la case
   source et la destination dans les poches. Le reste du transfert s’arrête.
 
+Le volume porté, y compris en backpack activé, et le volume du tampon relevé couvrent le besoin avant le coffre ordinaire. Une pile affectée comme objet conserve son contenu.
+
 ## Tests à lancer
 
 Depuis la racine du dépôt, dans l’environnement de développement avec JDK 17.

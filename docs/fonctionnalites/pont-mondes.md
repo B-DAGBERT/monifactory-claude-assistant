@@ -17,6 +17,11 @@
 - Une reprise d’écriture de `monde_memoire.json` conserve le chemin de la partition d’origine. Elle passe par la mémoire du monde et le contrôleur de jeu. La publication de `coffres_connus.json` utilise la portée active du pont. [Persistance de la mémoire du monde](base.md#règles-à-préserver)
 - Si le script client change, vérifier le numéro de script et la compatibilité avec le JAR. Respecter les permissions de stockage du serveur et le fonctionnement client seul.
 
+Le relevé Forge `inventaire_joueur.json` porte le monde, la session et la dimension
+dans les deux modes du pont. Python remplace l’inventaire de la trame KubeJS seulement si les
+identités correspondent. Une trame ancienne sans identité conserve l’inventaire KubeJS.
+`test_world_routing` rejoue la reconnexion avec le même joueur et la même dimension.
+
 ## Tests à lancer
 
 ```sh

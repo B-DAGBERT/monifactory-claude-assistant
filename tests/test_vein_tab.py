@@ -299,6 +299,24 @@ public class VeinTabTest {
    String tout=String.join("|",GuiGraphics.textes);
    assert tout.contains("scanne pour confirmer")&&!tout.contains("presque épuisé"):"zone partielle à confirmer : "+tout;
    assert exact(h,"Épuisé").genre()==Theme.Genre.NORMAL&&exact(h,"Scanner").genre()==Theme.Genre.PRINCIPAL:"Scanner proposé, pas Épuisé";
+  }else if(c.equals("vide")){
+   m=Filons.memoire=new FilonMemoire();
+   m.gisement("vide",new FilonMemoire.Position("minecraft:overworld",-39,127,632),
+       "gtceu:copper_tin_vein","Copper Tin Vein",Set.of("gtceu:cassiterite_ore"),false);
+   var f=m.filon("vide");
+   f.volume=VolumeFilon.veine(-39,127,632,52);
+   Filons.positionActuelle=new FilonMemoire.Position("minecraft:overworld",-39,1,632);
+   var h=new Hote();mc.screen=h;h.init(mc,960,540);var g=new GuiGraphics();
+   h.onglet.render(g,10,36,940,502,0,0);
+   assert h.onglet.cliquer(48,position("Copper Tin Vein")[1]+2,0);
+   GuiGraphics.textes.clear();h.onglet.render(g,10,36,940,502,0,0);
+   assert String.join("|",GuiGraphics.textes).contains("Pas encore scanné");
+   f.scanComplet=true;f.scanTotal=f.scanFait=148877;f.revision++;
+   GuiGraphics.textes.clear();h.onglet.render(g,10,36,940,502,0,0);
+   String tout=String.join("|",GuiGraphics.textes);
+   assert tout.contains("Aucun minerai détecté")&&!tout.contains("Pas encore scanné"):tout;
+   assert tout.contains("Scan Y 101–153 · toi Y 1"):tout;
+   assert exact(h,"Scanner").active&&!exact(h,"Afficher").active:"rescan possible, aucun contour";
   }else if(c.equals("persistance")){
    int x=10,y=36,l=300,b=202;var g=new GuiGraphics();
    var h=new Hote();mc.screen=h;h.init(mc,320,240);h.onglet.render(g,x,y,l,b,0,0);
@@ -418,6 +436,9 @@ class VeinTabTests(unittest.TestCase):
 
     def test_partial_zone_asks_for_a_scan_instead_of_exhausted(self):
         self.run_case("confirmer")
+
+    def test_empty_completed_scan_shows_the_scanned_altitude(self):
+        self.run_case("vide")
 
     def test_scroll_kept_across_init_and_no_tooltip_for_hidden_rows(self):
         self.run_case("persistance")

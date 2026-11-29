@@ -546,7 +546,9 @@ public final class OngletFilons {
                     visibleIci
                             ? "Masquer ce filon."
                             : f.restants() == 0
-                                    ? "Sélectionne ce filon puis scanne-le pour repérer ses minerais."
+                                    ? f.scanComplet() && f.trouves() == 0
+                                            ? "Aucun minerai détecté dans ce volume."
+                                            : "Sélectionne ce filon puis scanne-le pour repérer ses minerais."
                                     : "Choisir les minerais à surligner. Portée : "
                                             + StyleFilons.RAYON
                                             + " blocs, "
@@ -601,7 +603,7 @@ public final class OngletFilons {
                     + f.avancementScan()
                     + " %"
                     + (f.trouves() > 0 ? " · " + Theme.nombre(f.trouves()) + " trouvés" : "");
-        if (f.trouves() == 0) return debut + "à scanner";
+        if (f.trouves() == 0) return debut + (f.scanComplet() ? "aucun minerai" : "à scanner");
         return debut
                 + Theme.nombre(f.restants())
                 + "/"
@@ -646,7 +648,7 @@ public final class OngletFilons {
             compte =
                     Filons.scanDuFilon(f.id)
                             ? "Scan en cours : aucun minerai trouvé pour l'instant."
-                            : "Pas encore scanné : Scanner parcourt tout le volume du filon.";
+                            : f.quantite();
             couleur = Theme.TEXTE_SECONDAIRE;
         } else {
             compte =
@@ -684,6 +686,15 @@ public final class OngletFilons {
             } else if (Filons.scanDuFilon(f.id)) {
                 ligne = Filons.etatScan(f);
                 c3 = Filons.scanEnAttente(f.id) ? Theme.JAUNE : Theme.VERT;
+            } else if (f.volume != null
+                    && (position.y() < f.volume.bordMinY() || position.y() > f.volume.bordMaxY())) {
+                ligne =
+                        "Scan Y "
+                                + f.volume.bordMinY()
+                                + "–"
+                                + f.volume.bordMaxY()
+                                + " · toi Y "
+                                + position.y();
             } else
                 ligne =
                         "X "

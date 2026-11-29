@@ -25,6 +25,7 @@ def compiler_panneau(dossier, doublure_suivi):
             "public static void choisirSac(",
             "public static String contexteSelection(",
             "private static Object actif(",
+            "private static void envoyee(",
         )
     )
     # Le scénario pilote les opérations amont et garde le vrai lecteur d'instantané EMI.
@@ -54,9 +55,6 @@ def compiler_panneau(dossier, doublure_suivi):
     static void preparer() { actualiserInterface(); }
     private static void retenirEntrees(GregTechMachines.Interface ui) {}
     private static void retenirPoste(GregTechMachines.Interface ui, EmiRecipe recette) {}
-    private static void envoyee(EmiRecipe r, int n, int demande, BlockPos pos, Screen parent) {
-        lots.ajouter(r, n, pos);
-    }
     """
     imports = """
 import dev.emi.emi.api.recipe.EmiRecipe;
@@ -89,6 +87,11 @@ def doublures_panneau(stubs):
     vue = corps((EMI / "PanneauMachineEmi.java").read_text(encoding="utf-8"), "record Vue(")
     return {
         **stubs,
+        "net.minecraft.client.Minecraft": stubs["net.minecraft.client.Minecraft"].replace(
+            "public static class ClientConnection {",
+            "public void setScreen(net.minecraft.client.gui.screens.Screen s) { screen = s; }\n"
+            "public static class ClientConnection {",
+        ),
         "net.minecraft.client.gui.screens.Screen": "public class Screen {}",
         "net.minecraft.client.gui.screens.inventory.AbstractContainerScreen": stubs[
             "net.minecraft.client.gui.screens.inventory.AbstractContainerScreen"
@@ -180,6 +183,8 @@ import fr.assistantia.OrdreMachines;
 import fr.assistantia.PlanMachines;
 import java.util.List;
 final class OrdonnancementEmi {
+    static int surplus;
+    static int surplusDansLesPoches(EmiRecipe recette, int maximum) { return Math.min(surplus, maximum); }
     static OrdreMachines.Resultat<EmiRecipe> calculer(
             InstantaneArbreEmi vue, List<PlanMachines.Operation<EmiRecipe>> operations, Object ecran) {
         return new OrdreMachines.Resultat<>(operations.stream()
@@ -204,8 +209,15 @@ final class ReglageCircuitMachine {
 """,
         "fr.assistantia.compat.emi.DeclarerFabricationEcran": """
 import dev.emi.emi.api.recipe.EmiRecipe;
-final class DeclarerFabricationEcran {
+import net.minecraft.client.gui.screens.Screen;
+final class DeclarerFabricationEcran extends Screen {
     static EmiRecipe ouverte;
+    final int envoyes, limite;
+    DeclarerFabricationEcran(Screen parent, EmiRecipe recette, int envoyes, int limite, int lot) {
+        this.envoyes = envoyes;
+        this.limite = limite;
+    }
+    static boolean demandeQuantite(EmiRecipe recette, int fois) { return fois >= 64; }
     static void ouvrir(Object ecran, EmiRecipe recette) { ouverte = recette; }
 }
 """,

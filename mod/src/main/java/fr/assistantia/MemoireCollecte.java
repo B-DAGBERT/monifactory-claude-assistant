@@ -121,11 +121,11 @@ public final class MemoireCollecte {
     }
 
     private List<PlanRetrait.Stock<String>> stocksPlanifies() {
-        return stocksPlanifies(Map.of(), Map.of());
+        return stocksPlanifies(Map.of(), Map.of(), false);
     }
 
     private List<PlanRetrait.Stock<String>> stocksPlanifies(
-            Map<String, Integer> portes, Map<String, Integer> tampons) {
+            Map<String, Integer> portes, Map<String, Integer> tampons, boolean stockDetaille) {
         var credits = new LinkedHashMap<>(observes);
         // Un objet rangé dans un tampon a pu être déjà observé dans les poches. Seule
         // la partie qui dépasse les poches actuelles peut recouvrir ce stock physique.
@@ -139,6 +139,8 @@ public final class MemoireCollecte {
         outilsMachines.forEach((id, n) -> credits.merge(id, n, Math::max));
         if (arbre != null && !reserves.isEmpty())
             deduireReservations(arbre, credits, new LinkedHashSet<>());
+        if (stockDetaille)
+            portes.forEach((id, n) -> credits.computeIfPresent(id, (cle, q) -> Math.max(0, q - n)));
         reserves.forEach(
                 (id, n) ->
                         credits.merge(id, n, (a, b) -> (int) Math.min(1_000_000L, (long) a + b)));
@@ -262,7 +264,15 @@ public final class MemoireCollecte {
             List<PlanRetrait.Stock<String>> coffres,
             int nombreTampons,
             Map<String, Integer> portes) {
-        var stocks = prevoirAvecTampons(coffres.subList(0, nombreTampons), portes);
+        return dansCoffres(coffres, nombreTampons, portes, List.of());
+    }
+
+    List<PlanRetrait.Prise> dansCoffres(
+            List<PlanRetrait.Stock<String>> coffres,
+            int nombreTampons,
+            Map<String, Integer> portes,
+            List<PlanRetrait.Stock<String>> physiques) {
+        var stocks = prevoirAvecTampons(coffres.subList(0, nombreTampons), portes, physiques);
         int offset = stocks.size();
         int finPrioritaire = nombreTampons == 0 ? 0 : offset + nombreTampons;
         stocks.addAll(coffres);
@@ -284,15 +294,12 @@ public final class MemoireCollecte {
             if (i >= 0 && i < coffres.size()) retenus.merge(i, prise.quantite(), Integer::sum);
         }
         if (!reserves.isEmpty()) {
-            List<PlanRetrait.Stock<String>> disponibles = new ArrayList<>();
-            for (int i = 0; i < coffres.size(); i++) {
-                var stock = coffres.get(i);
-                disponibles.add(
-                        new PlanRetrait.Stock<>(
-                                stock.objet(),
-                                Math.max(0, stock.quantite() - retenus.getOrDefault(i, 0)),
-                                stock.inventaire()));
-            }
+            var disponibles = new ArrayList<>(coffres);
+            PlanRetrait.debiter(
+                    disponibles,
+                    java.util.stream.IntStream.range(0, coffres.size())
+                            .mapToObj(i -> retenus.getOrDefault(i, 0))
+                            .toList());
             var resultats =
                     reserves.entrySet().stream()
                             .map(
@@ -309,21 +316,27 @@ public final class MemoireCollecte {
     }
 
     private ArrayList<PlanRetrait.Stock<String>> prevoirAvecTampons(
-            List<PlanRetrait.Stock<String>> piles, Map<String, Integer> portes) {
+            List<PlanRetrait.Stock<String>> piles,
+            Map<String, Integer> portes,
+            List<PlanRetrait.Stock<String>> physiques) {
         Map<String, Integer> tampons = new LinkedHashMap<>();
         for (var stock : piles)
             tampons.merge(
                     stock.objet(),
                     stock.quantite(),
                     (a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
-        return new ArrayList<>(stocksPlanifies(portes, tampons));
+        var stocks = new ArrayList<>(physiques);
+        stocks.addAll(stocksPlanifies(portes, tampons, !physiques.isEmpty()));
+        return stocks;
     }
 
     /** Les tampons couvrent d'abord les besoins, sans devenir des coffres ordinaires à chercher. */
     Set<String> manquantsApresTampons(
-            List<PlanRetrait.Stock<String>> tampons, Map<String, Integer> portes) {
-        if (arbre == null || tampons.isEmpty()) return restants;
-        var stocks = prevoirAvecTampons(tampons, portes);
+            List<PlanRetrait.Stock<String>> tampons,
+            Map<String, Integer> portes,
+            List<PlanRetrait.Stock<String>> physiques) {
+        if (arbre == null || (tampons.isEmpty() && physiques.isEmpty())) return restants;
+        var stocks = prevoirAvecTampons(tampons, portes, physiques);
         stocks.addAll(tampons);
         return manquantsArbre(stocks);
     }

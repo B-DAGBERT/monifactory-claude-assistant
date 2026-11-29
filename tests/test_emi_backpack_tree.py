@@ -206,6 +206,7 @@ def compiler_contrats(directory):
             "mod/src/main/java/fr/assistantia/compat/emi/PlisFabricationEmi.java",
             "mod/src/main/java/fr/assistantia/compat/emi/InventaireArbreEmi.java",
             "mod/src/main/java/fr/assistantia/compat/emi/StockFabricationEmi.java",
+            "mod/src/main/java/fr/assistantia/compat/emi/StockPersonnelEmi.java",
             "mod/src/main/java/fr/assistantia/compat/emi/MoulesDisponibles.java",
             "tests/java/fr/assistantia/compat/emi/PlisFabricationEmiTest.java",
             "tests/java/fr/assistantia/compat/emi/ParcoursStockTest.java",
@@ -259,6 +260,24 @@ class EmiBackpackTreeTests(unittest.TestCase):
                 timeout=30,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_fut_dans_tampon_preserve_le_volume_et_le_quota_me(self):
+        with tempfile.TemporaryDirectory() as directory:
+            java = compiler_contrats(directory)
+            result = subprocess.run(
+                [
+                    java,
+                    "-ea",
+                    "-cp",
+                    directory,
+                    "fr.assistantia.compat.emi.ParcoursStockTest",
+                    "fluides-tampon",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_variantes_nbt_dans_emi_et_les_entrees_du_terminal(self):
         with tempfile.TemporaryDirectory() as directory:

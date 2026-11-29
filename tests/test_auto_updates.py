@@ -136,6 +136,65 @@ class AutomaticUpdateTests(unittest.TestCase):
         self.assertEqual(self.jar.read_text(), "old jar")
         self.assertEqual(self.script.read_text(), "old script")
 
+    def launch_assistant(self):
+        from monifactory_assistant import app, startup
+        from monifactory_assistant.game import bridge
+
+        launches = []
+        with (
+            patch("sys.argv", ["assistant_mc.py"]),
+            patch.object(startup, "SingleInstance") as lock,
+            patch.object(app, "supervise", side_effect=lambda **kw: launches.append(app.App())),
+            patch.object(app, "MINECRAFT_DIR", self.instance),
+            patch.object(bridge, "HERE", self.client),
+            patch.object(app, "HERE", self.client),
+            patch.object(app.tk, "Tk"),
+            patch.object(app, "Recorder", return_value=Mock(available=False)),
+            patch.object(app, "Speaker"),
+            patch.object(app, "DiscussionViewer"),
+            patch.object(app, "keyboard"),
+            patch.object(app, "threading", Mock()),
+            patch.object(app.App, "load_places"),
+            patch.object(app.App, "show_overlay"),
+            patch.object(app, "log"),
+            patch.object(app, "load_json", return_value={}),
+            patch(
+                "monifactory_assistant.commands.auto_update.check_at_startup",
+                side_effect=self.updater.check,
+            ),
+        ):
+            lock.return_value.__enter__.return_value = True
+            startup.main()
+        return launches
+
+    def test_startup_keeps_pending_pair_even_after_local_checkout_advances(self):
+        self.git("pull", "--ff-only", cwd=self.client)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.client), self.target)
+        receipt = self.updater.receipt.read_bytes()
+        self.updater.game_running.return_value = True
+        self.assertEqual(len(self.launch_assistant()), 1)
+        self.assertEqual(self.jar.read_text(), "old jar")
+        self.assertEqual(self.script.read_text(), "old script")
+        self.assertEqual(self.updater.receipt.read_bytes(), receipt)
+        self.assertTrue(self.updater.installed(self.updater.payload(self.old)))
+        self.updater.game_running.return_value = False
+        self.assertEqual(len(self.launch_assistant()), 1)
+        self.assertEqual(self.jar.read_text(), "new jar")
+        self.assertEqual(self.script.read_text(), "new script")
+        self.assertTrue(self.updater.installed(self.updater.payload(self.target)))
+
+    def test_startup_first_install_writes_pair_and_receipt_together(self):
+        for file in (self.jar, self.script, self.updater.receipt):
+            file.unlink()
+        self.updater.game_running.return_value = True
+        self.assertEqual(len(self.launch_assistant()), 1)
+        self.assertTrue(
+            all(not file.exists() for file in (self.jar, self.script, self.updater.receipt))
+        )
+        self.updater.game_running.return_value = False
+        self.assertEqual(len(self.launch_assistant()), 1)
+        self.assertTrue(self.updater.installed(self.updater.payload(self.target)))
+
     def test_closed_game_builds_installs_and_preserves_personal_data(self):
         self.assertEqual(self.updater.check()["state"], "updated")
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.client), self.target)
@@ -448,13 +507,13 @@ class AutomaticUpdateTests(unittest.TestCase):
             patch.object(self.updater, "remember_install", side_effect=Interruption),
             self.assertRaises(Interruption),
         ):
-            self.updater.check()
+            self.launch_assistant()
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.client), self.target)
         self.assertTrue(setup.pending_path(self.client).exists())
         # Disc persistence at the interruption boundary may still carry one old member.
         self.script.write_text("old script")
         self.remote.rename(self.remote.with_name("unavailable.git"))
-        self.assertEqual(self.updater.check()["state"], "offline")
+        self.assertEqual(len(self.launch_assistant()), 1)
         self.assertEqual(self.jar.read_text(), "new jar")
         self.assertEqual(self.script.read_text(), "new script")
         self.assertTrue(self.updater.installed(self.updater.payload(self.target)))

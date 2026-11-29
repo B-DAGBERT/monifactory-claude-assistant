@@ -7,7 +7,7 @@
 // - les listes internes de Java refusent les appels : liste() les copie dans une ArrayList ;
 // - pas de let/const dans un bloc à l'intérieur d'une fonction fléchée : utiliser des fonctions normales.
 
-const VERSION_SERVEUR = 4
+const VERSION_SERVEUR = 5
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -25,6 +25,7 @@ let prochainEnvoi = 0
 const presents = Object.create(null) // nom du joueur -> dernier signal et échéance de scan
 const erreursServeur = []
 let ftbChunks = null
+let proprietaireGregTech = null
 
 function noterErreurServeur(ou, e) {
   const msg = (ou + ' : ' + e).slice(0, 256)
@@ -96,7 +97,7 @@ function autorisationScan(joueur, level) {
       }
     }
     let api = ftbChunks.api.api()
-    if (!api.isManagerLoaded()) return () => false
+    if (!api.isManagerLoaded()) return null
     let manager = api.getManager()
     if (ftbChunks.config.DISABLE_PROTECTION.get() == true) return () => true
     let zoneNonRevendiqueeProtegee = ftbChunks.config.noWilderness(joueur)
@@ -106,15 +107,58 @@ function autorisationScan(joueur, level) {
         if (zoneNonRevendiqueeProtegee && manager.getChunk(new ftbChunks.ChunkDimPos(level, pos)) == null) {
           return false
         }
-        return manager.shouldPreventInteraction(joueur, ftbChunks.main, pos, ftbChunks.interaction, null) === false
+        let interdit = manager.shouldPreventInteraction(joueur, ftbChunks.main, pos, ftbChunks.interaction, null)
+        return interdit === true ? false : interdit === false ? true : null
       } catch (e) {
         noterErreurServeur('droits FTB Chunks', e)
-        return false
+        return null
       }
     }
   } catch (e) {
     noterErreurServeur('droits FTB Chunks', e)
-    return () => false
+    return null
+  }
+}
+
+function droitMonde(joueur, level, pos) {
+  try {
+    let droit = typeof level.mayInteract == 'function'
+      ? level.mayInteract(joueur, pos) : level.m_7966_(joueur, pos)
+    return droit === true ? true : droit === false ? false : null
+  } catch (e) {
+    noterErreurServeur('droits du monde', e)
+    return null
+  }
+}
+
+function droitMachine(joueur, machine) {
+  try {
+    if (proprietaireGregTech == null) {
+      proprietaireGregTech = Java.loadClass('com.gregtechceu.gtceu.common.machine.owner.MachineOwner')
+    }
+    let droit = proprietaireGregTech.canOpenOwnerMachine(joueur, machine)
+    return droit === true ? true : droit === false ? false : null
+  } catch (e) {
+    noterErreurServeur('droits GregTech', e)
+    return null
+  }
+}
+
+function masquerBloc(pos, couverture, droit) {
+  if (droit == null) couverture.complet = false
+  if (couverture.masques == null) return
+  try {
+    let p = [
+      Number(typeof pos.getX == 'function' ? pos.getX() : pos.m_123341_()),
+      Number(typeof pos.getY == 'function' ? pos.getY() : pos.m_123342_()),
+      Number(typeof pos.getZ == 'function' ? pos.getZ() : pos.m_123343_())
+    ]
+    if (!p.every(Number.isSafeInteger)) throw new Error('Position de lecture invalide')
+    couverture.masques.push(p)
+  } catch (e) {
+    couverture.complet = false
+    couverture.droitsIndisponibles = true
+    noterErreurServeur('position protégée', e)
   }
 }
 
@@ -130,7 +174,10 @@ function stockageLisible(bloc, info, level, couverture, autorise) {
   const id = info.b
   if (STOCKS_LIES.test(id)) return false
   const vanilla = id.startsWith('minecraft:')
-  if (vanilla && verrouilleOuButin(bloc)) return false
+  if (vanilla && verrouilleOuButin(bloc)) {
+    masquerBloc(bloc.pos, couverture, false)
+    return false
+  }
   if (!COFFRES_DOUBLES.test(id)) return true
 
   const proprietes = bloc.properties
@@ -150,7 +197,16 @@ function stockageLisible(bloc, info, level, couverture, autorise) {
     couverture.complet = false
     return false
   }
-  if (!autorise(pos) || str(autre.id) !== id || (vanilla && verrouilleOuButin(autre))) return false
+  const droit = autorise(pos)
+  if (droit !== true) {
+    masquerBloc(bloc.pos, couverture, droit)
+    return false
+  }
+  if (str(autre.id) !== id) return false
+  if (vanilla && verrouilleOuButin(autre)) {
+    masquerBloc(bloc.pos, couverture, false)
+    return false
+  }
   if (str(autre.properties.get('facing')) !== directions[facing]
       || str(autre.properties.get('type')) !== (type === 'left' ? 'right' : 'left')) return false
   info.jumeau = [Number(autre.x), Number(autre.z)]
@@ -222,16 +278,32 @@ function etatMachine(mm) {
   return m
 }
 
-function decrireBloc(level, pos, couverture, autorise) {
-  if (!autorise(pos)) return null
+function decrireBloc(level, pos, couverture, autorise, joueur) {
+  const droit = autorise(pos)
+  if (droit !== true) {
+    masquerBloc(pos, couverture, droit)
+    return null
+  }
   const bloc = level.getBlock(pos)
   const id = str(bloc.id)
   if (IGNORES.test(id)) return null
   const info = { p: [Number(bloc.x), Number(bloc.y), Number(bloc.z)], b: id }
   if (!stockageLisible(bloc, info, level, couverture, autorise)) return null
   let mm = null
-  try { mm = bloc.entity.metaMachine } catch (e) { /* pas une machine GregTech */ }
+  try {
+    let entite = bloc.entity
+    if (entite != null) mm = entite.metaMachine
+  } catch (e) {
+    masquerBloc(pos, couverture, null)
+    noterErreurServeur('identité GregTech ' + id, e)
+    return null
+  }
   if (mm != null) {
+    let acces = droitMachine(joueur, mm)
+    if (acces !== true) {
+      masquerBloc(pos, couverture, acces)
+      return null
+    }
     try { info.m = etatMachine(mm) } catch (e) {
       couverture.complet = false
       noterErreurServeur('machine ' + id, e)
@@ -257,10 +329,16 @@ function scannerPour(p, connectes) {
   if (source == null) return
   const px = p.getX(), pz = p.getZ()
   const cx = Math.floor(px / 16), cz = Math.floor(pz / 16)
-  const autorise = autorisationScan(p, level)
+  const ftb = autorisationScan(p, level)
+  const autorise = function (pos) {
+    let monde = droitMonde(p, level, pos)
+    return monde === true ? ftb(pos) : monde
+  }
+  let droitsIndisponibles = ftb == null
+  let masques = []
   let blocs = []
   const couverts = {}
-  for (let dx = -RAYON_CHUNKS; dx <= RAYON_CHUNKS; dx++) {
+  if (ftb != null) for (let dx = -RAYON_CHUNKS; dx <= RAYON_CHUNKS; dx++) {
     for (let dz = -RAYON_CHUNKS; dz <= RAYON_CHUNKS; dz++) {
       let x = cx + dx, z = cz + dz
       let positions
@@ -269,10 +347,10 @@ function scannerPour(p, connectes) {
         continue
       }
       if (positions == null) continue
-      let couverture = { complet: true }
+      let couverture = { complet: true, masques: masques }
       for (let i = 0; i < positions.length; i++) {
         try {
-          let info = decrireBloc(level, positions[i], couverture, autorise)
+          let info = decrireBloc(level, positions[i], couverture, autorise, p)
           if (info == null) continue
           if (!info.p.every(Number.isSafeInteger)
               || Math.floor(info.p[0] / 16) !== x || Math.floor(info.p[2] / 16) !== z) {
@@ -285,6 +363,7 @@ function scannerPour(p, connectes) {
           noterErreurServeur('bloc', e)
         }
       }
+      if (couverture.droitsIndisponibles) droitsIndisponibles = true
       if (couverture.complet) couverts[x + ',' + z] = [x, z]
     }
   }
@@ -302,9 +381,16 @@ function scannerPour(p, connectes) {
       v: VERSION_SERVEUR, t: Date.now(), dimension: str(level.dimension),
       zone: [cx - RAYON_CHUNKS, cz - RAYON_CHUNKS, cx + RAYON_CHUNKS, cz + RAYON_CHUNKS],
       blocs: blocs, joueurs: joueurs, erreurs: erreursServeur,
-      chunks_complets: Object.keys(couverts).map(k => couverts[k])
+      chunks_complets: Object.keys(couverts).map(k => couverts[k]),
+      blocs_masques: masques, droits_indisponibles: droitsIndisponibles
     })
     if (dansLimite(json)) break
+    if (masques.length > 0) {
+      droitsIndisponibles = true
+      masques = []
+      Object.keys(couverts).forEach(k => delete couverts[k])
+      continue
+    }
     if (blocs.length === 0) {
       if (joueurs.length === 0) return
       joueurs.length = Math.floor(joueurs.length / 2)

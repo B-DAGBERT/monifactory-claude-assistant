@@ -196,7 +196,7 @@ contrôle léger préserve les ouvertures manuelles faites dans l’arbre. Le te
 l’index d’ingrédients lorsqu’il est disponible et valide les variantes avec la comparaison EMI.
 Au clic, le terminal revient à la lecture complète du stock.
 
-Le fichier `inventaire_joueur.json` exporte une vue complète ; `game/inventory.py` la substitue au relevé KubeJS seulement si elle est synchronisée, récente et correspond au joueur et à la dimension. Ne jamais ajouter ces quantités à un autre relevé : cela compterait deux fois les poches. `InventaireJoueur` compare les cases à chaque tick sans copie, réécrit le fichier seulement à un changement (au plus deux fois par seconde) et confirme un relevé inchangé toutes les 2 s ; Python le juge récent pendant 5 s.
+Le fichier `inventaire_joueur.json` exporte une vue complète ; `game/inventory.py` la substitue au relevé KubeJS seulement si elle est synchronisée, récente et correspond au joueur, à la dimension, au monde et à la session. Ne jamais ajouter ces quantités à un autre relevé : cela compterait deux fois les poches. `InventaireJoueur` compare les cases à chaque tick sans copie, réécrit le fichier seulement à un changement (au plus deux fois par seconde) et confirme un relevé inchangé toutes les 2 s ; Python le juge récent pendant 5 s.
 
 `test_backpack_inventory.py` rejoue la lecture native, Curios, les grosses piles, les sacs imbriqués, les déplacements, les réponses retardées, le retrait d’un sac et le remplacement des relevés Python. Les transferts restent limités aux cases du menu natif ; les tests ne prétendent pas simuler un serveur Minecraft complet.
 

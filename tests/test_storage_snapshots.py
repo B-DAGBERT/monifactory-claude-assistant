@@ -12,12 +12,120 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from monifactory_assistant.application.game import GameController
 from monifactory_assistant.game.emi_search import RecipeChestSearch, chest_search, recipe_chest_view
 from monifactory_assistant.game.storage import Storage, StorageMonitor, known_chests
 from monifactory_assistant.game.world import World
+from monifactory_assistant.settings import SETTINGS
+from monifactory_assistant.ui.views import build_mod_view
 
 
 class StorageSnapshotTests(unittest.TestCase):
+    def test_client_only_chest_follows_server_read_permissions_in_base_and_exports(self):
+        dimension = "test:world"
+        key = f"{dimension}|3|64|0"
+        frame = {"dimension": dimension, "zone": [0, 0, 0, 0]}
+        chest = {
+            "cle": key,
+            "v": 2,
+            "bloc": "minecraft:barrel",
+            "nom": "Barrel",
+            "dimension": dimension,
+            "x": 3,
+            "y": 64,
+            "z": 0,
+            "t": 1000,
+            "objets": [{"item": "test:private", "n": 7}],
+        }
+        witness = {
+            **chest,
+            "cle": f"{dimension}|5|64|0",
+            "x": 5,
+            "objets": [{"item": "test:allowed", "n": 2}],
+        }
+        unrelated = {"p": [9, 64, 0], "b": "test:machine", "m": {"s": "IDLE"}}
+        confirmed = {"p": [3, 64, 0], "b": chest["bloc"], "o": [["test:private", 9]]}
+
+        for flags in ({"blocs_masques": [[3, 64, 0]]}, {"droits_indisponibles": True}):
+            allowed = witness
+            if "droits_indisponibles" in flags:
+                allowed = {**witness, "dimension": "test:other", "cle": "test:other|5|64|0"}
+            for seed in ([], [unrelated]):
+                with (
+                    self.subTest(flags=flags, server_memory=bool(seed)),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    root = Path(directory)
+                    path = root / "stockage.json"
+                    path.write_text(json.dumps({"conteneurs": [chest, allowed]}))
+                    read = Mock(side_effect=lambda name: json.loads((root / name).read_text()))
+                    world = World(root / "monde_memoire.json")
+                    monitor = StorageMonitor()
+                    app = GameController()
+                    app.bridge = SimpleNamespace(
+                        dir=root,
+                        data_path=lambda name: root / name,
+                        read=read,
+                        script_outdated=lambda _: False,
+                        publish_text=lambda name, text: (root / name).write_text(text) > 0,
+                    )
+                    app.world = world
+                    app.game = None
+                    app.visible = app.busy = False
+                    app.status = ""
+                    app.guide = app.message = app.info = app.search = None
+                    app.settings = {name: default for name, (_, _, default) in SETTINGS.items()}
+                    app.history = []
+
+                    def refresh():
+                        app.storage = monitor.refresh(app.bridge, world)
+                        app.publish_known_chests(world)
+                        return build_mod_view(app, have={}, now=1)["ecran"]["coffres"]
+
+                    def exported():
+                        return {
+                            c["x"]: c
+                            for c in json.loads((root / "coffres_connus.json").read_text())[
+                                "conteneurs"
+                            ]
+                        }
+
+                    self.assertTrue(world.update({**frame, "t": 1500, "blocs": seed}))
+                    self.assertEqual(len(world.blocks), len(seed))
+                    self.assertEqual(refresh(), 2)
+                    self.assertEqual(exported(), {})
+
+                    self.assertTrue(world.update({**frame, "t": 2000, "blocs": [], **flags}))
+                    self.assertEqual(refresh(), 1)
+                    self.assertEqual(app.storage.totals(), {"test:allowed": 2})
+                    masked = next(c for c in app.storage.raw if c["cle"] == key)
+                    self.assertEqual(masked["t"], 1000)
+                    self.assertFalse(masked.get("absent"))
+                    self.assertEqual(masked["objets"], [])
+                    self.assertEqual(exported()[3]["objets"], [])
+                    self.assertTrue(exported()[3]["lecture_masquee"])
+                    self.assertNotIn("test:private", app.storage.as_text())
+
+                    partial = {**frame, "blocs": []}
+                    self.assertTrue(world.update({**partial, "t": 2500}))
+                    self.assertEqual(refresh(), 1)
+                    self.assertEqual(next(c for c in app.storage.raw if c["cle"] == key)["t"], 1000)
+                    self.assertTrue(world.update({**frame, "t": 3000, "blocs": [confirmed]}))
+                    self.assertEqual(refresh(), 2)
+                    self.assertEqual(app.storage.totals(), {"test:private": 9, "test:allowed": 2})
+                    self.assertEqual(exported()[3]["objets"], [{"item": "test:private", "n": 9}])
+                    self.assertNotIn("lecture_masquee", exported()[3])
+
+                    self.assertTrue(world.update({**partial, "t": 3500}))
+                    self.assertEqual(refresh(), 2)
+                    self.assertTrue(
+                        world.update({**partial, "t": 4000, "chunks_complets": [[0, 0]]})
+                    )
+                    self.assertEqual(refresh(), 1)
+                    self.assertTrue(next(c for c in app.storage.raw if c["cle"] == key)["absent"])
+                    self.assertEqual(exported()[3]["objets"], [])
+                    self.assertEqual(read.call_count, 1)
+
     def test_partial_write_keeps_previous_stock_and_atomic_replacement_is_seen(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "stockage.json"
@@ -349,7 +457,7 @@ class StorageSnapshotTests(unittest.TestCase):
         const frames = [];
         const level = {
             dimension: 'test:world', isLoaded: x => !(x === 16 && stage === 1),
-            getChunkSource: () => ({getChunkNow: (cx, cz) => {
+            mayInteract: () => true, getChunkSource: () => ({getChunkNow: (cx, cz) => {
                 if (cz !== 0 || cx !== 0 && cx !== 1 || cx === 1 && stage === 1) return null;
                 return {getBlockEntitiesPos: () => Object.keys(blocks).map(Number).filter(
                     x => Math.floor(x / 16) === cx && (stage < 3 || x < 15)
@@ -451,7 +559,7 @@ class StorageSnapshotTests(unittest.TestCase):
         var envois = [];
         var niveau = {
             dimension: 'test:world',
-            getChunkSource: () => ({getChunkNow: () => null})
+            mayInteract: () => true, getChunkSource: () => ({getChunkNow: () => null})
         };
         function joueur(nom) {
             return {
@@ -497,6 +605,7 @@ class StorageSnapshotTests(unittest.TestCase):
                 if (hand !== main || protection !== politique || entity !== null) {
                     throw Error('mauvais appel FTB Chunks');
                 }
+                pos = Number(pos);
                 bloquees.push(pos);
                 return player.getName().getString() !== 'membre' && [1, 16, 18].includes(pos);
             }
@@ -529,9 +638,12 @@ class StorageSnapshotTests(unittest.TestCase):
         var lectures = {};
         var recuperations = {};
         var chests = {};
+        function position(x) {
+            return {getX: () => x, getY: () => 64, getZ: () => 0, valueOf: () => x};
+        }
         function coffre(x, id, type, tags) {
             var bloc = {
-                x: x, y: 64, z: 0, pos: x, id: id,
+                x: x, y: 64, z: 0, pos: position(x), id: id,
                 properties: {get: key => key === 'type' ? type : 'north'},
                 entityData: {
                     m_128461_: key => tags[key] || '',
@@ -573,14 +685,14 @@ class StorageSnapshotTests(unittest.TestCase):
 
         var niveau = {
             dimension: 'test:world',
-            getChunkSource: () => ({getChunkNow: function (x, z) {
+            mayInteract: () => true, getChunkSource: () => ({getChunkNow: function (x, z) {
                 if (z !== 0 || (x !== 0 && x !== 1)) return null;
                 return {getBlockEntitiesPos: () => Object.keys(chests).map(Number).filter(
                     pos => Math.floor(pos / 16) === x
-                )};
+                ).map(position)};
             }}),
-            getBlock: function (x) { recuperations[audience].push(x); return chests[x]; },
-            m_46749_: x => x !== 16 || audience !== 'voisin_decharge'
+            getBlock: function (x) { recuperations[audience].push(Number(x)); return chests[Number(x)]; },
+            m_46749_: x => Number(x) !== 16 || audience !== 'voisin_decharge'
         };
         var trames = {};
         function scanner(nom, joueur) {
@@ -599,6 +711,10 @@ class StorageSnapshotTests(unittest.TestCase):
         managerDisponible = false;
         scanner('ftb_arret', 'membre');
         managerDisponible = true;
+        scanner('ftb_retour', 'membre');
+        delete chests[8];
+        scanner('coffre_retire', 'membre');
+        coffre(8, 'functionalstorage:oak_1', 'single', {});
         zoneNonRevendiquee = true;
         bloquees = [];
         scanner('zone_protegee', 'externe');
@@ -621,6 +737,8 @@ class StorageSnapshotTests(unittest.TestCase):
             "membre": {0, 1, 8, 9, 15, 16, 17, 18},
             "voisin_decharge": {0, 1, 8, 9, 16, 17, 18},
             "ftb_arret": set(),
+            "ftb_retour": {0, 1, 8, 9, 15, 16, 17, 18},
+            "coffre_retire": {0, 1, 9, 15, 16, 17, 18},
             "zone_protegee": set(),
             "ftb_erreur": set(),
             "sans_ftb": {0, 1, 8, 9, 15, 16, 17, 18},
@@ -632,7 +750,11 @@ class StorageSnapshotTests(unittest.TestCase):
                 self.assertEqual(set(result["lectures"][player]), allowed)
                 self.assertEqual(
                     frame["chunks_complets"],
-                    [[1, 0]] if player == "voisin_decharge" else [[0, 0], [1, 0]],
+                    []
+                    if player in {"ftb_arret", "ftb_erreur"}
+                    else [[1, 0]]
+                    if player == "voisin_decharge"
+                    else [[0, 0], [1, 0]],
                 )
         self.assertTrue({1, 16, 18}.isdisjoint(result["recuperations"]["externe"]))
         self.assertEqual(result["recuperations"]["ftb_erreur"], [])
@@ -645,6 +767,111 @@ class StorageSnapshotTests(unittest.TestCase):
             self.assertTrue(world.update(old))
             self.assertTrue(world.update(new))
         self.assertEqual({chest["x"] for chest in world.containers()}, expected["externe"])
+
+        for step, label in enumerate(("membre", "ftb_arret", "ftb_retour", "coffre_retire"), 3):
+            self.assertTrue(world.update({**result["trames"][label], "t": step * 1000}))
+            self.assertEqual(len(world.containers()), (6, 0, 6, 5)[step - 3])
+            if label == "ftb_arret":
+                observed = [b for b in world.blocks.values() if "lecture_masquee" in b]
+                self.assertEqual(len(observed), 8)
+                self.assertTrue(all(b["t"] == 3000 and b["objets"] for b in observed))
+        self.assertTrue(world.blocks["test:world|8|64|0"]["absent"])
+
+    def test_rights_outage_preserves_eight_observations_and_reinstates_six_containers(self):
+        # A denied position and a temporarily unverifiable survey are distinct from absence.
+        seed = self.scan_chest_frames()[0]
+        blocks = [b for b in seed["blocs"] if b["p"][0] in {0, 1, 3, 4, 15, 16}]
+        # Two extra observations form another double chest inside the first chunk.
+        blocks.extend(
+            {**blocks[0], "p": [x, 64, 0], "jumeau": [other, 0]}
+            for x, other in ((12, 13), (13, 12))
+        )
+        seed = {**seed, "blocs": blocks, "t": 1000}
+        world = World(enabled=False)
+        self.assertTrue(world.update(seed))
+        self.assertEqual((len(world.blocks), len(world.containers())), (8, 6))
+        self.assertTrue(
+            world.update(
+                {
+                    **seed,
+                    "t": 2000,
+                    "blocs": [],
+                    "chunks_complets": [],
+                    "droits_indisponibles": True,
+                }
+            )
+        )
+        self.assertFalse(world.containers())
+        self.assertEqual(len(world.blocks), 8)
+        self.assertTrue(
+            all(
+                b["t"] == 1000 and b["objets"] and not b.get("absent")
+                for b in world.blocks.values()
+            )
+        )
+        self.assertTrue(
+            all(not b["objets"] for b in known_chests(world.blocks.values())["conteneurs"])
+        )
+        self.assertTrue(world.update({**seed, "t": 3000}))
+        self.assertEqual(len(world.containers()), 6)
+        without = [b for b in blocks if b["p"][0] != 3]
+        self.assertTrue(
+            world.update({**seed, "blocs": without, "t": 4000, "blocs_masques": [[3, 64, 0]]})
+        )
+        withheld = world.blocks["test:world|3|64|0"]
+        self.assertEqual(withheld["t"], 3000)
+        self.assertFalse(withheld.get("absent"))
+        self.assertEqual(len(world.containers()), 5)
+        self.assertTrue(world.update({**seed, "blocs": without, "t": 5000}))
+        self.assertTrue(world.blocks["test:world|3|64|0"]["absent"])
+
+    def test_gregtech_permissions_gate_both_machine_readers(self):
+        frames = self.run_server_script(
+            """
+        var Java = {loadClass: name => name === 'java.util.ArrayList' ? function () {} : {
+            canOpenOwnerMachine: () => {
+                if (mode === 'indisponible') throw Error('décision indisponible');
+                return mode === 'autorise';
+            }
+        }};
+        var Platform = {isLoaded: () => false};
+        var NetworkEvents = {dataReceived: () => {}}, ServerEvents = {tick: () => {}};
+            """,
+            """
+        var mode, lectures;
+        var pos = {getX: () => 1, getY: () => 64, getZ: () => 0};
+        var machine = {isFormed: () => { lectures.push('etat'); return true; }};
+        var block = {id: 'gtceu:lv_bender', entity: {metaMachine: machine}, pos: pos,
+            x: 1, y: 64, z: 0, get inventory() { lectures.push('inventaire'); return null; }};
+        var level = {
+            dimension: 'test:world', mayInteract: () => mode !== 'monde',
+            getChunkSource: () => ({getChunkNow: (x, z) => x || z ? null : {
+                getBlockEntitiesPos: () => [pos]
+            }}),
+            getBlock: () => block
+        };
+        var resultat = {};
+        ['autorise', 'refuse', 'indisponible', 'monde'].forEach(etape => {
+            mode = etape; lectures = [];
+            scannerPour({level: level, getName: () => ({getString: () => 'test'}),
+                getX: () => 0, getZ: () => 0, sendData: (_, data) => {
+                    resultat[etape] = [JSON.parse(data.p0), lectures];
+                }
+            }, []);
+        });
+        console.log(JSON.stringify(resultat));
+            """,
+        )
+        world = World(enabled=False)
+        for i, (label, (frame, reads)) in enumerate(frames.items(), 1):
+            with self.subTest(label=label):
+                self.assertEqual(reads, ["etat", "inventaire"] if label == "autorise" else [])
+                self.assertEqual(
+                    frame["chunks_complets"], [] if label == "indisponible" else [[0, 0]]
+                )
+                self.assertTrue(world.update({**frame, "t": i * 1000}))
+                self.assertEqual(len(world.machines()), int(label == "autorise"))
+                self.assertEqual(world.blocks["test:world|1|64|0"]["t"], 1000)
 
     def test_server_truncation_invalidates_only_affected_chunks(self):
         node = shutil.which("node")
@@ -667,7 +894,7 @@ class StorageSnapshotTests(unittest.TestCase):
             sendData: (_, data) => console.log(data.p0),
             level: {
                 dimension: 'test:world',
-                getChunkSource: () => ({
+                mayInteract: () => true, getChunkSource: () => ({
                     getChunkNow: (x, z) => {
                         if (z === 1 && x === 0) return {getBlockEntitiesPos: () => []};
                         if (z !== 0 || x < 0 || x > 1) return null;
@@ -730,7 +957,7 @@ class StorageSnapshotTests(unittest.TestCase):
             level: {
                 dimension: 'test:world',
                 getChunk: () => { charges++; throw Error('chargement forcé'); },
-                m_7726_: () => ({m_7131_: (x, z) => chunks[x + ',' + z]}),
+                m_7966_: () => true, m_7726_: () => ({m_7131_: (x, z) => chunks[x + ',' + z]}),
                 getBlock: x => ({x: x, y: 64, z: 0, id: 'test:chest', inventory: invs[x]})
             }
         };
@@ -862,7 +1089,7 @@ class StorageSnapshotTests(unittest.TestCase):
             },
             level: {
                 dimension: 'test:world',
-                getChunkSource: () => ({getChunkNow: (x, z) =>
+                mayInteract: () => true, getChunkSource: () => ({getChunkNow: (x, z) =>
                     x === 0 && z === 0 ? {getBlockEntitiesPos: () => [0]} : null}),
                 getBlock: () => ({x: 0, y: 64, z: 0, id: 'test:chest',
                     inventory: {getSlots: () => 1, getStackInSlot: () => ({

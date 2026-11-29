@@ -91,6 +91,10 @@ public final class ParcoursStockTest {
             fluidesMe();
             return;
         }
+        if (args.length == 1 && args[0].equals("fluides-tampon")) {
+            fluidesTampon();
+            return;
+        }
         var arbreNatif = arbreNatif();
         CoffresArbreEmi.arbre = arbreNatif;
         var stockTerminal = TerminalMe.class.getDeclaredField("stock");
@@ -412,6 +416,103 @@ public final class ParcoursStockTest {
         var inventaire = InventaireArbreEmi.completer(new EmiPlayerInventory(List.of()));
         assert inventaire.inventory.values().stream()
                 .anyMatch(p -> p.getKey().equals(eau) && p.getAmount() == 900);
+    }
+
+    private static void fluidesTampon() throws ReflectiveOperationException {
+        var eau = new net.minecraft.world.level.material.Fluid("test:water");
+        var fluide = EmiStack.of(eau, null, 1);
+        var besoin = new PlisFabricationEmiTest.Node("", 1000);
+        besoin.ingredient = fluide;
+        var racine = new PlisFabricationEmiTest.Node(PLAQUE, 1, besoin);
+        var arbre = new PlisFabricationEmiTest.Tree(racine);
+        CoffresArbreEmi.arbre = arbre;
+        var natif = new EmiPlayerInventory(List.of());
+        var me = List.of(new PlanRetrait.Stock<>(fluide, 1000, false));
+
+        for (int volume : List.of(1000, 375)) {
+            var fut = futEau(volume);
+            for (String source : List.of("poches", "sac", "tampon")) {
+                boolean tampon = source.equals("tampon");
+                CoffreTampon.piles = tampon ? List.of(fut) : List.of();
+                InventaireJoueur.piles = tampon ? List.of() : List.of(fut);
+                InventaireJoueur.base = source.equals("poches") ? List.of(fut) : List.of();
+                var vu = InventaireArbreEmi.completerArbre(natif);
+                assert quantite(vu, "test:water") == volume : "EMI : " + source;
+                if (source.equals("sac")) {
+                    SacsFabrication.actif = false;
+                    assert quantite(InventaireArbreEmi.completerArbre(natif), "test:water") == 0;
+                    SacsFabrication.actif = true;
+                }
+                // AE2 expose également le fût comme objet par le bus du tampon.
+                var objetMe =
+                        tampon
+                                ? List.of(new PlanRetrait.Stock<>(fut, 1, false))
+                                : List.<PlanRetrait.Stock<ItemStack>>of();
+                var stock =
+                        StockFabricationEmi.courant(
+                                InventaireArbreEmi.stocksPersonnels(), objetMe, me);
+                var vue = InstantaneArbreEmi.lire(arbre);
+                var quota =
+                        volume == 1000
+                                ? List.of()
+                                : List.of(new PlanRetrait.Prise(objetMe.size(), 1000 - volume));
+                assert stock.retraitsReseau(vue.machines(), 1).equals(quota)
+                        : stock.retraitsReseau(vue.machines(), 1);
+                if (tampon) assert stock.reseau().get(0).quantite() == 0;
+                if (volume != 1000) continue;
+                var objet = new PlisFabricationEmiTest.Node("test:drum", 1);
+                objet.ingredient = EmiStack.of(fut);
+                arbre.goal = new PlisFabricationEmiTest.Node(PLAQUE, 1, objet, besoin);
+                vue = InstantaneArbreEmi.lire(arbre);
+                assert stock.retraitsReseau(vue.machines(), 1)
+                        .equals(List.of(new PlanRetrait.Prise(objetMe.size(), 1000)));
+                assert quantite(InventaireArbreEmi.completerArbre(natif), "test:water") == 0;
+                var autre = new ItemStack("test:other_drum", 1);
+                objet.ingredient = () -> List.of(EmiStack.of(fut), EmiStack.of(autre));
+                var portes = new ArrayList<>(InventaireJoueur.piles);
+                portes.add(autre);
+                InventaireJoueur.piles = portes;
+                InstantaneArbreEmi.invalider();
+                vue = InstantaneArbreEmi.lire(arbre);
+                var avecVariante =
+                        StockFabricationEmi.courant(
+                                InventaireArbreEmi.stocksPersonnels(), objetMe, me);
+                assert avecVariante.retraitsReseau(vue.machines(), 1).isEmpty()
+                        : "une autre variante peut préserver les 1 000 mB locaux";
+                arbre.goal = racine;
+            }
+        }
+
+        var petit = futEau(375);
+        var grand = futEau(1000);
+        var objet = new PlisFabricationEmiTest.Node("test:drum", 1);
+        objet.ingredient = () -> List.of(EmiStack.of(petit), EmiStack.of(grand));
+        arbre.goal = new PlisFabricationEmiTest.Node(PLAQUE, 1, objet, besoin);
+        InventaireJoueur.piles = List.of();
+        InventaireJoueur.base = List.of();
+        var quotas = new ArrayList<Integer>();
+        for (var ordre : List.of(List.of(petit, grand), List.of(grand, petit))) {
+            CoffreTampon.piles = ordre;
+            CoffreTampon.revision++;
+            var bus = ordre.stream().map(pile -> new PlanRetrait.Stock<>(pile, 1, false)).toList();
+            var stock = StockFabricationEmi.courant(List.of(), bus, me);
+            var vue = InstantaneArbreEmi.lire(arbre);
+            assert stock.reseau().subList(0, bus.size()).stream().allMatch(s -> s.quantite() == 0)
+                    : "les deux variantes du bus sont déjà dans le tampon";
+            var retraits = stock.retraitsReseau(vue.machines(), 1);
+            assert retraits.stream().allMatch(p -> p.index() == bus.size()) : retraits;
+            quotas.add(retraits.stream().mapToInt(PlanRetrait.Prise::quantite).sum());
+        }
+        assert quotas.equals(List.of(0, 0)) : "quotas petit/grand, grand/petit : " + quotas;
+    }
+
+    private static ItemStack futEau(int volume) {
+        var fut = new ItemStack("test:drum", 1);
+        var tag = new net.minecraft.nbt.CompoundTag();
+        tag.putInt("volume", volume);
+        tag.putString("fluide", "test:water");
+        fut.setTag(tag);
+        return fut;
     }
 
     private static void moulesDisponibles() throws ReflectiveOperationException {

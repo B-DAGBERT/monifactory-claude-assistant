@@ -372,12 +372,12 @@ public final class RetraitTerminalMeTest {
     }
 
     private static final class InventaireArbreEmi {
-        static int personnel() {
-            return MC.player.inventory().quantite(PRODUIT.id);
+        static int stocksPersonnels() {
+            return personnel();
         }
 
-        static int physiques(int stock) {
-            return stock;
+        static int personnel() {
+            return MC.player.inventory().quantite(PRODUIT.id);
         }
 
         static void invalider() {}

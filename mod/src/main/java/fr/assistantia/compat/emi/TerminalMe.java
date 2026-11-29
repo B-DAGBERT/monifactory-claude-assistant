@@ -425,9 +425,7 @@ public final class TerminalMe {
         var fluidesMe = stockIdentique ? vue.fluidesMe() : stocksFluides(stock);
         var couverture =
                 StockFabricationEmi.courant(
-                                InventaireArbreEmi.physiques(InventaireArbreEmi.personnel()),
-                                stockCalcul,
-                                fluidesMe)
+                                InventaireArbreEmi.stocksPersonnels(), stockCalcul, fluidesMe)
                         .avecMoulesDesCoffres(instantane);
         var retraits = new ArrayList<Lot>();
         var prises =
@@ -439,6 +437,8 @@ public final class TerminalMe {
             indices.add(prise.index());
             quantites[prise.index()] = prise.quantite();
         }
+        // Les fluides ont déjà été filtrés sur l'arbre dans lire(). Afficher aussi les zéros.
+        for (int i = 0; i < stock.size(); i++) if (stock.get(i).fluide() != null) indices.add(i);
         // Garder visible une ligne ramenée à zéro, avec ses vrais boutons désactivés.
         var aVerifier = new HashSet<Long>();
         if (!postes.entrees().isEmpty() || !incertaines.isEmpty()) {
@@ -718,7 +718,8 @@ public final class TerminalMe {
                                     vue.stock(lot.serial())
                                             + unites(lot)
                                             + " en stock dans le réseau ME"));
-                    if (quantite > 0) infobulle.add(gris(quantite + unites(lot) + " à prendre"));
+                    if (quantite > 0 || lot.fluide() != null)
+                        infobulle.add(gris(quantite + unites(lot) + " à prendre"));
                     if (quantite > 0 && lot.fluide() != null)
                         infobulle.add(
                                 gris(

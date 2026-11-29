@@ -363,6 +363,7 @@ class MachineInputTests(unittest.TestCase):
                 "compat/emi/SuiviLotsEmi",
                 "compat/emi/LotMachine",
                 "compat/emi/StockFabricationEmi",
+                "compat/emi/StockPersonnelEmi",
                 "compat/emi/MoulesDisponibles",
             )
         ]

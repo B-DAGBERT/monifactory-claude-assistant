@@ -53,6 +53,29 @@ class WorldFreshnessTests(unittest.TestCase):
         )
         self.world = World()
 
+    def test_partial_boiler_reaches_summary_and_base_after_reload(self):
+        from monifactory_assistant.ui.views import build_mod_view
+        from tests.test_mod_view import app
+
+        boiler = {
+            **MACHINE,
+            "b": "gtceu:large_bronze_boiler",
+            "m": {"s": "IDLE", "eau": [4000, 16000]},
+        }
+        self.assertTrue(self.world.update(frame(boiler)))
+        for world in (self.world, World()):
+            with self.subTest(active=world.active):
+                self.assertIn("eau 4000/16000 mB, température inconnue", describe_world(world))
+                view = build_mod_view(app(world=world), have={}, now=START / 1000)
+                self.assertIn(
+                    "eau 4000/16000 mB, température inconnue", str(view["ecran"]["machines"])
+                )
+        boiler["m"]["t"] = [100, 300]
+        self.assertTrue(self.world.update(frame(boiler, t=START + 1000)))
+        self.assertIn("eau 4000/16000 mB, 100/300 °C", describe_world(self.world))
+        view = build_mod_view(app(world=self.world), have={}, now=START / 1000)
+        self.assertIn("100/300 °C", str(view["ecran"]["machines"]))
+
     def test_restart_retains_historical_machine_and_stock_even_inside_freshness_window(self):
         self.assertTrue(self.world.update(frame(MACHINE, CHEST, players=[PLAYER])))
         self.assertTrue(self.world.active)

@@ -16,7 +16,6 @@ import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.fluids.FluidUtil;
 
 /**
  * Vue de recommandation : stocks physiques et préconditions natives, sans action ni réservation.
@@ -138,6 +137,36 @@ final class OrdonnancementEmi {
         for (var prise : resultat.prises())
             if (prise.index() >= debut) quantites.put(prise.index() - debut, prise.quantite());
         return java.util.Map.copyOf(quantites);
+    }
+
+    /**
+     * Après l'envoi, les entrées chargées sont déjà affectées au lot et les outils sont en place.
+     */
+    static int surplusDansLesPoches(EmiRecipe recette, int maximum) {
+        var joueur = Minecraft.getInstance().player;
+        if (maximum <= 0 || joueur == null) return 0;
+        var regles = regles(recette, null).stream().filter(r -> !r.reutilisable()).toList();
+        if (regles.isEmpty()) return 0;
+        var stocks = new ArrayList<OrdreMachines.StockSource<Objet>>();
+        for (var pile : joueur.getInventory().items)
+            ajouter(stocks, pile, OrdreMachines.Origine.POCHES, false);
+        var ressources = stocks.stream().map(OrdreMachines.StockSource::stock).toList();
+
+        int couvert = 0;
+        while (couvert < maximum) {
+            int essai = couvert + (maximum - couvert + 1) / 2;
+            var besoins =
+                    regles.stream()
+                            .map(
+                                    r ->
+                                            new PlanRetrait.Besoin<>(
+                                                    r.accepte(),
+                                                    PlanMachines.produit(r.quantite(), essai)))
+                            .toList();
+            if (PlanRetrait.calculer(ressources, besoins).manquants() == 0) couvert = essai;
+            else maximum = essai - 1;
+        }
+        return couvert;
     }
 
     private static java.util.Map<CleStock, Long> signatureStock(
@@ -277,14 +306,14 @@ final class OrdonnancementEmi {
                         ? null
                         : StockProduction.capturer(System.currentTimeMillis());
         for (var pile : mc.player.getInventory().items)
-            ajouter(resultat, pile, OrdreMachines.Origine.POCHES, false, operations);
+            ajouter(resultat, pile, OrdreMachines.Origine.POCHES, false);
         if (coffre == null) {
             for (var pile : InventaireJoueur.sacsFabrication())
-                ajouter(resultat, pile, OrdreMachines.Origine.SAC, false, operations);
+                ajouter(resultat, pile, OrdreMachines.Origine.SAC, false);
             for (var pile : mc.player.getInventory().armor)
-                ajouter(resultat, pile, OrdreMachines.Origine.DEPLACER, false, operations);
+                ajouter(resultat, pile, OrdreMachines.Origine.DEPLACER, false);
             for (var pile : mc.player.getInventory().offhand)
-                ajouter(resultat, pile, OrdreMachines.Origine.DEPLACER, false, operations);
+                ajouter(resultat, pile, OrdreMachines.Origine.DEPLACER, false);
         } else {
             for (var source : coffre.getAsJsonArray("sources")) {
                 var json = source.getAsJsonObject();
@@ -303,17 +332,12 @@ final class OrdonnancementEmi {
             }
         }
         for (var pile : CoffreTampon.piles())
-            resultat.add(
-                    new OrdreMachines.StockSource<>(
-                            new PlanRetrait.Stock<>(
-                                    new Objet(EmiStack.of(pile), false), pile.getCount(), false),
-                            OrdreMachines.Origine.TAMPON));
+            ajouter(resultat, pile, OrdreMachines.Origine.TAMPON, false);
         ajouter(
                 resultat,
                 mc.player.containerMenu.getCarried(),
                 OrdreMachines.Origine.DEPLACER,
-                false,
-                operations);
+                false);
         if (machine != null) {
             var cases =
                     java.util.Collections.newSetFromMap(
@@ -321,12 +345,7 @@ final class OrdonnancementEmi {
                                     net.minecraft.world.inventory.Slot, Boolean>());
             for (var slot : machine.entrees())
                 if (slot.isActive() && cases.add(slot))
-                    ajouter(
-                            resultat,
-                            slot.getItem(),
-                            OrdreMachines.Origine.MACHINE,
-                            true,
-                            operations);
+                    ajouter(resultat, slot.getItem(), OrdreMachines.Origine.MACHINE, true);
             var cuves = new java.util.IdentityHashMap<Object, java.util.Set<Integer>>();
             for (var cuve : machine.cuves())
                 if (cuves.computeIfAbsent(cuve.handler(), key -> new java.util.HashSet<>())
@@ -354,48 +373,16 @@ final class OrdonnancementEmi {
             List<OrdreMachines.StockSource<Objet>> resultat,
             ItemStack item,
             OrdreMachines.Origine origine,
-            boolean machine,
-            List<PlanMachines.Operation<EmiRecipe>> operations) {
-        if (item.isEmpty()) return;
-        var pile = EmiStack.of(item.copy());
-        resultat.add(
-                new OrdreMachines.StockSource<>(
-                        new PlanRetrait.Stock<>(new Objet(pile, machine), item.getCount(), true),
-                        origine));
-        // FluidUtil sonde déjà une copie unitaire : une copie de plus recréait ses capacités.
-        var fluide = FluidUtil.getFluidContained(item).orElse(null);
-        if (fluide == null || fluide.isEmpty()) return;
-        // Un contenant requis comme objet ne fournit pas aussi son fluide à une autre recette.
-        boolean objetRequis =
-                operations.stream()
-                        .anyMatch(
-                                op ->
-                                        java.util.stream.Stream.concat(
-                                                        op.recette().getInputs().stream(),
-                                                        op.recette().getCatalysts().stream())
-                                                .anyMatch(
-                                                        i ->
-                                                                i.getEmiStacks().stream()
-                                                                        .anyMatch(
-                                                                                v ->
-                                                                                        !v.getItemStack()
-                                                                                                        .isEmpty()
-                                                                                                && ComparaisonEmi
-                                                                                                        .meme(
-                                                                                                                pile,
-                                                                                                                v))));
-        if (objetRequis) return;
-        resultat.add(
-                new OrdreMachines.StockSource<>(
-                        new PlanRetrait.Stock<>(
-                                new Objet(
-                                        EmiStack.of(
-                                                fluide.getFluid(),
-                                                fluide.getTag(),
-                                                fluide.getAmount()),
-                                        machine),
-                                PlanMachines.produit(fluide.getAmount(), item.getCount()),
-                                true),
-                        origine));
+            boolean machine) {
+        var stocks = new ArrayList<PlanRetrait.Stock<EmiStack>>();
+        StockPersonnelEmi.ajouter(stocks, item, origine != OrdreMachines.Origine.TAMPON);
+        for (var stock : stocks)
+            resultat.add(
+                    new OrdreMachines.StockSource<>(
+                            stock.projeter(
+                                    new Objet(stock.objet(), machine),
+                                    stock.quantite(),
+                                    stock.inventaire()),
+                            origine));
     }
 }

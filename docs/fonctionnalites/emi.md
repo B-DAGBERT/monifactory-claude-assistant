@@ -53,6 +53,8 @@
   l’écran de machine, son plan et sa commande de circuit, les reprises d’**Envoyer** et le retour
   depuis une recette EMI. La partie suivante repart comme au premier usage.
 
+L’arbre conserve le lien entre un contenant et son liquide. Un fût affecté comme objet ne fournit plus ce volume aux autres branches. Le tampon relevé participe à ce calcul.
+
 ## Tests à lancer
 
 Depuis la racine du dépôt, dans l’environnement de développement avec JDK 17.

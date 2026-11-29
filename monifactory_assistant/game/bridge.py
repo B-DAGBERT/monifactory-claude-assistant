@@ -39,11 +39,12 @@ class Bridge:
     def __init__(self, game_dir):
         self.game_dir = game_dir
         self.dir = game_dir / "kubejs" / "assistant"
-        self.script_source = HERE / "jeu" / "assistant_ia.js"
-        self.script_target = game_dir / "kubejs" / "client_scripts" / "assistant_ia.js"
-        version = re.search(
-            r"VERSION_SCRIPT = (\d+)", self.script_source.read_text(encoding="utf-8")
-        )
+        script = game_dir / "kubejs" / "client_scripts" / "assistant_ia.js"
+        try:
+            contents = script.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            contents = (HERE / "jeu" / "assistant_ia.js").read_text(encoding="utf-8")
+        version = re.search(r"VERSION_SCRIPT = (\d+)", contents)
         self.script_version = int(version.group(1)) if version else 0
         self.last_state = None
         self.routing = WorldRouting(self.dir, HERE)
@@ -57,18 +58,13 @@ class Bridge:
         """Le jeu fait tourner une ancienne version du script (F3 + T pas encore fait)."""
         return state is not None and int(state.get("version_script", 0)) != self.script_version
 
-    def install(self):
-        """Copie le script dans le jeu. Renvoie True s'il a été ajouté ou modifié."""
+    def prepare(self):
+        """Prépare les échanges. L'installateur gère le couple JAR et script."""
         if not (self.game_dir / "kubejs" / "client_scripts").is_dir():
             raise RuntimeError(
                 f"Instance Monifactory introuvable : {self.game_dir} (règle MINECRAFT_DIR)"
             )
         self.dir.mkdir(exist_ok=True)
-        script = self.script_source.read_bytes()
-        if self.script_target.exists() and self.script_target.read_bytes() == script:
-            return False
-        self.script_target.write_bytes(script)
-        return True
 
     @property
     def isolated(self):

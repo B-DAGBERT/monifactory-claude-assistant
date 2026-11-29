@@ -6,6 +6,7 @@ import fr.assistantia.CoffreTampon;
 import fr.assistantia.CoffresConnus;
 import fr.assistantia.InventaireJoueur;
 import fr.assistantia.PlanRetrait;
+import fr.assistantia.PlanMachines;
 import fr.assistantia.SacsFabrication;
 import java.util.*;
 import net.minecraft.client.Minecraft;
@@ -48,14 +49,21 @@ public final class InventaireArbreEmi {
     }
 
     public static EmiPlayerInventory completer(EmiPlayerInventory natif) {
+        return completer(natif, null);
+    }
+
+    private static EmiPlayerInventory completer(
+            EmiPlayerInventory natif, InstantaneArbreEmi arbre) {
         // Le mixin des favoris peut repasser sur une vue déjà enrichie : repartir de sa source.
         natif = ORIGINES.getOrDefault(natif, natif);
         var mc = Minecraft.getInstance();
         if (mc.player == null || !InventaireJoueur.fabricationDisponible()) return natif;
-        var resultat = personnel();
         var stock =
                 StockFabricationEmi.courant(
-                        physiques(resultat), TerminalMe.stock(), TerminalMe.stockFluides());
+                        stocksPersonnels(), TerminalMe.stock(), TerminalMe.stockFluides());
+        var resultat = new EmiPlayerInventory(List.of());
+        resultat.inventory.clear();
+        ajouter(resultat, stock.personnel());
         var reservations = stock.virtuels();
         boolean avecSacs = SacsFabrication.actif();
         if (avecSacs
@@ -77,17 +85,19 @@ public final class InventaireArbreEmi {
         ajouter(resultat, stock.tampon());
         ajouter(resultat, stock.reseau());
         ajouter(resultat, reservations);
+        if (arbre != null) reserverContenants(resultat, arbre, stock.couverture());
         ORIGINES.put(resultat, natif);
         return resultat;
     }
 
     /** Le bilan de l'arbre peut couvrir un moule qu'il faut encore aller chercher. */
     public static EmiPlayerInventory completerArbre(EmiPlayerInventory natif) {
-        var stock = completer(natif);
         var arbre = CoffresArbreEmi.arbreActif();
-        if (arbre == null || !InventaireJoueur.fabricationDisponible()) return stock;
+        if (arbre == null || !InventaireJoueur.fabricationDisponible()) return completer(natif);
         try {
-            var moules = MoulesDisponibles.pourPlan(InstantaneArbreEmi.lire(arbre));
+            var vue = InstantaneArbreEmi.lire(arbre);
+            var stock = completer(natif, vue);
+            var moules = MoulesDisponibles.pourPlan(vue);
             if (moules.isEmpty()) return stock;
             var resultat = new EmiPlayerInventory(List.of());
             resultat.inventory.clear();
@@ -99,7 +109,41 @@ public final class InventaireArbreEmi {
             }
             return resultat;
         } catch (ReflectiveOperationException | RuntimeException e) {
-            return stock;
+            return completer(natif);
+        }
+    }
+
+    private static void reserverContenants(
+            EmiPlayerInventory inventaire,
+            InstantaneArbreEmi arbre,
+            List<PlanRetrait.Stock<EmiStack>> stocks) {
+        if (arbre.fluides().isEmpty() || arbre.variantes().isEmpty()) return;
+        var liquides = new IdentityHashMap<PlanRetrait.Contenant, EmiStack>();
+        var objets = new IdentityHashMap<PlanRetrait.Contenant, EmiStack>();
+        for (var stock : stocks)
+            if (stock.liquide()) liquides.put(stock.contenant(), stock.objet());
+            else if (stock.contenant() != null) objets.put(stock.contenant(), stock.objet());
+        if (liquides.isEmpty()) return;
+        var utilisations = PlanMachines.utilisations(arbre.machines(), arbre.lots(), stocks);
+        for (int i = 0; i < stocks.size(); i++) {
+            var stock = stocks.get(i);
+            if (stock.contenant() == null || utilisations[i] == 0) continue;
+            int unitaire = stock.contenant().volumeUnitaire();
+            var autre =
+                    stock.liquide()
+                            ? objets.get(stock.contenant())
+                            : liquides.get(stock.contenant());
+            var cle = ComparaisonEmi.pourInventaire(autre);
+            long retire =
+                    stock.liquide()
+                            ? (utilisations[i] + unitaire - 1L) / unitaire
+                            : (long) utilisations[i] * unitaire;
+            inventaire.inventory.computeIfPresent(
+                    cle,
+                    (k, pile) ->
+                            pile.getAmount() <= retire
+                                    ? null
+                                    : pile.copy().setAmount(pile.getAmount() - retire));
         }
     }
 
@@ -144,6 +188,16 @@ public final class InventaireArbreEmi {
 
     static EmiPlayerInventory personnel() {
         return composer(InventaireJoueur.pilesFabrication(), grilles());
+    }
+
+    static List<PlanRetrait.Stock<EmiStack>> stocksPersonnels() {
+        return stocksPersonnels(grilles());
+    }
+
+    private static List<PlanRetrait.Stock<EmiStack>> stocksPersonnels(List<ItemStack> grille) {
+        var resultat = StockPersonnelEmi.convertir(InventaireJoueur.pilesFabrication());
+        for (var pile : grille) StockPersonnelEmi.ajouter(resultat, pile, true);
+        return resultat;
     }
 
     private static List<ItemStack> grilles() {
@@ -242,13 +296,11 @@ public final class InventaireArbreEmi {
             boolean modifie = !sources.equals(precedent) || !memeGrille(grille);
             boolean plisChanges;
             if (modifie) {
-                var personnels = composer(InventaireJoueur.pilesFabrication(), grille);
-                var stock = StockFabricationEmi.courant(physiques(personnels), reseau, fluidesMe);
-                ajouter(personnels, stock.tampon());
-                ajouter(personnels, stock.reseau());
+                var stock =
+                        StockFabricationEmi.courant(stocksPersonnels(grille), reseau, fluidesMe);
                 var aRecuperer = new ArrayList<>(stock.virtuels());
                 aRecuperer.addAll(MoulesDisponibles.pourPlan(instantane));
-                plisChanges = PLIS.actualiser(arbre, physiques(personnels), aRecuperer);
+                plisChanges = PLIS.actualiser(arbre, stock.physiques(), aRecuperer);
                 grillePrecedente = grille.stream().map(ItemStack::copy).toList();
             } else {
                 plisChanges = PLIS.surveiller();

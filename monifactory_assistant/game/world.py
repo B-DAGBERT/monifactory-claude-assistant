@@ -14,6 +14,7 @@ from monifactory_assistant.game.storage import (
     Storage,
     chest_twin,
     distinct_containers,
+    position,
 )
 from monifactory_assistant.game.world_scope import scope_file, scope_folder
 from monifactory_assistant.paths import WORLD_FILE
@@ -123,6 +124,24 @@ def _block_observation(block, dimension, zone, date):
     return observation
 
 
+def scan_read_masks(snapshot, dimension, zone):
+    """Positions dont les droits ont été refusés ou n'ont pas pu être confirmés."""
+    all_hidden = snapshot.get("droits_indisponibles", False)
+    positions = snapshot.get("blocs_masques", ())
+    if type(all_hidden) is not bool or not isinstance(positions, (list, tuple)):
+        raise ValueError("Droits du relevé invalides.")
+    cx0, cz0, cx1, cz1 = zone
+    hidden = set()
+    for pos in positions:
+        if not isinstance(pos, (list, tuple)) or not _integers(list(pos), 3):
+            raise ValueError("Position masquée invalide.")
+        x, y, z = map(int, pos)
+        if not (cx0 <= x // 16 <= cx1 and cz0 <= z // 16 <= cz1):
+            raise ValueError("Position masquée hors du relevé.")
+        hidden.add(f"{dimension}|{x}|{y}|{z}")
+    return all_hidden, hidden
+
+
 def _visible_state(state):
     """Statut, alertes et « en marche » de machine_status, sans les niveaux ; None sans machine."""
     if not isinstance(state, dict):
@@ -161,6 +180,7 @@ class World:
     _flush_after_retry = False
     _memory_t = 0
     _save_lock = partition_root = None
+    client_read_mask = None
 
     def __init__(self, path=None, *, enabled=True, partition_root=None, pending=None):
         self.memory_file = (path or WORLD_FILE) if enabled else None
@@ -255,6 +275,26 @@ class World:
                 finally:
                     self._record_save(result, blocks, date, backup)
 
+    def _replace_memory(self, memory, date, *, content):
+        if content:
+            # Publié aussitôt ; le prochain enregistrement refera la copie de récupération.
+            self.unsaved_content = True
+            self.publishable_blocks, self.publishable_t = memory, date
+        elif (
+            memory is not self.publishable_blocks
+            and date - self.publishable_t >= DATES_PUBLISH_INTERVAL_MS
+        ):
+            self.publishable_blocks, self.publishable_t = memory, date
+        self.blocks = memory
+        self._memory_t = date
+        self._finish_retry()
+        if (
+            memory is not self.saved_blocks
+            and self._retry is None
+            and (self.saved_t is None or date - self.saved_t >= MEMORY_SAVE_INTERVAL_MS)
+        ):
+            self._save(memory, date)
+
     def save_pending(self):
         self._finish_retry()
         return (
@@ -293,6 +333,7 @@ class World:
     def observation_live(self, block):
         return (
             self.active
+            and "lecture_masquee" not in block
             and block.get("dimension") == self.live_dimension
             and block.get("t") == self.last_t
         )
@@ -355,6 +396,12 @@ class World:
             if observation is None or observation["cle"] in seen:
                 return False
             seen[observation["cle"]] = observation
+        try:
+            all_hidden, hidden = scan_read_masks(snapshot, dimension, zone)
+        except ValueError:
+            return False
+        for key in hidden:
+            seen.pop(key, None)
         # Une omission ne prouve une absence que dans un chunk entièrement transmis.
         coverage = snapshot.get("chunks_complets")
         complete = (
@@ -368,16 +415,19 @@ class World:
         )
         updated = dict(self.blocks)
         content = volatile = False  # volatile : dates ou niveaux de machine seulement
-        if complete:
+        if complete or all_hidden or hidden:
             for key, b in self.blocks.items():
-                if (
-                    b["dimension"] == dimension
-                    and (b["x"] // 16, b["z"] // 16) in complete
-                    and key not in seen
-                ):
-                    if b.get("absent") is True and b.get("objets") == [] and b.get("etat") is None:
+                if b["dimension"] != dimension or key in seen:
+                    continue
+                if all_hidden or key in hidden:
+                    if "lecture_masquee" not in b:
+                        updated[key] = {**b, "lecture_masquee": date}
+                        content = True
+                elif (b["x"] // 16, b["z"] // 16) in complete:
+                    if b.get("absent") is True and "lecture_masquee" not in b:
                         continue  # Absence déjà relevée : garder sa première date.
                     updated[key] = {**b, "t": date, "objets": [], "etat": None, "absent": True}
+                    updated[key].pop("lecture_masquee", None)
                     content = True
         for key, observation in seen.items():
             previous = self.blocks.get(key)
@@ -387,24 +437,12 @@ class World:
                 volatile = True
         updated.update(seen)
         memory = updated if content or volatile else self.blocks
-        if content:
-            # Publié aussitôt ; le prochain enregistrement refera la copie de récupération.
-            self.unsaved_content = True
-            self.publishable_blocks, self.publishable_t = memory, date
-        elif (
-            memory is not self.publishable_blocks
-            and date - self.publishable_t >= DATES_PUBLISH_INTERVAL_MS
-        ):
-            self.publishable_blocks, self.publishable_t = memory, date
-        self.blocks = memory
-        self._memory_t = date
-        self._finish_retry()
-        if (
-            memory is not self.saved_blocks
-            and self._retry is None
-            and (self.saved_t is None or date - self.saved_t >= MEMORY_SAVE_INTERVAL_MS)
-        ):
-            self._save(memory, date)
+        self._replace_memory(memory, date, content=content)
+        self.client_read_mask = (
+            (dimension, hidden, frozenset(seen) if all_hidden else None)
+            if all_hidden or hidden
+            else None
+        )
         players, errors = snapshot.get("joueurs"), snapshot.get("erreurs")
         self.players = (
             [
@@ -424,14 +462,41 @@ class World:
         self.live_dimension = dimension
         return True
 
+    def protect_client_observations(self, storage):
+        """Mémorise la décision reçue, même si le coffre n'a été relevé que par le client."""
+        if self.client_read_mask is None:
+            return
+        dimension, hidden, authorized = self.client_read_mask
+        added = {}
+        for chest in storage.raw:
+            here = position(chest)
+            if here is None or here[0] != dimension:
+                continue
+            key = "|".join(map(str, here))
+            if key in self.blocks or (
+                key not in hidden and (authorized is None or key in authorized)
+            ):
+                continue
+            # Garder la provenance et la date client. Seule une nouvelle observation serveur ou
+            # un relevé complet peut lever le masque, comme pour les positions déjà en mémoire.
+            added[key] = {**chest, "cle": key, "objets": [], "lecture_masquee": self.last_t}
+        if added:
+            self._replace_memory({**self.blocks, **added}, self.last_t, content=True)
+
     def containers(self):
         """Ne regrouper que les doubles coffres connus, jamais les stockages indépendants."""
         return distinct_containers(
-            b for b in self.blocks.values() if b["objets"] and b.get("etat") is None
+            b
+            for b in self.blocks.values()
+            if b["objets"] and b.get("etat") is None and "lecture_masquee" not in b
         )
 
     def machines(self):
-        return [b for b in self.blocks.values() if b.get("etat") is not None]
+        return [
+            b
+            for b in self.blocks.values()
+            if b.get("etat") is not None and "lecture_masquee" not in b
+        ]
 
     @staticmethod
     def _date(observation):
@@ -449,16 +514,27 @@ class World:
             key = (c.get("dimension"), c.get("x"), c.get("y"), c.get("z"))
             ancien = observations.get(key)
             # À date identique, conserver le relevé serveur ; sinon le plus récent gagne.
-            if ancien is None or cls._date(c) > cls._date(ancien):
+            if ancien is None or (
+                "lecture_masquee" not in ancien and cls._date(c) > cls._date(ancien)
+            ):
                 observations[key] = c
         return list(observations.values())
 
     def merged(self, storage):
         """Même coffre physique : le relevé complet le plus récent, y compris vide, gagne."""
         observations = self._fusion(self.blocks.values(), [*storage.raw, *storage.machines])
-        raw = [b for b in observations if b.get("etat") is None]
-        machines = [b for b in observations if b.get("etat") is not None and not b.get("absent")]
-        return Storage([c for c in distinct_containers(raw) if c.get("objets")], raw, machines)
+        raw = []
+        visible = []
+        machines = []
+        for b in observations:
+            masked = "lecture_masquee" in b
+            if b.get("etat") is None:
+                raw.append({**b, "objets": []} if masked else b)
+                if not masked:
+                    visible.append(b)
+            elif not masked and not b.get("absent"):
+                machines.append(b)
+        return Storage([c for c in distinct_containers(visible) if c.get("objets")], raw, machines)
 
 
 def machine_status(m):
@@ -467,11 +543,15 @@ def machine_status(m):
     parts = []
     if "eau" in state:  # KubeJS envoie les nombres en décimal (16000.0) : on les remet en entiers
         water, capacity = (int(v) for v in state["eau"])
-        temperature, maximum = (int(v) for v in state["t"])
-        parts.append(
-            f"eau {water}/{capacity} mB, {temperature}/{maximum} °C"
-            + (", À SEC" if state.get("se") else "")
-        )
+        boiler = [f"eau {water}/{capacity} mB"]
+        if _integers(state.get("t"), 2):
+            temperature, maximum = (int(v) for v in state["t"])
+            boiler.append(f"{temperature}/{maximum} °C")
+        else:
+            boiler.append("température inconnue")
+        if state.get("se"):
+            boiler.append("À SEC")
+        parts.extend(boiler)
     if "vap" in state:
         parts.append(f"steam {int(state['vap'][0])}/{int(state['vap'][1])} mB")
     status = state.get("s")

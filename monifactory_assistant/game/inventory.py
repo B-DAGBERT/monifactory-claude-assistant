@@ -1,5 +1,7 @@
 """Read the client's complete personal inventory, including carried backpacks."""
 
+from monifactory_assistant.game.world_scope import WorldScope
+
 # The mod rewrites inventaire_joueur.json as soon as it changes and confirms an unchanged
 # snapshot every 2 s; like etat.json, it stays current for 5 s (a short client stall included).
 SNAPSHOT_MAX_AGE_MS = 5000
@@ -7,6 +9,9 @@ SNAPSHOT_MAX_AGE_MS = 5000
 
 def personal_inventory(state, snapshot, now_ms):
     if not isinstance(state, dict) or not isinstance(snapshot, dict):
+        return state
+    scope = WorldScope.from_frame(state)
+    if scope is None or not scope.accepts(snapshot):
         return state
     stamp = snapshot.get("t")
     if (

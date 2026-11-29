@@ -51,6 +51,7 @@ public final class PanneauMachineClicTest {
         PanneauAssistant.son = () -> {};
         PanneauMachineEmi.image = null;
         DeclarerFabricationEcran.ouverte = EmiApi.ouverte = null;
+        OrdonnancementEmi.surplus = 0;
         InventaireJoueur.synchro = true;
         GregTechMachines.configuration = GregTechMachines.machineCircuit = 7;
         GregTechMachines.ui =
@@ -123,6 +124,33 @@ public final class PanneauMachineClicTest {
         assert !EnvoiMachine.occupe();
         assert entree.item.id.equals("tin") && entree.item.getCount() == 2 * fois;
         assert etain.item.getCount() == 64 - 2 * fois && cuivre.item.getCount() == 64;
+    }
+
+    private void envoiPartielSansSurplus() {
+        preparer(a, 100);
+        var vue = rendre();
+        assert vue.plan().fois() == 32 && clic(vue.disposition().prendre(), 0);
+        verifierEnvoiA(32);
+        assert mc.screen == ecran : "100 demandées, 32 envoyées, aucun surplus dans les poches";
+    }
+
+    private void envoiLimiteAvecSurplus() {
+        var recette = new EmiRecipe(List.of(pile("tin", 1)), List.of());
+        recette.outputs = List.of(pile("plate", 1));
+        var reste = new Slot(mc.player.getInventory(), 3);
+        reste.item = new ItemStack("tin", 5);
+        menu.slots.add(reste);
+        OrdonnancementEmi.surplus = 5;
+        preparer(recette, 100);
+        var vue = rendre();
+        assert vue.plan().fois() == 64 && clic(vue.disposition().prendre(), 0);
+        for (int i = 0; i < 120 && EnvoiMachine.occupe(); i++)
+            EnvoiMachine.tick(new TickEvent.ClientTickEvent());
+        assert !EnvoiMachine.occupe();
+        assert mc.screen instanceof DeclarerFabricationEcran;
+        var dialogue = (DeclarerFabricationEcran) mc.screen;
+        assert dialogue.envoyes == 64 && dialogue.limite == 69;
+        assert entree.item.getCount() == 64 && reste.item.getCount() == 5;
     }
 
     private void ancienneImage() {
@@ -375,6 +403,8 @@ public final class PanneauMachineClicTest {
         new PanneauMachineClicTest().actionDesactivee();
         new PanneauMachineClicTest().declaration(false);
         new PanneauMachineClicTest().declaration(true);
+        new PanneauMachineClicTest().envoiPartielSansSurplus();
+        new PanneauMachineClicTest().envoiLimiteAvecSurplus();
         System.out.println("PanneauMachineClic OK");
     }
 }

@@ -172,14 +172,14 @@ class ConversationController:
         if self.talk_key_held or keyboard.is_pressed("ctrl") or keyboard.is_pressed("shift"):
             return
         self.talk_key_held = True
-        self.events.put(("talk_start",))
+        self.events.put(("talk_start", active_scope(self.bridge)))
 
     def talk_key_up(self, _event):
         if self.talk_key_held:
             self.talk_key_held = False
-            self.events.put(("talk_end",))
+            self.events.put(("talk_end", active_scope(self.bridge)))
 
-    def on_talk_start(self):
+    def on_talk_start(self, action_scope=...):
         if self.recorder.stream is not None:
             return
         self.talk_cancelled = self.busy or self.popup is not None
@@ -189,6 +189,9 @@ class ConversationController:
         if self.talk_cancelled:
             return
         self.recording_scope = self.world_scope()
+        self.recording_action_scope = (
+            active_scope(self.bridge) if action_scope is ... else action_scope
+        )
         self.speaker.stop()
         self.shot = self.safe_screenshot()
         self.recorder.start()
@@ -200,20 +203,27 @@ class ConversationController:
             return
         self.set_status(f"● Je t'écoute… relâche {HOTKEY_TALK.upper()} pour envoyer")
 
-    def on_talk_end(self):
+    def on_talk_end(self, action_scope=...):
         if self.talk_cancelled:
             return
         audio = self.recorder.stop()
         if self.busy:
             return
         self.set_status("")
-        if not self.question_scope_valid(self.recording_scope):
+        current = active_scope(self.bridge)
+        captured = self.recording_action_scope
+        if (
+            current != captured
+            or (action_scope is not ... and action_scope != captured)
+            or not self.question_scope_valid(self.recording_scope)
+            or (self.bridge.isolated and captured is not None and captured != self.recording_scope)
+        ):
             self.notify("Le monde a changé pendant l’enregistrement. Repose ta question.", 6)
             return
         if audio is None or len(audio) < SAMPLE_RATE * 0.5:
             self.notify(f"Maintiens {HOTKEY_TALK.upper()} pendant que tu parles.", 4)
             return
-        self.start_question(None, audio, self.shot)
+        self.start_question(None, audio, self.shot, action_scope=captured)
 
     def context(self, shot, with_storage=False, *, question=None, recipes=None):
         def world_hint():
@@ -311,6 +321,13 @@ class ConversationController:
         scope = getattr(self, "question_scope", None)
         thread_scope = self.question_thread_scope()
         generation = self.question_generation
+        action_scope = self.question_action_scope
+
+        def context_valid():
+            return self.question_scope_valid(scope) and (
+                audio is None or active_scope(self.bridge) == action_scope
+            )
+
         timing = {"début": time.time()}  # pour le journal : où passe le temps
         try:
             if audio is not None:
@@ -320,7 +337,7 @@ class ConversationController:
                     raise RuntimeError(
                         "Je n'ai rien entendu : parle plus près du micro en tenant F8."
                     )
-            if not self.question_scope_valid(scope):
+            if not context_valid():
                 raise ValueError("Le monde a changé pendant la demande.")
             if not self.question_generation_valid(generation):
                 raise ValueError("La conversation a changé pendant la demande.")
@@ -391,7 +408,7 @@ class ConversationController:
                 if self.question_generation_valid(generation) and self.question_scope_valid(scope):
                     self.events.put(("status", tool_status(name, data)))
 
-            if not self.question_scope_valid(scope):
+            if not context_valid():
                 raise ValueError("Le monde a changé pendant la préparation de la demande.")
             if not self.question_generation_valid(generation):
                 raise ValueError("La conversation a changé pendant la demande.")

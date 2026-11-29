@@ -110,6 +110,43 @@ def stored(count):
 
 
 class WorldRoutingTests(unittest.TestCase):
+    def test_recent_inventory_of_a_never_overrides_first_frame_of_b(self):
+        for isolated in (False, True):
+            for world_b in (WORLD_A, WORLD_B):
+                with (
+                    self.subTest(isolated=isolated, world=world_b),
+                    tempfile.TemporaryDirectory() as root,
+                ):
+                    bridge = setup_bridge(Path(root), active=isolated)
+                    enter(bridge, WORLD_A, SESSION_A)
+                    path = bridge.dir / "inventaire_joueur.json"
+                    old = {
+                        **state(WORLD_A, SESSION_A),
+                        "actif": True,
+                        "synchronise": True,
+                        "t": time.time() * 1000 - 400,
+                        "inventaire": {"test:plate": 64},
+                    }
+                    dump(path, old)
+                    self.assertEqual(bridge.state()["inventaire"], {"test:plate": 64})
+                    self.assertEqual(
+                        enter(bridge, world_b, SESSION_B)["inventaire"], {"test:plate": 1}
+                    )
+                    unscoped = {k: v for k, v in old.items() if k not in tags(WORLD_A, SESSION_A)}
+                    dump(path, unscoped)
+                    self.assertEqual(bridge.state()["inventaire"], {"test:plate": 1})
+                    if not isolated:
+                        legacy = {
+                            k: v
+                            for k, v in state(world_b, SESSION_B).items()
+                            if k not in tags(world_b, SESSION_B)
+                        }
+                        dump(bridge.dir / "etat.json", legacy)
+                        self.assertEqual(bridge.state()["inventaire"], {"test:plate": 1})
+                        enter(bridge, world_b, SESSION_B)
+                    dump(path, {**old, **tags(world_b, SESSION_B), "inventaire": {"test:plate": 2}})
+                    self.assertEqual(bridge.state()["inventaire"], {"test:plate": 2})
+
     def await_snapshot(self, predicate):
         end = time.monotonic() + 2
         while time.monotonic() < end:

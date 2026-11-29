@@ -78,6 +78,9 @@
   dans une autre case reste éligible. Un retrait ME ne
   prouve pas la machine d’origine.
 
+Le volume d’un fût porté ou relevé dans le tampon réduit le quota liquide. Un fût visible par un bus de stockage ME est dédupliqué comme objet. Le quota est calculé en mB, et le retrait reste confirmé par le transfert natif.
+Si la recette accepte deux fûts pour le même besoin d’objet, elle peut réserver le plus petit et utiliser le volume de l’autre. `ParcoursStockTest` vérifie le quota dans les deux ordres du tampon.
+
 ## Tests à lancer
 
 Depuis la racine du dépôt, dans l’environnement de développement avec JDK 17.

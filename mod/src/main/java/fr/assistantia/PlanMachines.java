@@ -38,7 +38,7 @@ public final class PlanMachines {
 
     public static <T, R> List<Operation<R>> calculer(
             Noeud<T, R> root, long batches, List<PlanRetrait.Stock<T>> stock) {
-        return calculer(root, batches, stock, null, null, Map.of(), Set.of());
+        return calculer(root, batches, stock, null, null, null, Map.of(), Set.of());
     }
 
     public static <T, R> void observer(
@@ -46,7 +46,15 @@ public final class PlanMachines {
             long batches,
             List<PlanRetrait.Stock<T>> stock,
             BiConsumer<Noeud<T, R>, EtatBesoin> observation) {
-        calculer(root, batches, stock, null, observation, Map.of(), Set.of());
+        calculer(root, batches, stock, null, null, observation, Map.of(), Set.of());
+    }
+
+    /** Les quantités consommées par index, y compris celles de l'inventaire. */
+    public static <T, R> int[] utilisations(
+            Noeud<T, R> root, long lots, List<PlanRetrait.Stock<T>> stocks) {
+        int[] utilises = new int[stocks.size()];
+        calculer(root, lots, stocks, null, utilises, null, Map.of(), Set.of());
+        return utilises;
     }
 
     /** Parts allouées aux besoins de l'arbre depuis une source extérieure à l'inventaire. */
@@ -62,7 +70,7 @@ public final class PlanMachines {
             Map<R, List<PlanRetrait.Stock<T>>> entrees,
             Set<R> postesInconnus) {
         int[] prises = new int[stock.size()];
-        calculer(root, batches, stock, prises, null, entrees, postesInconnus);
+        calculer(root, batches, stock, prises, null, null, entrees, postesInconnus);
         var resultat = new ArrayList<PlanRetrait.Prise>();
         for (int i = 0; i < prises.length; i++)
             if (prises[i] > 0) resultat.add(new PlanRetrait.Prise(i, prises[i]));
@@ -74,6 +82,7 @@ public final class PlanMachines {
             long batches,
             List<PlanRetrait.Stock<T>> stock,
             int[] prises,
+            int[] utilises,
             BiConsumer<Noeud<T, R>, EtatBesoin> observation,
             Map<R, List<PlanRetrait.Stock<T>>> entrees,
             Set<R> postesInconnus) {
@@ -116,6 +125,9 @@ public final class PlanMachines {
                                                     : 0L)
                             .toList();
             var allocation = PlanRetrait.reserver(reserve, besoins, 0, prises);
+            if (utilises != null)
+                for (int i = 0; i < utilises.length; i++)
+                    utilises[i] += allocation.utilises().get(i);
             List<Demande<T, R>> suite = new ArrayList<>();
             for (int i = 0; i < niveau.size(); i++) {
                 var d = niveau.get(i);

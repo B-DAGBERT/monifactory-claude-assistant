@@ -1,7 +1,6 @@
 package fr.assistantia.compat.emi;
 
 import dev.emi.emi.api.stack.EmiStack;
-import fr.assistantia.PlanMachines;
 import fr.assistantia.PlanRetrait;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,19 +13,32 @@ final class StockPersonnelEmi {
 
     static List<PlanRetrait.Stock<EmiStack>> convertir(List<ItemStack> piles) {
         List<PlanRetrait.Stock<EmiStack>> stock = new ArrayList<>();
-        for (ItemStack pile : piles) {
-            if (pile.isEmpty()) continue;
-            stock.add(new PlanRetrait.Stock<>(EmiStack.of(pile), pile.getCount(), true));
-            ItemStack un = pile.copy();
-            un.setCount(1);
-            var fluide = FluidUtil.getFluidContained(un).orElse(null);
-            if (fluide != null && !fluide.isEmpty())
-                stock.add(
-                        new PlanRetrait.Stock<>(
-                                EmiStack.of(fluide.getFluid(), fluide.getTag(), fluide.getAmount()),
-                                PlanMachines.produit(fluide.getAmount(), pile.getCount()),
-                                true));
-        }
+        for (ItemStack pile : piles) ajouter(stock, pile, true);
         return stock;
+    }
+
+    static void ajouter(List<PlanRetrait.Stock<EmiStack>> stock, ItemStack pile, boolean porte) {
+        if (pile.isEmpty()) return;
+        ItemStack un = pile.copy();
+        un.setCount(1);
+        var fluide = FluidUtil.getFluidContained(un).orElse(null);
+        var contenant =
+                fluide == null || fluide.isEmpty()
+                        ? null
+                        : new PlanRetrait.Contenant(fluide.getAmount());
+        stock.add(
+                new PlanRetrait.Stock<>(
+                        EmiStack.of(pile), pile.getCount(), porte, contenant, false));
+        if (contenant != null)
+            stock.add(
+                    new PlanRetrait.Stock<>(
+                            EmiStack.of(fluide.getFluid(), fluide.getTag(), fluide.getAmount()),
+                            (int)
+                                    Math.min(
+                                            Integer.MAX_VALUE,
+                                            (long) fluide.getAmount() * pile.getCount()),
+                            porte,
+                            contenant,
+                            true));
     }
 }

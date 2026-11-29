@@ -107,6 +107,44 @@ class ScenariosBasiques(Parcours, unittest.TestCase):
         self.assertEqual(couvert["selection"], {mold: 1})
         self.assertEqual(couvert["demande"]["objets"], [mold])
 
+    def test_fut_tampon_avec_objet_et_liquide_distincts(self):
+        liquide, fut, temoin = "fluide|test:water|null", "test:full_drum", "test:witness_drum"
+        tampon = "test:world|3|64|0"
+        self.client.step(contenants={fut: [liquide, 1000], temoin: [liquide, 1000]})
+        self.demarrer(arbre=noeud(None, enfants=[noeud(liquide, 1000)]))
+        self.assertEqual(self.client.step(locaux={temoin: 1})["selection"], {temoin: 1})
+        self.assertEqual(self.client.step(inventaire={fut: 1}, locaux={temoin: 1})["selection"], {})
+        self.assertEqual(
+            self.client.step(inventaire={}, sac={fut: 1}, locaux={temoin: 1})["selection"], {}
+        )
+        self.assertEqual(
+            self.client.step(
+                sac={}, tampon=[tampon], stock_tampons={tampon: {fut: 1}}, locaux={temoin: 1}
+            )["selection"],
+            {},
+        )
+        self.client.step(arreter=True)
+        mixed = self.client.step(
+            temps=self.client.last["temps"] + 700,
+            arbre=noeud(None, enfants=[noeud(fut), noeud(liquide, 1000)]),
+        )
+        self.assertTrue(mixed["actif"])
+        self.assertEqual(
+            self.client.step(inventaire={fut: 1}, stock_tampons={tampon: {}}, locaux={temoin: 1})[
+                "selection"
+            ],
+            {temoin: 1},
+        )
+        self.assertEqual(
+            self.client.step(
+                inventaire={},
+                tampon=[tampon],
+                stock_tampons={tampon: {fut: 1}},
+                locaux={temoin: 1},
+            )["selection"],
+            {temoin: 1},
+        )
+
     def test_option_sac_recalcule_le_reperage_actif(self):
         plaque = "test:plate"
         stockage = [coffre(3, item=plaque, n=8)]

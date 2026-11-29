@@ -23,6 +23,8 @@ Le cache et la signature repartent à zéro au changement de portée du pont, de
 
 [Pont.java](../../mod/src/main/java/fr/assistantia/Pont.java) remet les lignes au fil d’écriture. En mode historique, celui-ci écrit le texte. En mode isolé, il écrit le texte dans le dossier du monde puis publie le marqueur monde, connexion, dimension et SHA-256. Le lecteur Python vérifie la portée et l’empreinte pour reconnaître le texte publié. [Lecture du couple texte et marqueur](../../monifactory_assistant/game/bridge.py)
 
+Le volume d’un contenant dans un tampon relevé et fermé reste disponible pour le calcul. Si une branche demande le contenant lui-même, seul le liquide des exemplaires libres peut couvrir une autre branche.
+
 ## Tests à lancer
 
 Lancer ces tests depuis la racine du dépôt avec Python et le JDK 17.

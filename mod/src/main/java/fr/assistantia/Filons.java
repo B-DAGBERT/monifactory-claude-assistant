@@ -274,15 +274,10 @@ public final class Filons {
         }
         if (f.id.equals(prioritaire)) {
             message =
-                    "Scan terminé : "
-                            + f.restants()
-                            + " restants sur "
-                            + f.trouves()
-                            + " trouvés ("
-                            + f.pourcentRestant()
-                            + " %)."
+                    "Scan terminé · "
+                            + f.quantite()
                             + (f.presqueEpuise()
-                                    ? " Presque épuisé : tu peux le marquer Épuisé."
+                                    ? " · Presque épuisé : tu peux le marquer Épuisé."
                                     : "");
             var joueur = Minecraft.getInstance().player;
             if (joueur != null) joueur.displayClientMessage(Component.literal(message), true);

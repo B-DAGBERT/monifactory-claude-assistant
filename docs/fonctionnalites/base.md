@@ -25,6 +25,21 @@
 - **Mémoire client et lecture Java.** Le script client enregistre le contenu observé dans les menus de stockage suivis. La première modification d’un menu est écrite aussitôt dans `stockage.json`. Les modifications suivantes du même menu sont regroupées pendant 2 s environ, avec écriture au changement ou à la fermeture de l’écran. Un contenu identique ne renouvelle pas sa date. `CoffresConnus` vérifie la présence, la taille, l’identité et la date des deux fichiers environ toutes les 3 s en jeu, hors rendu et si le lecteur est libre. Une lecture instable ou illisible conserve le dernier relevé valide de la connexion. En mode isolé les fichiers sont lus dans le dossier du monde. La fusion prend le plus récent par position, serveur à date égale, avec les dates disponibles sur disque. Un ancien relevé client peut donc rester retenu par Java quand la mémoire vive Python a déjà reçu un relevé serveur plus récent dont la date n’est pas encore publiée. Les relevés restent des indications de collecte et peuvent être anciens sans limite d’âge. [Script client](../../jeu/assistant_ia.js), [CoffresConnus.java](../../mod/src/main/java/fr/assistantia/CoffresConnus.java)
 - **Production.** À l’acquisition du calcul, Production relit ses sources propres. Les fichiers de mémoire isolés fournissent des observations historiques, même si leur fichier vient d’être réécrit. Les preuves de stock courant suivent les règles de portée, d’âge, de complétude et de révocation de Production. [Production et anciens projets](production-projets.md#règles-à-préserver)
 
+Le scanner serveur vérifie l’interaction du monde et FTB Chunks avant de lire un bloc. Il
+appelle aussi le contrôle natif du propriétaire GregTech avant de lire l’état ou l’inventaire
+d’une machine. Le script serveur 5 marque les positions protégées et signale les droits
+indisponibles. Base garde la dernière observation datée et suspend l’affichage des quantités.
+Seul un relevé complet avec les droits confirmés permet de constater une absence.
+La règle couvre aussi les coffres vus seulement dans `stockage.json`. Le masque est publié
+dans `coffres_connus.json` et prime sur les quantités mémorisées par Java jusqu’à une observation
+autorisée ou à une absence constatée.
+Une chaudière avec une mesure d’eau seule affiche le volume et « température inconnue ».
+
+`test_storage_snapshots` rejoue les décisions du scanner, leur effet sur un coffre mémorisé
+uniquement par le client et le passage de huit observations à six conteneurs logiques.
+`test_world_freshness` vérifie
+le résumé et le tableau Base avec et sans température, y compris après redémarrage.
+
 ## Tests à lancer
 
 Lancer ces tests depuis la racine du dépôt avec Python et le JDK 17.

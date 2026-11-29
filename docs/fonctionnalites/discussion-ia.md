@@ -66,6 +66,12 @@ Python valide le manifeste `recettes_info.json`, le nombre de recettes et la gé
 
 Une question ou une fiche garde le même index jusqu’au retour du moteur. Les extraits, la sélection locale du contexte et le chemin temporaire correspondent à cet index, même si KubeJS republie le groupe initial. Le contexte indique le groupe et la génération retenus pour le tour. Les instructions de Claude et de Codex désignent ce fichier comme seule source locale de recettes pour le tour et traitent l’absence de référence comme une indisponibilité du catalogue. Leurs outils conservent leurs droits de lecture généraux sur le dossier du jeu.
 
+Une capture vocale au clavier prend l’identité Forge à l’appui. Elle la vérifie au relâchement
+et avant l’envoi après transcription. Une capture commencée hors monde peut être envoyée hors
+monde. `test_question_lifecycle` rejoue ces transitions dans les deux modes du pont.
+Le contrôle de parité de `App.add_history` compare le code historique après retrait du seul bloc
+de rappel des 50 questions, couvert par `test_discussion_menu`.
+
 ## Tests à lancer
 
 ```sh

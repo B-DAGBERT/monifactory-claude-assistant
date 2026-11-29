@@ -140,10 +140,9 @@ class App(GameController, ConversationController, InterfaceController):
             log("Suivi de Discussion indisponible : " + traceback.format_exc())
 
         try:
-            script_changed = self.bridge.install()
+            self.bridge.prepare()
         except Exception as e:
             log(traceback.format_exc())
-            script_changed = False
             self.show_overlay(f"Lien avec le jeu impossible : {e}", hide_after=15000)
 
         for key, event in (
@@ -161,22 +160,14 @@ class App(GameController, ConversationController, InterfaceController):
         self.root.after(1000, self.watch_game)
         self.root.after(1000, self.check_mod_requests)
 
-        hint = (
-            "\n\nScript du jeu mis à jour : dans Minecraft, appuie sur F3 + T (rechargement, environ "
-            "1 min) ou relance le jeu."
-            if script_changed
-            else ""
-        )
         self.show_overlay(
             "Assistant Minecraft prêt.\n"
             f"{HOTKEY_TALK.upper()} (tenir) : parler   Maj+{HOTKEY_TALK.upper()} : écrire\n"
             f"{HOTKEY_HIDE.upper()} : cacher   {HOTKEY_VOICE.upper()} : voix on/off\n"
-            f"{HOTKEY_NEW.title()} : nouvelle conversation{hint}",
-            hide_after=25000 if script_changed else 8000,
+            f"{HOTKEY_NEW.title()} : nouvelle conversation",
+            hide_after=8000,
         )
-        log(
-            f"Démarrage, {ai_provider.label()} : {ai_provider.executable()}, script du jeu {'mis à jour' if script_changed else 'à jour'}"
-        )
+        log(f"Démarrage, {ai_provider.label()} : {ai_provider.executable()}")
         threading.Thread(target=self.prepare_conversation, daemon=True).start()
 
     def run(self):

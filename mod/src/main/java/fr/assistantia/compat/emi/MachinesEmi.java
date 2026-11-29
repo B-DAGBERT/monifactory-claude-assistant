@@ -883,9 +883,14 @@ public final class MachinesEmi {
             EmiRecipe recipe, int n, int demande, BlockPos position, Screen parent) {
         int id = lots.ajouter(recipe, n, position);
         actualiserArbre();
-        if (demande > n && DeclarerFabricationEcran.demandeQuantite(recipe, demande))
+        if (id == 0 || demande <= n || !DeclarerFabricationEcran.demandeQuantite(recipe, demande))
+            return;
+        int surplus =
+                OrdonnancementEmi.surplusDansLesPoches(
+                        recipe, Math.min(demande - n, declarables(recipe)));
+        if (surplus > 0 && DeclarerFabricationEcran.demandeQuantite(recipe, n + surplus))
             Minecraft.getInstance()
-                    .setScreen(new DeclarerFabricationEcran(parent, recipe, n, demande, id));
+                    .setScreen(new DeclarerFabricationEcran(parent, recipe, n, n + surplus, id));
     }
 
     private static void actualiserArbre() {

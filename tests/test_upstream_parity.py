@@ -112,7 +112,19 @@ class ParityTests(unittest.TestCase):
 
     def test_gameplay_functions_preserved(self):
         before = methods(upstream("assistant_mc.py"))
-        after = methods(ast.unparse(application_tree()))
+        tree = application_tree()
+        app = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "App")
+        history = next(
+            n for n in app.body if isinstance(n, ast.FunctionDef) and n.name == "add_history"
+        )
+        # The separate 50-question recall is covered by test_discussion_menu.
+        recall = ast.parse("""
+if who == "toi" and text.strip():
+    previous = getattr(self, "question_history", [])
+    self.question_history = [*previous, text][-QUESTION_HISTORY_LIMIT:]
+""").body[0]
+        self.assertEqual(ast.dump(history.body.pop()), ast.dump(recall))
+        after = methods(ast.unparse(tree))
         tested_bridge_changes = {
             "split_actions",  # Reject scalar action JSON without losing text; test_bridge_resilience.py.
             "App.action_guider",  # Original target above, scoped beam and arrival in test_mod_view.py.
@@ -266,7 +278,12 @@ class ParityTests(unittest.TestCase):
             "App.describe_journal",  # retain usable records beside a damaged record; test_journal_tail.py
             "App.on_talk_start",  # serialize typed and voice questions; test_discussion_menu.py
             "App.on_talk_end",
+            "App.talk_key_down",  # Capture Forge identity on press; test_question_lifecycle.py.
+            "App.talk_key_up",
             "App.on_new",  # Invalidate the generation before restarting; test_question_lifecycle.py.
+            "Bridge.install",  # JAR and script are installed transactionally; test_auto_updates.py.
+            "World.machines",  # Suppress unreadable observations; test_storage_snapshots.py.
+            "machine_status",  # Display partial boiler frames; test_world_freshness.py.
             "App.submit",
             # Carry Production proof through both audio queues; test_production_service.py.
             "Speaker.add",

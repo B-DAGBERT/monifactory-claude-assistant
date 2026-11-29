@@ -34,6 +34,7 @@ public final class RechercheEmi {
     private static Set<String> resultatsPrets = Set.of();
     private static JsonObject derniereVue;
     private static Map<String, Integer> quantites = Map.of(), fabricationsPrecedentes = Map.of();
+    private static List<PlanRetrait.Stock<String>> stocksPortes = List.of();
     private static Map<String, Integer> portes = Map.of(), resultatsTampons = Map.of();
 
     /** Nombre d'objets à sortir de chaque conteneur surligné (position du premier bloc). */
@@ -164,8 +165,11 @@ public final class RechercheEmi {
             net.minecraft.world.inventory.AbstractContainerMenu menu,
             net.minecraft.core.BlockPos ouvert) {
         if (!pret() || CoffreTampon.menuExclu()) return new RetraitCoffre.Plan(List.of(), 0);
-        return RetraitCoffre.planRessources(
-                menu, locaux -> retraitDirect(locaux, ouvert), RechercheEmi::ressource);
+        return RetraitCoffre.planRessourcesLiees(
+                menu,
+                locaux -> retraitDirect(locaux, ouvert),
+                RechercheEmi::ressourceObjet,
+                fluide);
     }
 
     /** Identifiant de registre des relevés historiques sans variantes. */
@@ -175,11 +179,9 @@ public final class RechercheEmi {
         return id == null ? "" : id.toString();
     }
 
-    private static RessourceCollecte ressource(ItemStack item) {
+    private static RessourceCollecte ressourceObjet(ItemStack item) {
         String id = objet.apply(item);
-        // Si une branche demande le contenant comme objet, sa pile n'est comptée qu'une fois.
-        if (!id.isEmpty()) return new RessourceCollecte(id, 1);
-        return fluide.apply(item);
+        return id.isEmpty() ? null : new RessourceCollecte(id, 1);
     }
 
     /**
@@ -202,7 +204,7 @@ public final class RechercheEmi {
         tous.addAll(stocksConnus(ouvert));
         List<PlanRetrait.Prise> prises = new ArrayList<>();
         int nombrePilesTampons = tampons.size() + (tamponOuvert ? locaux.size() : 0);
-        for (var prise : suivi.dansCoffres(tous, nombrePilesTampons, portes)) {
+        for (var prise : suivi.dansCoffres(tous, nombrePilesTampons, portes, stocksPortes)) {
             int index = prise.index() - debut;
             if (index >= 0 && index < locaux.size())
                 prises.add(new PlanRetrait.Prise(index, prise.quantite()));
@@ -298,8 +300,12 @@ public final class RechercheEmi {
         boolean stockChange = false;
         if (revisionPortes != vuePortee) {
             revisionPortes = vuePortee;
-            var physiques = compter(InventaireJoueur.pilesFabrication());
-            if (!portes.equals(physiques)) {
+            var avant = stocksPortes;
+            stocksPortes = stocksPhysiques(InventaireJoueur.pilesFabrication(), true);
+            var physiques = compter(stocksPortes);
+            if (!portes.equals(physiques)
+                    || avant.stream().anyMatch(s -> s.contenant() != null)
+                    || stocksPortes.stream().anyMatch(s -> s.contenant() != null)) {
                 portes = physiques;
                 versionAppliquee = -1;
                 stockChange = true;
@@ -316,7 +322,8 @@ public final class RechercheEmi {
             return;
         revisionDemandeTampon = tampon;
         Set<String> restants =
-                collecte.manquantsApresTampons(stocksTampons(CoffreTampon.piles()), portes);
+                collecte.manquantsApresTampons(
+                        stocksTampons(CoffreTampon.piles()), portes, stocksPortes);
         if (inventaireEnAttente || !restants.equals(demandes)) {
             inventaireEnAttente = false;
             demandes = restants;
@@ -450,6 +457,7 @@ public final class RechercheEmi {
         // recomptés pour le nouvel arbre dès que ses besoins sont connus.
         objets = Set.of();
         quantites = resultatsTampons = Map.of();
+        stocksPortes = List.of();
         portes = aSortir = Map.of();
         reperes = List.of();
         resultatsPrets = Set.of();
@@ -459,13 +467,10 @@ public final class RechercheEmi {
         revision++;
     }
 
-    private static Map<String, Integer> compter(List<net.minecraft.world.item.ItemStack> piles) {
-        Map<String, Integer> stock = new LinkedHashMap<>();
-        for (var pile : piles) {
-            var unite = ressource(pile);
-            if (unite != null) ajouter(stock, unite.id(), unite.quantite(pile.getCount()));
-        }
-        return stock;
+    private static Map<String, Integer> compter(List<PlanRetrait.Stock<String>> stocks) {
+        Map<String, Integer> compte = new LinkedHashMap<>();
+        for (var stock : stocks) ajouter(compte, stock.objet(), stock.quantite());
+        return compte;
     }
 
     private static void ajouter(Map<String, Integer> stock, String id, int nombre) {
@@ -473,11 +478,19 @@ public final class RechercheEmi {
             stock.merge(id, nombre, (a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
     }
 
-    private static List<PlanRetrait.Stock<String>> stocksTampons(
-            List<net.minecraft.world.item.ItemStack> piles) {
-        return compter(piles).entrySet().stream()
-                .map(e -> new PlanRetrait.Stock<>(e.getKey(), e.getValue(), false))
-                .toList();
+    private static List<PlanRetrait.Stock<String>> stocksTampons(List<ItemStack> piles) {
+        return stocksPhysiques(piles, false);
+    }
+
+    private static List<PlanRetrait.Stock<String>> stocksPhysiques(
+            List<ItemStack> piles, boolean porte) {
+        var stocks = new ArrayList<PlanRetrait.Stock<String>>();
+        for (var pile : piles)
+            if (!pile.isEmpty())
+                stocks.addAll(
+                        RessourceCollecte.stocks(
+                                ressourceObjet(pile), fluide.apply(pile), pile.getCount(), porte));
+        return List.copyOf(stocks);
     }
 
     private static void transmettre() {
@@ -535,6 +548,7 @@ public final class RechercheEmi {
         recette = contexte = "";
         attente = inventaireEnAttente = false;
         objets = demandes = idsDemandes = Set.of();
+        stocksPortes = List.of();
         quantites = portes = resultatsTampons = Map.of();
         aSortir = Map.of();
         reperes = List.of();
@@ -696,7 +710,7 @@ public final class RechercheEmi {
         for (var prise :
                 stocks.isEmpty()
                         ? List.<PlanRetrait.Prise>of()
-                        : suivi.dansCoffres(stocks, tampons.size(), portes)) {
+                        : suivi.dansCoffres(stocks, tampons.size(), portes, stocksPortes)) {
             String id = stocks.get(prise.index()).objet();
             int index = prise.index() - tampons.size();
             if (index < 0) {
