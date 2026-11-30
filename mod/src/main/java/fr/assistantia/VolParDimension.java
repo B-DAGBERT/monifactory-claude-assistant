@@ -22,8 +22,8 @@ public final class VolParDimension {
     private static final Path FICHIER =
             FMLPaths.CONFIGDIR.get().resolve("assistantia-vol-dimension.txt");
     private static final int DELAI_TICKS = 10;
-    private static volatile boolean actif;
-    private static boolean modifie;
+    // `null` indique que la préférence locale n'a pas encore été lue.
+    private static volatile Boolean preference;
     private static ClientPacketListener connexion;
     private static ResourceKey<Level> dimension;
     private static int envoisRestants;
@@ -36,7 +36,7 @@ public final class VolParDimension {
     private VolParDimension() {}
 
     public static boolean actif() {
-        return actif;
+        return !Boolean.FALSE.equals(preference);
     }
 
     public static String description() {
@@ -47,24 +47,24 @@ public final class VolParDimension {
     }
 
     public static synchronized void regler(boolean valeur) {
-        if (actif == valeur) return;
-        modifie = true;
-        actif = valeur;
+        if (Boolean.valueOf(valeur).equals(preference)) return;
+        preference = valeur;
         if (!valeur) envoisRestants = 0;
         Ecritures.publier(FICHIER, Ecritures.texte(Boolean.toString(valeur)).persistant());
     }
 
     private static void charger() {
+        boolean valeur;
         try {
-            if (!"true".equals(Files.readString(FICHIER).strip())) return;
+            valeur = "true".equals(Files.readString(FICHIER).strip());
         } catch (NoSuchFileException absent) {
-            return;
+            valeur = true;
         } catch (IOException | SecurityException inaccessible) {
             LogUtils.getLogger().warn("Lecture de la préférence de vol", inaccessible);
-            return;
+            valeur = false;
         }
         synchronized (VolParDimension.class) {
-            if (!modifie) actif = true;
+            if (preference == null) preference = valeur;
         }
     }
 
@@ -83,12 +83,12 @@ public final class VolParDimension {
 
         ResourceKey<Level> actuelle = mc.level.dimension();
         if (!actuelle.equals(dimension)) {
-            envoisRestants = actif && dimension != null ? 2 : 0;
+            envoisRestants = Boolean.TRUE.equals(preference) && dimension != null ? 2 : 0;
             dimension = actuelle;
             ticksAvantEnvoi = DELAI_TICKS;
             return;
         }
-        if (!actif || envoisRestants == 0 || mc.screen instanceof ReceivingLevelScreen) return;
+        if (envoisRestants == 0 || mc.screen instanceof ReceivingLevelScreen) return;
         if (--ticksAvantEnvoi > 0) return;
 
         envoisRestants--;

@@ -288,6 +288,7 @@ public class DashboardLayoutTest {
   var surface=new net.minecraft.world.level.Level();
   var nether=new net.minecraft.world.level.Level(new net.minecraft.resources.ResourceKey<>("nether"));
   var commandes=mc.connexion.commandes;
+  VolParDimension.regler(false);
   assert !VolParDimension.actif();
   mc.level=surface;ticks(1);mc.level=nether;ticks(25);
   assert commandes.isEmpty():"idle when disabled";
@@ -315,9 +316,27 @@ public class DashboardLayoutTest {
   mc.level=surface;
  }
  public static void main(String[] args)throws Exception{
-  if(args.length>0&&args[0].equals("vol-enabled")){
-   for(int i=0;i<100&&!VolParDimension.actif();i++)Thread.sleep(10);
-   assert VolParDimension.actif():"explicit activation survives restart";
+  if(args.length>0&&args[0].equals("vol-disabled")){
+   for(int i=0;i<100&&VolParDimension.actif();i++)Thread.sleep(10);
+   assert !VolParDimension.actif():"explicit opt-out survives restart";
+   var mc=Minecraft.getInstance();
+   mc.level=new net.minecraft.world.level.Level();ticks(1);
+   mc.level=new net.minecraft.world.level.Level(new net.minecraft.resources.ResourceKey<>("nether"));ticks(25);
+   assert mc.connexion.commandes.isEmpty():"saved opt-out sends no commands";
+   return;
+  }
+  if(args.length>0&&args[0].equals("vol-default")){
+   assert VolParDimension.actif():"default enabled without a preference file";
+   var mc=Minecraft.getInstance();
+   var surface=new net.minecraft.world.level.Level();
+   var nether=new net.minecraft.world.level.Level(new net.minecraft.resources.ResourceKey<>("nether"));
+   mc.level=surface;ticks(25);
+   assert mc.connexion.commandes.isEmpty():"first dimension sends no commands";
+   for(int i=0;i<100&&mc.connexion.commandes.isEmpty();i++){
+    mc.level=surface;ticks(1);mc.level=nether;ticks(25);
+    if(mc.connexion.commandes.isEmpty())Thread.sleep(10);
+   }
+   assert mc.connexion.commandes.equals(java.util.List.of("fly","fly")):"default sends two commands";
    return;
   }
   if(args.length>0&&args[0].equals("drawers-disabled")){
@@ -426,17 +445,17 @@ public class DashboardLayoutTest {
    s.mouseClicked(drawers[0]+2,drawers[1]+2,0);render(s);
    assert ReglageDrawers.actif()&&java.nio.file.Files.readString(preference).equals("true")
        &&Pont.envois.size()==avantSac:cas+": drawer option can be restored locally";
-   int[] vol=interrupteur("Vol au changement","✘ Désactivé");
+   int[] vol=interrupteur("Vol au changement","✔ Activé");
    for(int k=0;k<4&&(vol==null||vol[1]+2>=ligneStatut-Theme.ECART);k++){
-    s.mouseScrolled(w/2,h/2,-1);render(s);vol=interrupteur("Vol au changement","✘ Désactivé");}
-   assert vol!=null&&!VolParDimension.actif():cas+": flight option defaults off";
+    s.mouseScrolled(w/2,h/2,-1);render(s);vol=interrupteur("Vol au changement","✔ Activé");}
+   assert vol!=null&&VolParDimension.actif():cas+": flight option defaults on";
    s.mouseClicked(vol[0]+2,vol[1]+2,0);render(s);
    var preferenceVol=preference.resolveSibling("assistantia-vol-dimension.txt");
-   assert VolParDimension.actif()&&java.nio.file.Files.readString(preferenceVol).equals("true");
-   vol=interrupteur("Vol au changement","✔ Activé");assert vol!=null;
-   s.mouseClicked(vol[0]+2,vol[1]+2,0);render(s);
    assert !VolParDimension.actif()&&java.nio.file.Files.readString(preferenceVol).equals("false")
        &&Pont.envois.size()==avantSac:cas+": flight option works without the assistant";
+   vol=interrupteur("Vol au changement","✘ Désactivé");assert vol!=null;
+   s.mouseClicked(vol[0]+2,vol[1]+2,0);render(s);
+   assert VolParDimension.actif()&&java.nio.file.Files.readString(preferenceVol).equals("true");
    Pont.actif=true;
    s.mouseScrolled(w/2,h/2,-1);render(s);
    int[] voix=interrupteur("Lecture à voix","✘ Désactivé");
@@ -595,9 +614,13 @@ class DashboardLayoutTests(unittest.TestCase):
                 [*command, "drawers-disabled"], capture_output=True, text=True, timeout=10
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            (Path(config) / "assistantia-vol-dimension.txt").write_text("true", encoding="utf-8")
             result = subprocess.run(
-                [*command, "vol-enabled"], capture_output=True, text=True, timeout=10
+                [*command, "vol-disabled"], capture_output=True, text=True, timeout=10
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            (Path(config) / "assistantia-vol-dimension.txt").unlink()
+            result = subprocess.run(
+                [*command, "vol-default"], capture_output=True, text=True, timeout=10
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
