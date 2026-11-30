@@ -224,7 +224,13 @@ var empreinte = 'Q1', progresEmpreinte = 'P1', recuMs = 0, erreurServeur = '';
 var perduQuetes = false, erreurMemoire = '';
 var identiteForge = {isolation: () => false, monde: () => '', session: () => ''};
 var appels = {chapitres: 0}, termine = {A: true}, progres = 3;
-var runTick = null, recevoir = null, memoires = [];
+var runTick = null, recevoir = null, recevoirs = {}, memoires = [];
+var envoyes = [], reseauDemandes = [], reseauTransmis = [];
+var ReseauStub = {
+  demande: () => reseauDemandes.shift() || null,
+  transmettre: (d, n, m, s, dim) => { reseauTransmis.push([n, m, s, dim]); return true; },
+  erreur: () => ''
+};
 var memoireStub = {lire: () => null, ecrire: () => {}};
 if (MEMOIRE_DIFFEREE) {
   memoireStub.lireHistorique = nom => { memoires.push(['lire', nom]); return null; };
@@ -253,6 +259,7 @@ var fichierQuetes = {selfTeamData: equipe, getVisibleChapters: e => { appels.cha
 var QuestFileStub = {exists: () => true, INSTANCE: fichierQuetes};
 var Java = {loadClass: function (name) {
   if (name === 'fr.assistantia.EchangesKubeJS') { if (sansMod) throw Error('absent'); return EchangesStub; }
+  if (name === 'fr.assistantia.ReseauVise') { if (sansMod) throw Error('absent'); return ReseauStub; }
   if (name === 'dev.ftb.mods.ftbquests.client.ClientQuestFile') return QuestFileStub;
   if (name === 'fr.assistantia.IdentiteMonde') return identiteForge;
   if (name === 'fr.assistantia.MemoireMondeKubeJS') return memoireStub;
@@ -270,7 +277,8 @@ var joueur = {
   getMainHandItem: () => poches[0], getHealth: () => 20, getMaxHealth: () => 20,
   getFoodData: () => ({getFoodLevel: () => 20}), isDeadOrDying: () => false,
   getInventory: () => ({getItem: i => poches[i], getContainerSize: () => 41}),
-  rayTrace: () => visee, openInventory: {getItems: () => coffre.concat(poches.slice(0, 36))}, sendData: () => {}
+  rayTrace: () => visee, openInventory: {getItems: () => coffre.concat(poches.slice(0, 36))},
+  sendData: (canal, donnees) => envoyes.push([canal, donnees])
 };
 var Client = {player: joueur, screen: null, font: {width: s => s.length * 6}, options: {hideGui: false},
   level: {dimension: 'minecraft:overworld', getDayTime: () => jour, isRaining: () => false,
@@ -280,7 +288,10 @@ var JsonIO = {read: () => null, of: v => ({getAsJsonObject: () => v}),
   parseRaw: s => { throw Error('fallback parse not expected'); }};
 var Platform = {isLoaded: () => true};
 var ClientEvents = {tick: fn => { runTick = fn; }, paintScreen: fn => {}};
-var NetworkEvents = {dataReceived: (canal, fn) => { recevoir = fn; }};
+var NetworkEvents = {dataReceived: (canal, fn) => {
+  recevoirs[canal] = fn;
+  if (canal === 'assistant_ia_monde') recevoir = fn;
+}};
 var console = {error: v => erreursConsole.push(String(v)), warn: () => {}, log: () => {}};
 """
 
@@ -621,6 +632,24 @@ class KubeJSChangeOnlyTests(unittest.TestCase):
         self.assertEqual(r["recu"], 123456)
         self.assertEqual(r["erreurs"], ["données du serveur : relevé illisible"])
         self.assertEqual(r["monde"], 0, "the game thread neither parses nor writes monde.json")
+
+    def test_network_request_and_server_reply_go_through_the_mod(self):
+        r = run_script(
+            self,
+            r"""
+        tick(20);
+        reseauDemandes.push({n: 3});
+        tick(6);
+        r.demandes = envoyes.filter(e => e[0] === 'assistant_ia_reseau').map(e => e[1]);
+        recevoirs['assistant_ia_reseau']({data: {getInt: k => 2, getString: k => ''}});
+        r.reseau = reseauTransmis;
+        r.monde = transmis.length;
+        """,
+        )
+        # Une demande du mod part une seule fois ; la réponse va au mod, pas au relevé du monde.
+        self.assertEqual(r["demandes"], [{"n": 3}])
+        self.assertEqual([entry[0] for entry in r["reseau"]], [2])
+        self.assertEqual(r["monde"], 0)
 
 
 if __name__ == "__main__":

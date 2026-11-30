@@ -80,6 +80,17 @@ def previous_exchanges(
     return "\n".join(lines)
 
 
+def read_game_file(bridge, name):
+    """Relevé du jeu vérifié par le pont, ou None hors du jeu et dans les tests sans pont."""
+    read = getattr(bridge, "read", None)
+    if not callable(read):
+        return None
+    try:
+        return read(name)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 class ConversationController:
     """Questions, fiches et commandes vocales de la discussion."""
 
@@ -243,6 +254,7 @@ class ConversationController:
             read_places=lambda: self.places,
             read_guide=lambda: self.guide,
             read_removed_chests=lambda: self.removed_chests,
+            read_network=lambda: read_game_file(getattr(self, "bridge", None), "reseau.json"),
         )
         return build_question_context(sources, shot, with_storage=with_storage, question=question)
 

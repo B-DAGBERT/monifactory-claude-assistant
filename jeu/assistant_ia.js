@@ -9,7 +9,7 @@
 //   redéclaration à chaque appel. Mettre ce code dans une fonction normale.
 
 const DOSSIER = 'kubejs/assistant/'
-const VERSION_SCRIPT = 18  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
+const VERSION_SCRIPT = 19  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
 const VERSION_RECETTES = 3 // parties liées au manifeste publié après leur écriture
 const RECETTES_PAR_TICK = 400
 const RECETTES_PAR_FICHIER = 15000
@@ -40,6 +40,9 @@ try {
 // Avec le mod : relevés écrits sur son fil d'écriture (le jeu n'attend pas le disque) et
 // progression des quêtes comparée par empreinte. Sans lui, écriture directe comme avant.
 try { Echanges = Java.loadClass('fr.assistantia.EchangesKubeJS') } catch (e) { /* Mod plus ancien. */ }
+// Réseau du bloc regardé (pipes, covers, machines reliées) : demandé et écrit par le mod.
+let Reseau = null
+try { Reseau = Java.loadClass('fr.assistantia.ReseauVise') } catch (e) { /* Mod plus ancien. */ }
 const ECHANGES = Echanges != null && typeof Echanges.publier == 'function'
 const CONFIRMATION_ETAT = 2000    // etat.json inchangé : réécrit pour rester récent (Python : 5 s)
 const PROGRES_QUETES = 30000      // progression de tâche seule : quetes.json réécrit au plus toutes les 30 s
@@ -823,6 +826,31 @@ function recevoirMonde(event) {
 
 NetworkEvents.dataReceived('assistant_ia_monde', event => essayer('données du serveur', () => recevoirMonde(event)))
 
+// Demande du mod (menu ouvert, bloc regardé) : le serveur relit le réseau autour du bloc visé
+function envoyerDemandeReseau() {
+  if (Reseau == null || typeof Reseau.demande != 'function') return
+  let demande = Reseau.demande()
+  if (demande != null) Client.player.sendData('assistant_ia_reseau', demande)
+}
+
+function recevoirReseau(event) {
+  if (Reseau == null || typeof Reseau.transmettre != 'function') return
+  const d = event.data
+  const n = nombre([() => d.getInt('n'), () => d.get('n').getAsInt()])
+  const courant = contexteCourant()
+  if (courant == null || !memeContexte(courant, contexte)) return
+  if (!Number.isSafeInteger(n) || n < 1 || n > 40) return
+  if (courant.monde && (
+    lirePartie(d, 'assistant_monde') !== courant.monde
+    || lirePartie(d, 'assistant_session') !== courant.session
+  )) return
+  let erreurReseau = str(Reseau.erreur())
+  if (erreurReseau !== '') noterErreur('réseau du serveur', erreurReseau)
+  Reseau.transmettre(d, n, courant.monde, courant.session, courant.dimension)
+}
+
+NetworkEvents.dataReceived('assistant_ia_reseau', event => essayer('réseau du serveur', () => recevoirReseau(event)))
+
 // ---------- Boucle ----------
 
 // Chaque tâche a son propre try : une erreur dans l'une ne bloque pas les autres
@@ -844,6 +872,7 @@ ClientEvents.tick(function (event) {
   ticks++
   if (exportRecettes != null) essayer('export des recettes', avancerExportRecettes)
   if (ticks % 5 == 0) essayer('coffres', suivreConteneur)
+  if (Reseau != null) essayer('réseau demandé', envoyerDemandeReseau)
   if (ticks % 4 == 2) essayer('minerais', suivreMinerais)
   if (ticks % 100 == 20) essayer('écriture des minerais', ecrireMinerais)
   if (ticks % 20 == 0) {

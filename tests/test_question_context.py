@@ -66,6 +66,19 @@ def published(folder, lines, *, group="a", generation="g"):
     return RecipeIndex(folder)
 
 
+def without_trees(text):
+    """Le contexte sans les arbres de fabrication joints aux questions de fabrication."""
+    kept, skipping = [], False
+    for line in text.splitlines():
+        if line.startswith("Arbre de fabrication complet calculé"):
+            skipping = True
+        elif skipping and line.startswith("Blocages trouvés"):
+            skipping = False
+        elif not skipping:
+            kept.append(line)
+    return "\n".join(kept)
+
+
 class QuestionContextTests(TestCase):
     def setUp(self):
         self.app = fixture()
@@ -148,16 +161,47 @@ class QuestionContextTests(TestCase):
             "Comment faire Bronze Plate ? Où sont mes outils ?",
             "Comment faire other:bronze_plate ?",
         ):
+            # L’arbre complet s’ajoute aux questions de fabrication sans réduire le contexte.
             self.assertEqual(
-                self.app.context(None, with_storage=True, question=question), full, question
+                without_trees(self.app.context(None, with_storage=True, question=question)),
+                full,
+                question,
             )
+        self.assertIn(
+            "Arbre de fabrication complet calculé par l’assistant pour 1x gtceu:bronze_plate",
+            self.app.context(None, with_storage=True, question="Comment faire Bronze Plate ?"),
+        )
         self.app.recipe_index.by_name["bronze_plate"].add("other:bronze_plate")
         self.assertEqual(
-            self.app.context(None, with_storage=True, question="Comment faire Bronze Plate ?"), full
+            without_trees(
+                self.app.context(None, with_storage=True, question="Comment faire Bronze Plate ?")
+            ),
+            full,
         )
         self.assertTrue(
             question_context("Comment faire gtceu:bronze_plate ?", self.app.recipe_index).focused
         )
+
+    def test_network_relayed_by_the_mod_is_described_for_every_question(self):
+        frame = {
+            "v": 1,
+            "dimension": "minecraft:overworld",
+            "recu": START,
+            "cible": [1, 64, 0],
+            "joueur": [0, 64, 0],
+            "noeuds": [
+                {"p": [1, 64, 0], "b": "gtceu:lv_bender", "k": "m", "m": {"s": "IDLE"}},
+                {"p": [2, 64, 0], "b": "gtceu:tin_small_item_pipe", "k": "i", "c": ["west"]},
+            ],
+            "props": {"gtceu:tin_small_item_pipe": {"k": "i", "r": 0.25, "pr": 4096}},
+        }
+        self.app.bridge = SimpleNamespace(read=lambda name: frame if name == "reseau.json" else None)
+        with patch("monifactory_assistant.game.network.time.time", return_value=START / 1000 + 5):
+            context = self.app.context(
+                None, with_storage=True, question="Pourquoi mon LV Bender est arrêté ?"
+            )
+        self.assertIn("Réseau relevé par le serveur il y a 5 s autour du bloc visé", context)
+        self.assertIn("0.25 stack/s = 16 objets/s", context)
 
     def test_unsupported_recipe_and_expansion_budget_fall_back_without_partial_truncation(self):
         recipes = self.app.recipe_index

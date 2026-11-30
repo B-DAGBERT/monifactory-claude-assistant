@@ -1,8 +1,10 @@
 """Lecture et mise en forme des observations jointes à une question."""
 
+import re
 import time
+import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from monifactory_assistant.game.context import (
@@ -11,6 +13,8 @@ from monifactory_assistant.game.context import (
     describe_storage,
     question_context,
 )
+from monifactory_assistant.game.craft_tree import describe_trees, possessions_from, wants_tree
+from monifactory_assistant.game.network import describe_network
 from monifactory_assistant.game.recipes import RecipeIndex
 from monifactory_assistant.game.storage import Storage
 from monifactory_assistant.game.veins import describe_veins
@@ -31,6 +35,32 @@ class QuestionContextSources:
     read_places: Callable[[], dict[str, dict]]
     read_guide: Callable[[], dict | None]
     read_removed_chests: Callable[[], list[tuple[float, dict, bool]]]
+    # Réseau du bloc visé (reseau.json, déjà validé par le pont) ; absent hors du jeu.
+    read_network: Callable[[], dict | None] = field(default=lambda: None)
+
+
+def _words(question):
+    normalized = "".join(
+        c for c in unicodedata.normalize("NFKD", question.lower()) if not unicodedata.combining(c)
+    )
+    return re.findall(r"[a-z0-9]+", normalized)
+
+
+def craft_trees(question, recipes, sources):
+    """Arbres complets des objets cités quand la question porte sur une fabrication."""
+    if not isinstance(question, str) or recipes is None or not wants_tree(_words(question)):
+        return ""
+    items = [
+        item
+        for item in recipes.items_in(question, limit=3)
+        if recipes.by_output.get(item) or recipes.knows_item(item)
+    ]
+    if not items:
+        return ""
+    possessions = possessions_from(
+        sources.read_game(), sources.read_storage(), sources.read_world()
+    )
+    return describe_trees(items, recipes, possessions)
 
 
 def build_question_context(
@@ -64,6 +94,13 @@ def build_question_context(
         world = describe_world(sources.read_world(), machine_ids=selection.machines)
         if world:
             parts.append(world)
+        if selection.profile != "reglage":
+            network = describe_network(sources.read_network(), recipes)
+            if network:
+                parts.append(network)
+            trees = craft_trees(question, recipes, sources)
+            if trees:
+                parts.append(trees)
         if recipes.catalog is not None and selection.profile != "reglage":
             parts.append(recipes.catalog_context)
         if selection.focused:

@@ -28,6 +28,7 @@ SCOPED_INPUTS = {
     "recherche_emi.json",
     "filons_mod.json",
     "inventaire_joueur.json",
+    "reseau.json",
 }
 SCOPED_OUTPUTS = {"commande.json", "vue_mod.json"}
 SNAPSHOTS = {"vue_mod.json", "stockage.txt", "coffres_connus.json"}

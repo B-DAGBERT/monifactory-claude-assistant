@@ -6,6 +6,7 @@
 - [Contrôleur de conversation](../../monifactory_assistant/application/conversation.py) reçoit les questions, les fiches d’objets et les événements vocaux. [Audio](../../monifactory_assistant/audio.py) gère la capture, la transcription et la lecture.
 - [Construction du contexte](../../monifactory_assistant/application/question_context.py) assemble le texte des observations à partir de lecteurs explicites fournis par le contrôleur.
 - [Index des recettes](../../monifactory_assistant/game/recipes.py) relie les noms cités aux objets du pack et joint leurs recettes à la question. Le [contrôleur de jeu](../../monifactory_assistant/application/game.py) le recharge après chaque export.
+- [Arbre de fabrication](../../monifactory_assistant/game/craft_tree.py) descend l’arbre complet d’un objet cité dans une question de fabrication ou de faisabilité. [Réseau du bloc visé](../../monifactory_assistant/game/network.py) décrit ce que le script serveur a relevé autour du bloc regardé. Le [préprompt](../../monifactory_assistant/prompts.py) en fait des sources prioritaires.
 - [Session](../../monifactory_assistant/providers/session.py) délègue à [Codex](../../monifactory_assistant/providers/codex.py) ou [Claude](../../monifactory_assistant/providers/claude.py) et décide du renouvellement de leur session. [Session enregistrée](../../monifactory_assistant/providers/saved_session.py) tient l’identifiant, sa portée, la génération manuelle, le nombre de questions et l’heure de la dernière question dans `session.json` ou `session_claude.json`. [Discussion en lecture seule](../../monifactory_assistant/ui/discussion.py) sert le suivi local.
 
 ## Règles à préserver
@@ -58,6 +59,31 @@ Les files de synthèse et de lecture conservent la preuve des réponses vocales 
 
 `inventaire_details.txt`, lu seulement par l’IA, n’est relevé que pendant que l’assistant tourne (`Pont.assistantActif()`). Sans lui, rien n’est calculé. À son retour, le fichier est réécrit même inchangé. Seules les piles nouvelles ou modifiées (objet, quantité, usure, NBT) recalculent leur ligne, et le texte reste identique octet pour octet. Le fil d’écriture le remplace, puis écrit en mode isolé son marqueur `inventaire_details_contexte.json` une fois le texte écrit. [Stats](../../mod/src/main/java/fr/assistantia/Stats.java) · [Pont](../../mod/src/main/java/fr/assistantia/Pont.java)
 
+## Arbre complet et réseau du bloc visé
+
+Une question de fabrication ou de faisabilité (faire, fabriquer, crafter, possible, bloque, manque…) qui cite un objet reçoit son arbre complet, deux objets au plus.
+
+- Le coût de chaque objet atteignable est calculé sur le catalogue du tour, comme un plus court chemin dans un graphe ET/OU. Une recette compte une étape, plus 8 pour une machine jamais vue et 1 000 pour une tension pas encore atteinte. S’y ajoute le coût de ses ingrédients.
+- Un stock observé d’au moins 64 coûte zéro. Une matière sans recette coûte 3. Un objet produit seulement par recyclage est traité comme introuvable.
+- Les boucles (poudre ↔ petite poudre, lingot ↔ fluide) coûtent toujours plus que le chemin direct.
+- La tension atteinte est celle des machines électriques observées. Un multibloc sans tier dans son id suit cette tension.
+- Le texte liste chaque étage avec la machine présente ou à obtenir, les matières à réunir et les blocages : tension, machine, source introuvable, boucle.
+
+`test_craft_tree` couvre le blocage lointain, les boucles, le recyclage, les tags et les outils. Sur le catalogue réel du pack, un arbre se calcule en 1 à 2 s.
+
+L’ouverture du menu de l’assistant, ou un bloc à interface regardé en jeu au plus toutes les 30 s, prépare une demande de relevé. [ReseauVise](../../mod/src/main/java/fr/assistantia/ReseauVise.java) la prépare, le script client l’envoie sur le canal `assistant_ia_reseau` et le [script serveur](../../serveur/assistant_ia_serveur.js) (version 6) relève le réseau.
+
+- **Départ :** le bloc visé (jusqu’à 24 blocs dans la visée) et les blocs à interface à moins de 8 blocs du joueur.
+- **Parcours :** le script suit les pipes et câbles GregTech connectés, les sorties automatiques des machines et les pièces des multiblocs. Il s’arrête à 600 blocs ou à 48 blocs du joueur, avec les droits du relevé ordinaire (claims FTB, propriétaire GregTech). Il prend 4 ms de serveur par tick au plus.
+- **Contenu relevé :**
+  - débit, priorité, tension et étanchéité de chaque matériau ;
+  - covers avec leur sens, débit réglé, mode et filtre ;
+  - tier, faces, sortie automatique et dernière recette de chaque machine, avec son énergie et ses tampons.
+- **Écriture :** le mod ajoute le nom affiché et l’infobulle de chaque pipe, cover et machine, puis écrit `reseau.json`. Ce fichier est vérifié par portée comme les autres relevés.
+- **Dans la question :** le résumé est joint tant que le relevé a moins de 3 min. Les débits du pipe le plus lent, du cover et de la recette en cours y sont calculés.
+
+`test_server_network` exécute le relevé serveur sous Node sur une chaîne simulée. Le script serveur doit être redéployé sur le serveur (`kubejs/server_scripts`, puis `/reload`) pour activer le relevé.
+
 ## Recettes jointes à une question
 
 L’index joint les recettes de trois objets cités au plus. Il traite d’abord les identifiants explicites dans leur ordre d’apparition, puis les noms longs. Il essaie l’identifiant entier avant de retirer les points finaux un par un, jusqu’au premier identifiant connu. Cette règle s’applique aussi à la sélection du contexte. Un nom d’objet exact garde la priorité sur le matériau. Par exemple, « glass » désigne `minecraft:glass` et « chromium » désigne le lingot, puis la poudre s’il reste une place. Quand le lingot manque, l’index choisit la poudre ou, à défaut, la gemme. Le fluide homonyme `gtceu:chromium` est choisi sur citation explicite. Les recettes de recyclage passent après les autres.
@@ -77,7 +103,7 @@ de rappel des 50 questions, couvert par `test_discussion_menu`.
 ```sh
 python -m unittest tests.test_discussion_menu tests.test_discussion_viewer tests.test_discussion_session tests.test_transport -v
 python -m unittest tests.test_question_context tests.test_question_lifecycle tests.test_production_conversation tests.test_production_service -v
-python -m unittest tests.test_recipe_loading tests.test_upstream_parity -v
+python -m unittest tests.test_recipe_loading tests.test_upstream_parity tests.test_craft_tree tests.test_server_network -v
 python -m unittest tests.test_providers tests.test_integration tests.test_ai_settings -v
 python -m unittest tests.test_stats_publication tests.test_bridge_world_scope -v
 ```
