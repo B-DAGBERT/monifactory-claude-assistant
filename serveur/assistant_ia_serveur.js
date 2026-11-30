@@ -43,8 +43,11 @@ function essayerServeur(nom, tache) {
 function liste(x) {
   if (x == null) return []
   const out = []
-  if (typeof x.iterator == 'function') {
-    const it = new ArrayList(x).iterator()
+  // Un tableau Java lève une erreur sur un membre inconnu (iterator) au lieu de rendre undefined.
+  let collection = false
+  try { collection = typeof x.iterator == 'function' } catch (e) { collection = false }
+  if (collection) {
+    let it = new ArrayList(x).iterator()
     while (it.hasNext()) out.push(it.next())
   } else {
     for (let i = 0; i < x.length; i++) out.push(x[i])
@@ -488,8 +491,12 @@ let travailReseau = null                     // un relevé à la fois
 
 function directions() {
   if (directionsJava == null) {
-    // Ordre de l'énumération : DOWN, UP, NORTH, SOUTH, WEST, EAST, comme FACES.
-    directionsJava = liste(Java.loadClass('net.minecraft.core.Direction').values())
+    // Ordre de l'énumération : DOWN, UP, NORTH, SOUTH, WEST, EAST, comme FACES. Un tableau Java
+    // se lit par indice : Rhino lève une erreur sur tout autre membre (iterator compris).
+    let valeurs = Java.loadClass('net.minecraft.core.Direction').values()
+    let copie = []
+    for (let i = 0; i < valeurs.length; i++) copie.push(valeurs[i])
+    directionsJava = copie
   }
   return directionsJava
 }
@@ -880,7 +887,8 @@ function tickReseau(serveur) {
   }
   const travail = travailReseau
   const joueur = liste(serveur.players).find(p => str(p.getName().getString()) === travail.nom)
-  if (joueur == null || joueur.level !== travail.level) {
+  // Deux enveloppes Rhino d'un même monde ne sont pas forcément identiques : comparer les noms.
+  if (joueur == null || str(joueur.level.dimension) !== str(travail.level.dimension)) {
     travailReseau = null
     return
   }

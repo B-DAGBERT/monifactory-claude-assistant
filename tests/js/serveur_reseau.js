@@ -6,6 +6,15 @@ const FACES = ['down', 'up', 'north', 'south', 'west', 'east']
 const DIRS = FACES.map(n => ({ name: n, toString() { return n } }))
 class ArrayList { constructor(x) { this.items = Array.from(x.items || x) } iterator() { let i = 0, a = this.items; return { hasNext: () => i < a.length, next: () => a[i++] } } }
 class BlockPos { constructor(x, y, z) { this.x = x; this.y = y; this.z = z } getX() { return this.x } getY() { return this.y } getZ() { return this.z } }
+// Un tableau Java vu par Rhino : length et indices seulement, toute autre lecture lève une erreur.
+function tableauJava(valeurs, classe) {
+  return new Proxy(valeurs, {
+    get(cible, cle) {
+      if (typeof cle === 'symbol' || cle === 'length' || /^[0-9]+$/.test(cle)) return cible[cle]
+      throw new Error('InternalError: Java class "[L' + classe + ';" has no public instance field or method named "' + cle + '".')
+    }
+  })
+}
 const handlers = {}, ticks = []
 const sent = []
 const world = new Map()
@@ -47,7 +56,7 @@ const level = {
 const player = { level, getName: () => ({ getString: () => 'Ben' }), getX: () => 2.5, getY: () => 64, getZ: () => 3.5, sendData: (c, d) => sent.push([c, d]) }
 const Java = { loadClass: name => ({
   'java.util.ArrayList': ArrayList, 'net.minecraft.core.BlockPos': BlockPos,
-  'net.minecraft.core.Direction': { values: () => DIRS },
+  'net.minecraft.core.Direction': { values: () => tableauJava(DIRS, 'net.minecraft.core.Direction') },
   'com.gregtechceu.gtceu.common.machine.owner.MachineOwner': { canOpenOwnerMachine: () => true },
   'net.minecraftforge.common.capabilities.ForgeCapabilities': { FLUID_HANDLER: 'fh' },
   'net.minecraftforge.registries.ForgeRegistries': { FLUIDS: { getKey: () => 'minecraft:water' } }

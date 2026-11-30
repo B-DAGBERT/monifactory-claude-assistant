@@ -106,12 +106,16 @@ def _genre_accolade(code, position):
 
 
 def const_dans_un_bloc_de_fermeture(code):
-    """Lignes des ``const`` déclarés dans un bloc d'une fonction qui contient une fermeture."""
+    """Lignes des ``const`` déclarés dans un bloc d'une fonction qui contient une fermeture.
+
+    Un ``catch`` crée lui aussi une portée imbriquée : rhino-forge 2001.2.3 lève la même erreur
+    (vérifié avec le jar du pack en décembre 2026, sur ``liste()`` du script serveur).
+    """
     propre = _neutraliser(code)
     pile = []  # genres des accolades ouvertes
     fonctions = [{"fermeture": False, "consts": []}]  # niveau du script en bas
     fautes = []
-    jeton = re.compile(r"=>|\bfunction\b|\bconst\b|[{}]")
+    jeton = re.compile(r"=>|\bfunction\b|\bcatch\b|\bconst\b|[{}]")
     for m in jeton.finditer(propre):
         t = m.group()
         if t == "{":
@@ -125,7 +129,7 @@ def const_dans_un_bloc_de_fermeture(code):
                 cadre = fonctions.pop()
                 if cadre["fermeture"]:
                     fautes.extend(cadre["consts"])
-        elif t in ("=>", "function"):
+        elif t in ("=>", "function", "catch"):
             fonctions[-1]["fermeture"] = True
         elif t == "const":
             interieur = [g for g in pile if g != "objet"]
@@ -146,6 +150,9 @@ class RhinoConstTests(unittest.TestCase):
         self.assertEqual(const_dans_un_bloc_de_fermeture(echoue), [1])
         self.assertEqual(const_dans_un_bloc_de_fermeture(avec_let), [])
         self.assertEqual(const_dans_un_bloc_de_fermeture(sans_fermeture), [])
+        # Cas 5 : un catch suffit, comme dans liste() du script serveur v6.
+        avec_catch = "function f(x){ try { x() } catch (e) {} if (x) { const it = 1 } }"
+        self.assertEqual(const_dans_un_bloc_de_fermeture(avec_catch), [1])
         # Par prudence, l'en-tête d'une boucle compte comme un bloc.
         boucle = "function f(l){ const g = () => 1; for (const x of l) { g() } }"
         self.assertEqual(const_dans_un_bloc_de_fermeture(boucle), [1])
