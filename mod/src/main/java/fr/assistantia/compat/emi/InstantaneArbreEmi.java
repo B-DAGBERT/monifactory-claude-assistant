@@ -259,7 +259,7 @@ public record InstantaneArbreEmi(
         return false;
     }
 
-    private static boolean memeVariante(EmiStack a, EmiStack b) {
+    static boolean memeVariante(EmiStack a, EmiStack b) {
         return a.getItemStack().isEmpty() == b.getItemStack().isEmpty()
                 && a.getId().equals(b.getId())
                 && Objects.equals(a.getNbt(), b.getNbt());
@@ -371,7 +371,8 @@ public record InstantaneArbreEmi(
                             reutilisable,
                             recette,
                             List.copyOf(machines),
-                            lot),
+                            lot,
+                            List.copyOf(variantesMachine)),
                     branche);
         } finally {
             chemin.remove(node);

@@ -187,6 +187,7 @@ final class RetraitMeCycle {
                         null,
                         null,
                         null,
+                        null,
                         Terminal.class.getMethod("isPowered"),
                         null,
                         null,

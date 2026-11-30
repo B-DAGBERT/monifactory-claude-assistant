@@ -140,6 +140,23 @@ public final class DispositionCoffreTest {
         assert d.chevauche() : d;
         entiers("côté étroit machine", d, MACHINE);
 
+        // Les quatre commandes ME se replient sur le côté sans masquer la recherche AE2.
+        Zone terminal = new Zone(66, 7, 239, 229);
+        var me = new Libelles(90, 162, 104, true);
+        assert DispositionCoffre.calculer(366, 243, terminal, 7, me).chevauche();
+        var coteMe = DispositionCoffre.groupesLateraux(366, 243, terminal, List.of(), 12, me);
+        assert coteMe != null && !coteMe.cadre().croise(terminal) : coteMe;
+        assert coteMe.cadre().x() >= 0 && coteMe.cadre().y() > 0 : coteMe;
+        assert coteMe.cadre().droite() <= 366 && coteMe.cadre().bas() <= 243 : coteMe;
+        assert coteMe.pages() && coteMe.parPage() > 0 : coteMe;
+        assert !coteMe.prendre().croise(coteMe.tout()) : coteMe;
+        assert coteMe.prendre().hauteur() == 2 * DispositionCoffre.BOUTON + 2 : coteMe;
+        assert coteMe.tout().bas() < coteMe.cadre().bas() : coteMe;
+        var obstacles = List.of(new Zone(0, 0, 65, 53), new Zone(309, 0, 28, 115));
+        var compactMe = DispositionCoffre.groupesLateraux(366, 243, terminal, obstacles, 1, me);
+        assert compactMe != null && obstacles.stream().noneMatch(compactMe.cadre()::croise)
+                : compactMe;
+
         // Beaucoup d'objets dans un bandeau : flèches et page de 9 au plus.
         d = DispositionCoffre.calculer(480, 360, petit, 40);
         verifier("bandeau paginé", d, 480, 360, petit, 40);

@@ -56,7 +56,10 @@ public final class RelachementSouris {
     @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
     public static void relache(ScreenEvent.MouseButtonReleased.Pre event) {
         Screen courant = event.getScreen();
-        boolean suite = pris && courant == ecran && event.getButton() == bouton;
+        boolean suite =
+                pris
+                        && event.getButton() == bouton
+                        && (courant == ecran || courant instanceof AbstractContainerScreen<?>);
         boolean orphelin =
                 courant instanceof AbstractContainerScreen<?>
                         && ecran != null

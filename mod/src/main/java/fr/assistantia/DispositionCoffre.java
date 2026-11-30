@@ -222,6 +222,78 @@ public final class DispositionCoffre {
         return bandeau.placer(x, MARGE, true);
     }
 
+    /** Place deux groupes de deux boutons sur le côté si le bandeau recouvre le conteneur. */
+    public static Disposition groupesLateraux(
+            int largeurEcran,
+            int hauteurEcran,
+            Zone conteneur,
+            List<Zone> obstacles,
+            int objets,
+            Libelles libelles) {
+        int gauche = conteneur.x() - ECART - MARGE;
+        int droite = largeurEcran - conteneur.droite() - ECART - MARGE;
+        for (int largeur = Math.max(gauche, droite); colonnes(largeur) >= 2; largeur--) {
+            var bloc = blocGroupes(hauteurEcran, largeur, Math.max(1, objets), libelles);
+            if (bloc == null) continue;
+            var aGauche =
+                    largeur <= gauche ? poserGroupes(bloc, MARGE, hauteurEcran, obstacles) : null;
+            if (aGauche != null) return aGauche;
+            if (largeur <= droite) {
+                var aDroite =
+                        poserGroupes(bloc, largeurEcran - largeur - MARGE, hauteurEcran, obstacles);
+                if (aDroite != null) return aDroite;
+            }
+        }
+        return null;
+    }
+
+    private static Disposition blocGroupes(
+            int hauteurEcran, int largeur, int objets, Libelles libelles) {
+        int groupe = 2 * BOUTON + 2;
+        int colonnes = colonnes(largeur);
+        var bloc = bloc(hauteurEcran - groupe, objets, colonnes, libelles);
+        if (bloc == null) return null;
+        int x = bloc.grille().x(), y = bloc.grille().bas();
+        int interieur = largeur - x - BORD;
+        var prendre = new Zone(x, y, interieur, groupe);
+        var tout = new Zone(x, prendre.bas() + 2, interieur, groupe);
+        var cadre = new Zone(0, 0, largeur, tout.bas() + BORD);
+        if (cadre.hauteur() + 2 * MARGE > hauteurEcran) return null;
+        var titre = new Zone(x, bloc.titre().y(), interieur, bloc.titre().hauteur());
+        return new Disposition(
+                cadre,
+                titre,
+                bloc.grille(),
+                colonnes,
+                bloc.lignes(),
+                true,
+                false,
+                bloc.precedent(),
+                bloc.suivant(),
+                prendre,
+                tout);
+    }
+
+    private static Disposition poserGroupes(
+            Disposition bloc, int x, int hauteurEcran, List<Zone> obstacles) {
+        int largeur = largeur(bloc), hauteur = hauteur(bloc);
+        var voisins =
+                obstacles.stream().filter(z -> x < z.droite() && x + largeur > z.x()).toList();
+        int centre = (hauteurEcran - hauteur) / 2;
+        var candidats = new ArrayList<Integer>();
+        candidats.add(centre);
+        for (var z : voisins) {
+            candidats.add(z.y() - hauteur - ECART);
+            candidats.add(z.bas() + ECART);
+        }
+        return candidats.stream()
+                .filter(y -> y >= MARGE && y + hauteur <= hauteurEcran - MARGE)
+                .filter(y -> voisins.stream().noneMatch(z -> y < z.bas() && y + hauteur > z.y()))
+                .min(java.util.Comparator.comparingInt(y -> Math.abs(y - centre)))
+                .map(y -> bloc.placer(x, y, false))
+                .orElse(null);
+    }
+
     private static int largeur(Disposition d) {
         return d.cadre().largeur();
     }
@@ -240,7 +312,13 @@ public final class DispositionCoffre {
      * Construit en (0, 0).
      */
     private static Disposition bandeau(int largeurEcran, int objets, Libelles l) {
-        int fixe = BARRE + BORD + ECART + ECART + l.prendre() + 2 + l.tout() + BORD;
+        int largeurBoutons = l.prendre() + 2 + l.tout();
+        int minimum = TITRE_MIN + ICONE + (objets > 1 ? FLECHES : 0);
+        int marges = BARRE + 2 * BORD + 2 * ECART;
+        boolean superposes =
+                l.entiers() && largeurEcran - 2 * MARGE - marges - largeurBoutons < minimum;
+        if (superposes) largeurBoutons = Math.max(l.prendre(), l.tout());
+        int fixe = marges + largeurBoutons;
         int place = largeurEcran - 2 * MARGE - fixe; // titre, icônes et flèches éventuelles
         int largeurTitre = l.titre();
         int colonnes = Math.min(Math.min(objets, COLONNES_MAX), libre(place - largeurTitre));
@@ -261,9 +339,16 @@ public final class DispositionCoffre {
             bx += FLECHES;
         }
         Zone prendre = new Zone(bx, by, l.prendre(), BOUTON);
-        Zone tout = new Zone(prendre.droite() + 2, by, l.tout(), BOUTON);
+        Zone tout =
+                superposes
+                        ? new Zone(bx, prendre.bas() + 2, l.tout(), BOUTON)
+                        : new Zone(prendre.droite() + 2, by, l.tout(), BOUTON);
         return new Disposition(
-                new Zone(0, 0, tout.droite() + BORD, BORD + 18 + BORD),
+                new Zone(
+                        0,
+                        0,
+                        Math.max(prendre.droite(), tout.droite()) + BORD,
+                        Math.max(BORD + 18, tout.bas()) + BORD),
                 titre,
                 grille,
                 colonnes,

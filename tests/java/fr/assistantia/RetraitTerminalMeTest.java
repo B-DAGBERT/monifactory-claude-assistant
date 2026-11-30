@@ -7,12 +7,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.function.Consumer;
 import java.lang.ref.WeakReference;
 import java.util.Set;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 
 /** Terminal AE2 simulé avec réponses différées, piloté par le vrai traitement client. */
 public final class RetraitTerminalMeTest {
@@ -396,7 +398,6 @@ public final class RetraitTerminalMeTest {
     private static final EmiRecipe BAIN = new EmiRecipe();
     private static EntreesTerminalMe.Releve postes = EntreesTerminalMe.VIDE;
     private static Recherche recherche;
-    private static List<Lot> objets;
 
     private static class EnvoiMachine {
         static boolean occupe() {
@@ -414,7 +415,29 @@ public final class RetraitTerminalMeTest {
         record Prise(int index, int quantite) {}
     }
 
-    private record Recherche(EntreesTerminalMe observateur) {}
+    private record Recherche(EntreesTerminalMe observateur) {
+        Map<EmiStack, Object> clesExactes() {
+            return Map.of();
+        }
+    }
+
+    private static final class FabricationMe {
+        record Proposition(Object cle, ItemStack pile, boolean peutCommander) {}
+
+        FabricationMe(Map<EmiStack, Object> cles, Map<Object, Long> patterns) {}
+
+        boolean proposer(String recette, int manque) {
+            return false;
+        }
+
+        boolean peutDeleguer(String recette, int manque) {
+            return false;
+        }
+
+        List<Proposition> propositions() {
+            return List.of();
+        }
+    }
 
     private static Recherche recherche(InstantaneArbreEmi arbre) {
         if (recherche == null) recherche = new Recherche(new EntreesTerminalMe());
@@ -572,10 +595,22 @@ public final class RetraitTerminalMeTest {
         List<PlanRetrait.Prise> retraitsReseau(String operation, int lots) {
             return retraitsReseau(operation, lots, Map.of(), Set.of());
         }
+
+        List<PlanRetrait.Prise> retraitsReseau(
+                String operation,
+                int lots,
+                Map<EmiRecipe, Integer> entrees,
+                Set<EmiRecipe> incertaines,
+                BiPredicate<String, Integer> deleguer) {
+            return retraitsReseau(operation, lots, entrees, incertaines);
+        }
     }
 
     private static List<Entree> lire(
-            AbstractContainerMenu actif, InstantaneArbreEmi instantane, boolean complet) {
+            AbstractContainerMenu actif,
+            InstantaneArbreEmi instantane,
+            boolean complet,
+            Map<Object, Long> patterns) {
         recherche(instantane);
         return actif.stock > 0
                 ? List.of(new Entree(7L, PRODUIT.id, PRODUIT, null, /* STOCK_NATIF */ actif.stock))

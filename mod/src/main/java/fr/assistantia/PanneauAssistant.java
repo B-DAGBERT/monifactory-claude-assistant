@@ -207,18 +207,27 @@ public final class PanneauAssistant {
 
     /** L'interface, ses cases (upgrades comprises) et les widgets ajoutés autour par son mod. */
     public static Zone occupee(AbstractContainerScreen<?> screen) {
+        Zone zone = conteneur(screen);
+        Zone externe = DispositionCoffre.entourage(zone, widgets(screen));
+        // Les titres et onglets LDLib peuvent être déportés sans toucher le rectangle vanilla.
+        // Ils appartiennent bien au conteneur ; les commandes FTB isolées restent exclues.
+        return externe.union(
+                EmpriseModulaire.occupee(screen.getMenu(), zone, screen.width, screen.height));
+    }
+
+    public static Zone conteneur(AbstractContainerScreen<?> screen) {
+        return new Zone(
+                screen.getGuiLeft(), screen.getGuiTop(), screen.getXSize(), screen.getYSize());
+    }
+
+    public static List<Zone> widgets(AbstractContainerScreen<?> screen) {
         int gauche = screen.getGuiLeft(), haut = screen.getGuiTop();
-        Zone zone = new Zone(gauche, haut, screen.getXSize(), screen.getYSize());
         List<Zone> widgets = new ArrayList<>();
         for (Slot s : screen.getMenu().slots)
             if (s.isActive())
                 ajouter(screen, widgets, new Zone(gauche + s.x - 1, haut + s.y - 1, 18, 18));
         for (GuiEventListener enfant : screen.children()) ajouter(screen, widgets, zone(enfant));
-        Zone externe = DispositionCoffre.entourage(zone, widgets);
-        // Les titres et onglets LDLib peuvent être déportés sans toucher le rectangle vanilla.
-        // Ils appartiennent bien au conteneur ; les commandes FTB isolées restent exclues.
-        return externe.union(
-                EmpriseModulaire.occupee(screen.getMenu(), zone, screen.width, screen.height));
+        return widgets;
     }
 
     /** Ignore les widgets cachés hors écran et les grandes racines transparentes. */

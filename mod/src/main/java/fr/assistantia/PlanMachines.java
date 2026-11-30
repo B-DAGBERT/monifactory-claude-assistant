@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /** Besoins de fabrication après réservation des produits déjà disponibles, de haut en bas. */
@@ -17,7 +18,8 @@ public final class PlanMachines {
             boolean reutilisable,
             R recette,
             List<Noeud<T, R>> enfants,
-            Object lotIdentique) {
+            Object lotIdentique,
+            List<T> variantes) {
         public Noeud(
                 Predicate<T> accepte,
                 long quantite,
@@ -26,6 +28,25 @@ public final class PlanMachines {
                 R recette,
                 List<Noeud<T, R>> enfants) {
             this(accepte, quantite, production, reutilisable, recette, enfants, null);
+        }
+
+        public Noeud(
+                Predicate<T> accepte,
+                long quantite,
+                long production,
+                boolean reutilisable,
+                R recette,
+                List<Noeud<T, R>> enfants,
+                Object lotIdentique) {
+            this(
+                    accepte,
+                    quantite,
+                    production,
+                    reutilisable,
+                    recette,
+                    enfants,
+                    lotIdentique,
+                    List.of());
         }
     }
 
@@ -69,8 +90,19 @@ public final class PlanMachines {
             List<PlanRetrait.Stock<T>> stock,
             Map<R, List<PlanRetrait.Stock<T>>> entrees,
             Set<R> postesInconnus) {
+        return retraits(root, batches, stock, entrees, postesInconnus, (noeud, manque) -> false);
+    }
+
+    /** La délégation couvre le manque de cette branche pour ce calcul, sans réserver de stock. */
+    public static <T, R> List<PlanRetrait.Prise> retraits(
+            Noeud<T, R> root,
+            long batches,
+            List<PlanRetrait.Stock<T>> stock,
+            Map<R, List<PlanRetrait.Stock<T>>> entrees,
+            Set<R> postesInconnus,
+            BiPredicate<Noeud<T, R>, Integer> deleguer) {
         int[] prises = new int[stock.size()];
-        calculer(root, batches, stock, prises, null, null, entrees, postesInconnus);
+        calculer(root, batches, stock, prises, null, null, entrees, postesInconnus, deleguer);
         var resultat = new ArrayList<PlanRetrait.Prise>();
         for (int i = 0; i < prises.length; i++)
             if (prises[i] > 0) resultat.add(new PlanRetrait.Prise(i, prises[i]));
@@ -86,6 +118,28 @@ public final class PlanMachines {
             BiConsumer<Noeud<T, R>, EtatBesoin> observation,
             Map<R, List<PlanRetrait.Stock<T>>> entrees,
             Set<R> postesInconnus) {
+        return calculer(
+                root,
+                batches,
+                stock,
+                prises,
+                utilises,
+                observation,
+                entrees,
+                postesInconnus,
+                (noeud, manque) -> false);
+    }
+
+    private static <T, R> List<Operation<R>> calculer(
+            Noeud<T, R> root,
+            long batches,
+            List<PlanRetrait.Stock<T>> stock,
+            int[] prises,
+            int[] utilises,
+            BiConsumer<Noeud<T, R>, EtatBesoin> observation,
+            Map<R, List<PlanRetrait.Stock<T>>> entrees,
+            Set<R> postesInconnus,
+            BiPredicate<Noeud<T, R>, Integer> deleguer) {
         var engagees = new LinkedHashMap<R, List<PlanRetrait.Stock<T>>>();
         entrees.forEach((r, piles) -> engagees.put(r, new ArrayList<>(piles)));
         var reserve = new ArrayList<>(stock);
@@ -160,7 +214,7 @@ public final class PlanMachines {
                                     couvert,
                                     manque,
                                     d.node().recette() == null ? 0 : fois));
-                if (manque <= 0) continue;
+                if (manque <= 0 || deleguer.test(d.node(), manque)) continue;
                 if (!d.node().reutilisable())
                     surplus.retenir(d.node().lotIdentique(), manque, production);
                 if (d.node().reutilisable() && d.node().recette() != null)

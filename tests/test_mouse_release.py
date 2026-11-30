@@ -55,6 +55,7 @@ public class RelachementTest {
   appui(recette,0,false);assert relache(coffre,0):"↓ d'EMI rend le coffre : relâchement retenu";
   appui(suivi,0,false);assert relache(machine,0):"Confirmer de la déclaration rend la machine";
   appui(coffre,0,false);assert !relache(machine,0):"d'un conteneur à un autre : comportement du jeu";
+  appui(coffre,0,true);assert relache(machine,0):"le bouton Commander peut ouvrir le menu natif avant le relâchement";
   assert !relache(coffre,0):"appui dans le monde (sans écran) puis coffre ouvert : rien retenu";
   appui(suivi,0,false);assert !relache(suivi,0):"écran sans conteneur : relâchement normal";
   var pris=new ScreenEvent.MouseButtonPressed.Pre(coffre,0);RelachementSouris.consommer(pris);

@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.ItemStack;
@@ -137,9 +138,19 @@ record StockFabricationEmi(
             Map<R, List<PlanRetrait.Stock<EmiStack>>> entrees,
             Set<R> postesInconnus) {
         if (reseau.stream().noneMatch(s -> s.quantite() > 0)) return List.of();
+        return retraitsReseau(arbre, lots, entrees, postesInconnus, (noeud, manque) -> false);
+    }
+
+    <R> List<PlanRetrait.Prise> retraitsReseau(
+            PlanMachines.Noeud<EmiStack, R> arbre,
+            long lots,
+            Map<R, List<PlanRetrait.Stock<EmiStack>>> entrees,
+            Set<R> postesInconnus,
+            BiPredicate<PlanMachines.Noeud<EmiStack, R>, Integer> deleguer) {
         var couverture = couverture();
         int debutReseau = couverture.size() - reseau.size();
-        return PlanMachines.retraits(arbre, lots, couverture, entrees, postesInconnus).stream()
+        return PlanMachines.retraits(arbre, lots, couverture, entrees, postesInconnus, deleguer)
+                .stream()
                 .filter(p -> p.index() >= debutReseau)
                 .map(p -> new PlanRetrait.Prise(p.index() - debutReseau, p.quantite()))
                 .toList();

@@ -119,6 +119,7 @@ class MeTerminalPanelTests(unittest.TestCase):
         fin = self.terminal.index("private static boolean erreur;", debut)
         champs = (
             corps(self.terminal, "private record Lot(")
+            + corps(self.terminal, "private record Ligne(")
             + corps(self.terminal, "private record Acces(")
             + corps(self.terminal, "private record Vue(")
             + corps(self.terminal, "private record Entree(")
@@ -134,6 +135,7 @@ class MeTerminalPanelTests(unittest.TestCase):
                 "private static void lancer(",
                 "private static void observer(",
                 "private static void actualiser(",
+                "private static List<Ligne> lignes(",
                 "private static boolean memeStock(",
                 "private static void retirer(Lot",
                 "private static List<PlanRetrait.Stock<ItemStack>> stocks(",

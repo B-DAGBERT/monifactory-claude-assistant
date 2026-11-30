@@ -5,6 +5,8 @@
 - Ouvrir un terminal de stockage ou de fabrication AE2 avec un **Recipe Tree** sélectionné.
   Le panneau **Réseau ME** propose **Prendre** pour l’objet choisi et **Tout** pour le reste.
   Pendant un retrait, **Arrêter** ou un autre clic dans le terminal interrompt la suite.
+- **Commander** ouvre la quantité de fabrication dans AE2. **Suivi AE2** ouvre l’état des CPU
+  et permet de consulter ou d’annuler un job dans le terminal natif.
 - [TerminalMe](../../mod/src/main/java/fr/assistantia/compat/emi/TerminalMe.java) lit les
   entrées natives, affiche les quantités et déclenche les retraits. [StockFabricationEmi](../../mod/src/main/java/fr/assistantia/compat/emi/StockFabricationEmi.java)
   partage le stock utile avec l’arbre EMI et déduplique le chevauchement possible avec les tampons.
@@ -16,7 +18,7 @@
   peut déjà compter ce tampon.
 - Déduire les poches, les sacs pris en compte et les tampons. Retenir les composants prêts avant
   les matières de leur branche. Seules les entrées natives en stock autorisent le retrait.
-  L’autofabrication reste à gérer dans AE2. Le volume du réseau couvre la branche fluide de
+  Le volume du réseau couvre la branche fluide de
   l’arbre tant que le terminal est ouvert. **Prendre** et **Tout** mesurent ce volume en mB.
 - Pour un retrait sous 1 000 mB, essayer d’abord une **Glass Vial** compatible, puis un drum.
   À partir de 1 000 mB, utiliser un drum. Si les poches ne contiennent aucun contenant
@@ -81,15 +83,41 @@
 Le volume d’un fût porté ou relevé dans le tampon réduit le quota liquide. Un fût visible par un bus de stockage ME est dédupliqué comme objet. Le quota est calculé en mB, et le retrait reste confirmé par le transfert natif.
 Si la recette accepte deux fûts pour le même besoin d’objet, elle peut réserver le plus petit et utiliser le volume de l’autre. `ParcoursStockTest` vérifie le quota dans les deux ordres du tampon.
 
+## Commander depuis l’arbre EMI
+
+- Le plan du terminal alloue d’abord les poches, le backpack, le tampon et le stock physique ME.
+  Pour 12 Fused Quartz demandés, 3 portés et 4 en cellule, il affiche **Prendre 4** et **Commander 5**.
+  Au premier composant manquant que le réseau sait fabriquer, la proposition couvre cette quantité
+  dans le panneau et la recherche s’arrête sur cette branche. Un autre besoin des mêmes ingrédients
+  reste visible. Les autres vues de l’arbre continuent à utiliser leurs relevés et leurs lots confirmés.
+- L’option **Commander** dépend de la clé exacte annoncée par AE2, qui inclut le NBT, même à
+  stock zéro. Au clic, le panneau relit le terminal et l’arbre avant d’envoyer l’action native
+  `AUTO_CRAFT`. Le champ du menu de quantité s’initialise côté client. Le joueur poursuit dans AE2,
+  qui calcule le plan, vérifie le CPU et traite la confirmation, les erreurs et l’annulation.
+- La version AE2 du pack (`15.4.10-cosmolite.36`, embarquée par Moni Labs) synchronise des
+  informations de suivi natives. Elles ne fournissent pas de lien vérifiable entre un clic du
+  panneau et le job accepté. Les commandes restent dans **Suivi AE2**. Les sous-recettes restent
+  actives dans EMI, et une sortie est comptée au prochain relevé physique du terminal.
+- Si le pattern manque, **Recette** ouvre la recette choisie dans EMI. Sur le terminal d’encodage,
+  **Transférer** utilise le remplisseur EMI. Pour la recette Fused Quartz du pack, la grille
+  reçoit **3 Quartz → 1 Fused Quartz**. Le moule bloc reste dans le bus d’entrée du Multi Smelter.
+
 ## Tests à lancer
 
 Depuis la racine du dépôt, dans l’environnement de développement avec JDK 17.
 
 ```sh
 python -m unittest tests.test_me_terminal_panel tests.test_me_export_bus tests.test_emi_backpack_tree
+python -m unittest tests.test_me_autocraft tests.test_mouse_release
 python -m unittest discover -s tests -p test_native_production_lots.py -v
 python -m monifactory_assistant.commands.scenarios parcours-stock
 ```
+
+Sur une copie du pack, vérifier **Commander 5** avec 3 Fused Quartz portés et 4 en ME, puis
+**Commander 12** avec les deux stocks à zéro et le pattern présent. Rejouer sans pattern et
+vérifier le transfert de la recette. Essayer une variante NBT différente, un double clic,
+un refus du CPU, une annulation, un changement d’arbre et une reconnexion. Comparer les quantités
+avant confirmation, dans le suivi natif et après retour physique des sorties dans ME.
 
 Pour AS-008, demander un papier, laisser le bain à 0 EU avec une canne et 100 mB de distillat,
 puis conserver une canne en cellule et les poches vides. Comparer la visite préalable du bain

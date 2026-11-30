@@ -164,7 +164,7 @@ public class EmiFavorites {public static int updates;public static dev.emi.emi.a
 }
 
 
-def compiler_contrats(directory):
+def compiler_contrats(directory, doubles=None, sources=()):
     """Compiler l’adaptateur EMI réel avec les contrats minimaux du jeu."""
     java_home = Path(os.environ.get("JAVA_HOME", "/nonexistent"))
     suffix = ".exe" if os.name == "nt" else ""
@@ -180,7 +180,7 @@ def compiler_contrats(directory):
     if not javac or not java:
         raise unittest.SkipTest("JDK 17 required")
     files = []
-    for name, text in STUBS.items():
+    for name, text in (STUBS | (doubles or {})).items():
         # La doublure reste partagée avec le banc de l'onglet Recette.
         if name == "fr.assistantia.compat.emi.ComparaisonEmi":
             continue
@@ -211,6 +211,7 @@ def compiler_contrats(directory):
             "tests/java/fr/assistantia/compat/emi/PlisFabricationEmiTest.java",
             "tests/java/fr/assistantia/compat/emi/ParcoursStockTest.java",
             "tests/java/fr/assistantia/InventaireArbreEmiTest.java",
+            *sources,
         )
     )
     result = subprocess.run(
