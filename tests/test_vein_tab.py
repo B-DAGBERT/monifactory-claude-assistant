@@ -121,6 +121,7 @@ public class Pont {public static net.minecraft.world.item.ItemStack objet(String
 import java.util.*;
 public class Filons {public static FilonMemoire memoire=new FilonMemoire();public static String affiche="",message="";
  public static Set<String> scans=new HashSet<>(),utiles=new HashSet<>();public static Map<String,Boolean> choix;public static int scansDemandes;
+ public static long revisionChunks;public static long revisionChunks(){return revisionChunks;}public static Set<String> charges=new HashSet<>();public static boolean scannable(FilonMemoire.Filon f){return charges.contains(f.id);}
  public static long revisionMateriaux;public static int calculsUtiles;public static boolean enChargement;
  public static FilonMemoire.Position positionActuelle=new FilonMemoire.Position("minecraft:overworld",0,40,0);
  public static FilonMemoire memoire(){return memoire;}public static String monde(){return "aaaaaaaaaaaaaaaaaaaaaaaa";}
@@ -229,6 +230,13 @@ public class VeinTabTest {
   assert !(boolean) utile.invoke(onglet, proche);
   assert resumer.invoke(onglet, proche) == modifie : "modifier la recette conserve les comptes";
 
+  champTri.setInt(null,3);
+  Filons.charges.add(proche.id);
+  actualiser.invoke(onglet,604500L);
+  assert ((List<?>)champListe.get(onglet)).get(0)==proche;
+  Filons.charges.clear(); Filons.charges.add(partiel.id); Filons.revisionChunks++;
+  actualiser.invoke(onglet,605000L);
+  assert ((List<?>)champListe.get(onglet)).get(0)==partiel && Filons.scansDemandes==0;
   Filons.enChargement = true;
   actualiser.invoke(onglet, 605000L);
   assert ((List<?>) champListe.get(onglet)).isEmpty();

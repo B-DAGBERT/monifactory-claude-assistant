@@ -98,6 +98,8 @@ monde. `test_question_lifecycle` rejoue ces transitions dans les deux modes du p
 Le contrôle de parité de `App.add_history` compare le code historique après retrait du seul bloc
 de rappel des 50 questions, couvert par `test_discussion_menu`.
 
+La durée de la réponse sous la minimap se règle dans **Réglages → Bulle**. **Ne pas afficher** masque aussi le texte en cours de génération dans le jeu. La réponse reste consultable dans Discussion. [Choix de durée](interface-reglages.md).
+
 ## Tests à lancer
 
 ```sh

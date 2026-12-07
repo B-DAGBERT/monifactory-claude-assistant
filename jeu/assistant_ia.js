@@ -9,7 +9,7 @@
 //   redéclaration à chaque appel. Mettre ce code dans une fonction normale.
 
 const DOSSIER = 'kubejs/assistant/'
-const VERSION_SCRIPT = 19  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
+const VERSION_SCRIPT = 20  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
 const VERSION_RECETTES = 3 // parties liées au manifeste publié après leur écriture
 const RECETTES_PAR_TICK = 400
 const RECETTES_PAR_FICHIER = 15000
@@ -41,6 +41,8 @@ try {
 // progression des quêtes comparée par empreinte. Sans lui, écriture directe comme avant.
 try { Echanges = Java.loadClass('fr.assistantia.EchangesKubeJS') } catch (e) { /* Mod plus ancien. */ }
 // Réseau du bloc regardé (pipes, covers, machines reliées) : demandé et écrit par le mod.
+let Visuels = null
+try { Visuels = Java.loadClass('fr.assistantia.IndicateursBlocs') } catch (e) { /* Ancien mod. */ }
 let Reseau = null
 try { Reseau = Java.loadClass('fr.assistantia.ReseauVise') } catch (e) { /* Mod plus ancien. */ }
 const ECHANGES = Echanges != null && typeof Echanges.publier == 'function'
@@ -782,8 +784,12 @@ function lireCommande() {
 let mondeRecu = 0   // heure de la dernière réception (ms)
 
 // Dire au serveur que l'assistant est lancé : il ne regarde autour du joueur que dans ce cas
+let derniereDemandeVisuelle = ''
 function signalerPresence() {
-  Client.player.sendData('assistant_ia_present', { v: VERSION_SCRIPT })
+  const signal = { v: VERSION_SCRIPT }
+  if (Visuels != null && typeof Visuels.demandeDistante == 'function') signal.visuels = str(Visuels.demandeDistante())
+  derniereDemandeVisuelle = signal.visuels || ''
+  Client.player.sendData('assistant_ia_present', signal)
 }
 
 function lirePartie(d, cle) {
@@ -801,6 +807,8 @@ function recevoirMonde(event) {
     lirePartie(d, 'assistant_monde') !== courant.monde
     || lirePartie(d, 'assistant_session') !== courant.session
   )) return
+  if (typeof Visuels != 'undefined' && Visuels != null && typeof Visuels.receptionDistante == 'function')
+    Visuels.receptionDistante(lirePartie(d, 'visuels'), lirePartie(d, 'visuels_dimension'), lirePartie(d, 'visuels_lignes'))
   // Avec le mod : assemblage, contrôle de la dimension, annotation et écriture hors du thread du jeu
   if (typeof Echanges != 'undefined' && Echanges != null && typeof Echanges.transmettreMonde == 'function') {
     // Pas de const dans ce bloc : Rhino le refuse à chaque appel d'une fonction qui contient
@@ -881,7 +889,9 @@ ClientEvents.tick(function (event) {
     essayer('état', ecrireEtat)
   }
   if (ticks % 100 == 80) essayer('coffres cassés', function () { verifierCoffres(); ecrireStockage() })
-  if (ticks % 200 == 10) essayer('présence', signalerPresence)
+  if (ticks % 200 == 10 || ticks % 10 == 0 && Visuels != null
+      && typeof Visuels.demandeDistante == 'function' && str(Visuels.demandeDistante()) !== derniereDemandeVisuelle)
+    essayer('présence', signalerPresence)
   if (ticks % 200 == 40) essayer('quêtes', ecrireQuetes)
   if (ticks % 100 == 60) essayer('recettes', verifierRecettes)
 })

@@ -551,9 +551,10 @@ class StorageSnapshotTests(unittest.TestCase):
             """
         var Platform = {isLoaded: () => false};
         var Java = {loadClass: () => function () {}};
-        var signal, tick;
-        var NetworkEvents = {dataReceived: (_, fn) => { signal = fn; }};
-        var ServerEvents = {tick: fn => { tick = fn; }};
+        var signal, ticks = [];
+        var NetworkEvents = {dataReceived: (channel, fn) => { if (channel === 'assistant_ia_present') signal = fn; }};
+        var ServerEvents = {tick: fn => { ticks.push(fn); }};
+        function tick(event) { ticks.forEach(fn => fn(event)); }
         """,
             """
         var envois = [];

@@ -25,6 +25,12 @@ Le cache et la signature repartent à zéro au changement de portée du pont, de
 
 Le volume d’un contenant dans un tampon relevé et fermé reste disponible pour le calcul. Si une branche demande le contenant lui-même, seul le liquide des exemplaires libres peut couvrir une autre branche.
 
+## Indicateurs de remplissage
+
+Sur la face d’un Drawer plein, la croix rouge vive indique le remplissage sans Void Upgrade. Une croix jaune-orange entourée d’un cercle identifie le Void Upgrade. Le calcul conserve la capacité native des compartiments et des upgrades.
+
+**Chests et Barrels pleins** possède son propre bouton. Le serveur compare le nombre d’items de chaque case accessible à la limite du type d’item et des upgrades de Sophisticated Storage. Une place libre ou une case infinie éteint la croix. Pour un Double Chest, les deux moitiés doivent être disponibles et désigner le même inventaire principal. [Lecture de la capacité](../../mod/src/main/java/fr/assistantia/IndicateursStockage.java).
+
 ## Tests à lancer
 
 Lancer ces tests depuis la racine du dépôt avec Python et le JDK 17.

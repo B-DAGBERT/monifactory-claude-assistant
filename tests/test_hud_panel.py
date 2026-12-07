@@ -13,6 +13,7 @@ STUBS = {
     "net.minecraft.client.renderer.Rect2i": """
 public record Rect2i(int getX,int getY,int getWidth,int getHeight) {}
 """,
+    "fr.assistantia.ReglagesVisuels": "public class ReglagesVisuels {static int secondes=10;static int duree(){return secondes;}}",
     "net.minecraftforge.client.event.RenderGuiEvent": """
 public class RenderGuiEvent {public record Window(int getGuiScaledWidth){}
 public record Post(net.minecraft.client.gui.GuiGraphics getGuiGraphics, Window getWindow){}}
@@ -20,7 +21,7 @@ public record Post(net.minecraft.client.gui.GuiGraphics getGuiGraphics, Window g
     "net.minecraft.client.Minecraft": """
 public class Minecraft {private static final Minecraft INSTANCE=new Minecraft();
  public static Minecraft getInstance(){return INSTANCE;}
- public Object player=new Object();public Options options=new Options();
+ public Object level=new Object(),player=new Object();public Options options=new Options();
  public net.minecraft.client.gui.screens.Screen screen;public net.minecraft.client.gui.Font font=new net.minecraft.client.gui.Font();
  public static class Options{public boolean hideGui,renderDebug;}}
 """,
@@ -118,7 +119,7 @@ public class HudPanelTest {
  static int panel(List<String> calls){var f=calls.stream().filter(c->c.startsWith("fill 0 0 ")&&c.endsWith(" "+Integer.toHexString(Theme.FOND))).findFirst().orElseThrow();return Integer.parseInt(f.split(" ")[3]);}
  static void inside(List<String> lines,int width){for(String line:lines){String[] parts=line.split(" ",4);int x=Integer.parseInt(parts[2]);assert x+6*parts[3].length()<=width-2:"text inside the panel "+line+" / "+width;}}
  static boolean text(List<String> calls,String fragment){return calls.stream().anyMatch(c->c.contains(fragment));}
- public static void main(String[] args){
+ public static void main(String[] args) throws Exception {
   var event=new net.minecraftforge.client.event.RegisterGuiOverlaysEvent();Hud.enregistrer(event);overlay=event.overlay;
   assert render().isEmpty():"nothing without a source or a reply";
   Hud.source(()->{throw new IllegalStateException("broken source");});
@@ -173,6 +174,26 @@ public class HudPanelTest {
   var bulle=new JsonObject();bulle.addProperty("texte","Voici la recette");bulle.addProperty("en_cours",true);Pont.vue.add("bulle",bulle);
   var hud=new JsonObject();hud.addProperty("visible",false);Pont.vue.add("hud",hud);
   calls=render();assert !text(calls,"Prochaine etape")&&text(calls,"Voici la recette"):calls;
+  ReglagesVisuels.secondes=0;assert !text(render(),"Voici la recette");ReglagesVisuels.secondes=10;
+  var debut=Hud.class.getDeclaredField("debutBulle");debut.setAccessible(true);
+  bulle.addProperty("en_cours",false);bulle.addProperty("fin",System.currentTimeMillis()+180000);
+  for(int secondes:new int[]{5,10,20,30}){
+    ReglagesVisuels.secondes=secondes;
+    Minecraft.getInstance().screen=new net.minecraft.client.gui.screens.Screen();
+    bulle.addProperty("fin",System.currentTimeMillis()+180000+1000*secondes);
+    long precedent=debut.getLong(null);assert render().isEmpty()&&debut.getLong(null)==precedent;
+    Minecraft.getInstance().screen=null;assert text(render(),"Voici la recette");
+    debut.setLong(null,System.currentTimeMillis()-1000L*secondes+500);
+    assert text(render(),"Voici la recette"):"disparition prématurée à "+secondes;
+    debut.setLong(null,System.currentTimeMillis()-1000L*secondes-1);
+    assert !text(render(),"Voici la recette"):"durée dépassée "+secondes;
+    Minecraft.getInstance().screen=new net.minecraft.client.gui.screens.Screen();assert render().isEmpty();
+    Minecraft.getInstance().screen=null;assert !text(render(),"Voici la recette"):"réaffichée "+secondes;
+  }
+  Hud.oublierMonde();assert debut.getLong(null)==0;
+  ReglagesVisuels.secondes=0;assert !text(render(),"Voici la recette")&&debut.getLong(null)==0;
+  ReglagesVisuels.secondes=10;assert text(render(),"Voici la recette");
+  bulle.addProperty("en_cours",true);
   // The bubble keeps readable text at 320 x 240 and stays on screen, within 40 % of the width.
   bulle.addProperty("texte","Voici la recette du Basic Bender : 4 Iron Plate, 2 Iron Rod, 1 Basic Motor et un circuit, a faire dans l'ordre du plan.");
   calls=render(320,240);var poseBulle=com.mojang.blaze3d.vertex.PoseStack.POSES.get(0);

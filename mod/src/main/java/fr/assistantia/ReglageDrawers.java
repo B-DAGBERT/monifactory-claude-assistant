@@ -27,7 +27,7 @@ public final class ReglageDrawers {
     }
 
     public static String description() {
-        return "Croix rouge sur un drawer plein. Croix orange si son surplus est détruit."
+        return "À pleine capacité, croix rouge ou croix jaune-orange entourée avec le Void Upgrade."
                 + (Ecritures.erreur(FICHIER) == null
                         ? ""
                         : " Sauvegarde de la préférence en attente.");

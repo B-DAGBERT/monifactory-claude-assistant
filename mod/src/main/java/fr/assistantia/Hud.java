@@ -288,15 +288,38 @@ public final class Hud {
      * La dernière réponse de Codex ou du coach, à droite sous la mini-carte, qui s'efface toute
      * seule.
      */
+    private static long publicationBulle, debutBulle;
+
+    private static int secondesBulle;
+
+    private static Object mondeBulle;
+
+    static void oublierMonde() {
+        mondeBulle = null;
+        debutBulle = 0;
+        publicationBulle = Long.MIN_VALUE;
+    }
+
     private static void bulle(
             GuiGraphics g, Minecraft mc, int largeurEcran, int hauteurEcran, float echelle) {
         JsonObject b = Pont.partie("bulle");
         String texte = Pont.texte(b, "texte");
-        if (texte.isEmpty() || !CatalogueProduction.apercuCourant(b)) {
+        if (ReglagesVisuels.duree() == 0
+                || texte.isEmpty()
+                || !CatalogueProduction.apercuCourant(b)) {
             return;
         }
         boolean enCours = Pont.vrai(b, "en_cours");
-        long reste = (long) Pont.nombre(b, "fin", 0) - System.currentTimeMillis();
+        long fin = (long) Pont.nombre(b, "fin", 0);
+        long maintenant = System.currentTimeMillis();
+        if (!enCours && (fin != publicationBulle || mondeBulle != mc.level)) {
+            if (fin <= maintenant) return;
+            publicationBulle = fin;
+            mondeBulle = mc.level;
+            debutBulle = maintenant;
+            secondesBulle = ReglagesVisuels.duree();
+        }
+        long reste = Math.min(fin, debutBulle + 1000L * secondesBulle) - maintenant;
         if (!enCours && reste <= 0) {
             return;
         }

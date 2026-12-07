@@ -15,6 +15,8 @@
 - En solo, les scans et le marquage **Épuisé** appartiennent à la sauvegarde et au journal GregTech du joueur. Deux copies peuvent partager les découvertes du journal natif. Chacune conserve ses propres scans et marquages. Les anciens fichiers et leurs copies de secours restent dans `kubejs/assistant/filons_gregtech/` sans attribution automatique à une copie. Les sélections restent propres à chaque dimension.
 - **TP** utilise les permissions du joueur. En l’absence de point libre connu, l’arrivée peut se faire dans la roche. L’opération ne creuse aucun bloc.
 
+Le bouton de tri propose **Scannable** après **Nom**. Un filon passe devant les autres dès qu’une colonne de son volume de scan est disponible dans un chunk client chargé. Pour un scan en cours, seules les colonnes restant à parcourir comptent. Les deux groupes sont ordonnés par distance. Charger ou décharger un chunk actualise la liste même à l’arrêt. Ouvrir ce tri ne démarre aucun scan.
+
 ## Tests à lancer
 
 Lancer ces tests depuis la racine du dépôt avec Python et le JDK 17.

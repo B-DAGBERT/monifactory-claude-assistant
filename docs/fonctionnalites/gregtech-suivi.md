@@ -49,6 +49,16 @@
 
 Un liquide disponible dans un fût du tampon relevé déclenche « À prendre dans le coffre tampon ». Le panneau vérifie à nouveau les poches et la machine avant de proposer Envoyer.
 
+## Indicateurs sur les faces
+
+Sur une machine unitaire ou son Controller, **Production des générateurs** affiche la moyenne des ampères acceptés par les destinataires entre deux observations du serveur intégré. Deux compteurs identiques donnent 0 A livrés. Le débit est indisponible au premier relevé, si l’émetteur change ou si son transfert ne passe pas par le conteneur instrumenté. Le script serveur seul ne mesure pas cette émission.
+
+**Entrée max des multiblocs** additionne les ampérages d’entrée des Energy Input Hatches d’un Controller formé, séparément par tension nominale. Deux HV Energy Input Hatches de 2 A donnent 4 A HV.
+
+**Ampérage des câbles GregTech** utilise le compteur moyen du segment directement adjacent à chaque jonction. Il faut une liaison de retour et exactement deux connexions sur ce segment pour attribuer la mesure à cette branche. Une autre jonction ou une machine directement voisine laisse le débit à `?`. Le dénominateur et le tier viennent du câble. La première observation après un changement de connexion laisse le débit indisponible pendant le renouvellement de la mesure.
+
+Les triangles **Manque d’énergie** (batterie) et **Sortie bloquée** (Chest et flèche) lisent les causes de recette GregTech pour les entrées EU ou les sorties d’items et de fluides. Deux recettes candidates peuvent afficher les deux triangles côte à côte. Les droits du monde, de FTB Chunks et du propriétaire couvrent le Controller et les hatches qui contribuent à chaque mesure. Un état de repos sans échec en cours ne donne aucun symbole. En solo, une mise en Suspend déclenchée par la coupure du Controller garde la batterie tant que la recette manque encore d’énergie. Un Suspend manuel ou antérieur au chargement du monde ne suffit pas à identifier cette cause. [Mesures des machines](../../mod/src/main/java/fr/assistantia/IndicateursMachines.java), [compteurs des branches](../../mod/src/main/java/fr/assistantia/IndicateursReseaux.java).
+
 ## Tests à lancer
 
 Depuis la racine du dépôt, dans l’environnement de développement avec JDK 17.

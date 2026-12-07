@@ -22,6 +22,10 @@ dans les deux modes du pont. Python remplace l’inventaire de la trame KubeJS s
 identités correspondent. Une trame ancienne sans identité conserve l’inventaire KubeJS.
 `test_world_routing` rejoue la reconnexion avec le même joueur et la même dimension.
 
+## Relevés des indicateurs de blocs
+
+Le client lit les Drawers synchronisés à proximité. Les autres indicateurs proviennent du serveur intégré ou du script serveur 8 avec le script client 20. Le ticket de présence contient les options demandées. Le relevé distant réutilise le parcours des chunks chargés et ses contrôles d’accès. Le serveur privilégie les repères proches, à distance égale par coordonnées, option et face. Un paquet contient au plus 180 lignes et 20 000 caractères. Le client vérifie le ticket, la dimension, la distance et l’identité du bloc. Un changement de monde ou d’options invalide le relevé. À expiration, les anciens indicateurs disparaissent. Le rendu utilise le dernier relevé reçu.
+
 ## Tests à lancer
 
 ```sh

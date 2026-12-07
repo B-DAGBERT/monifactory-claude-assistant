@@ -14,6 +14,7 @@ public final class Deconnexion {
 
     @SubscribeEvent
     public static void deconnexion(ClientPlayerNetworkEvent.LoggingOut event) {
+        Hud.oublierMonde();
         CoffreTampon.oublierMonde();
         Filons.oublierMonde();
         // Les classes de compatibilité EMI ne sont chargées qu'en sa présence.

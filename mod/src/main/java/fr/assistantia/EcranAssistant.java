@@ -83,7 +83,7 @@ public class EcranAssistant extends Screen {
     private OngletRecette recette;
     private OngletFilons filons;
     private OngletBase base;
-    private BoutonTheme masquerMaj, modelesIA, diagnostic;
+    private BoutonTheme masquerMaj, modelesIA, diagnostic, indicateurs, bulle;
     private EcranConfigurationIA configurationIA;
     private EcranProduction productionEcran;
     private static final AvisMiseAJour AVIS_MAJ =
@@ -213,6 +213,16 @@ public class EcranAssistant extends Screen {
                                 .infobulle(
                                         "L’état local du mod et de l’assistant, sans appel IA."));
         diagnostic.visible = false;
+        indicateurs =
+                addRenderableWidget(
+                        BoutonTheme.creer(
+                                "Indicateurs visuels…",
+                                b -> minecraft.setScreen(new EcranIndicateurs(this))));
+        bulle =
+                addRenderableWidget(
+                        BoutonTheme.creer("", b -> ReglagesVisuels.dureeSuivante())
+                                .infobulle("Durée de la bulle de réponse près de la minimap."));
+        indicateurs.visible = bulle.visible = false;
         largeurInterrupteur =
                 Math.max(
                         Theme.largeurBouton(this.font, ACTIVE, 120),
@@ -257,10 +267,6 @@ public class EcranAssistant extends Screen {
         }
         if (SacsFabrication.CLE.equals(cle)) {
             SacsFabrication.regler(!SacsFabrication.actif());
-            return;
-        }
-        if (ReglageDrawers.CLE.equals(cle)) {
-            ReglageDrawers.regler(!ReglageDrawers.actif());
             return;
         }
         if (VolParDimension.CLE.equals(cle)) {
@@ -396,7 +402,9 @@ public class EcranAssistant extends Screen {
         if (actif) lanceurInconnu = false;
         for (int i = 0; i < boutonsOnglets.size(); i++)
             boutonsOnglets.get(i).choisi(ONGLETS[i] == onglet); // ouvert : souligné, cliquable
-        modelesIA.visible = diagnostic.visible = onglet == Onglet.REGLAGES;
+        modelesIA.visible =
+                diagnostic.visible =
+                        indicateurs.visible = bulle.visible = onglet == Onglet.REGLAGES;
         recette.visible(onglet == Onglet.RECETTE);
         filons.visible(onglet == Onglet.FILONS);
         base.visible(onglet == Onglet.BASE);
@@ -532,7 +540,6 @@ public class EcranAssistant extends Screen {
     private boolean valeurReglage(String cle, JsonObject ligne) {
         if (Fullbright.CLE.equals(cle)) return Fullbright.actif();
         if (SacsFabrication.CLE.equals(cle)) return SacsFabrication.actif();
-        if (ReglageDrawers.CLE.equals(cle)) return ReglageDrawers.actif();
         if (VolParDimension.CLE.equals(cle)) return VolParDimension.actif();
         return Pont.vrai(ligne, "valeur");
     }
@@ -583,7 +590,11 @@ public class EcranAssistant extends Screen {
         int moitie = (largeur - Theme.ECART) / 2;
         modelesIA.zone(x, y, moitie);
         diagnostic.zone(x + largeur - moitie, y, moitie);
-        hautReglages = y + Theme.BOUTON + Theme.ECART + 2;
+        int deuxieme = y + Theme.BOUTON + Theme.ECART;
+        indicateurs.zone(x, deuxieme, moitie);
+        bulle.texte("Bulle · " + ReglagesVisuels.choixBulle())
+                .zone(x + largeur - moitie, deuxieme, moitie);
+        hautReglages = deuxieme + Theme.BOUTON + Theme.ECART + 2;
         basReglages = Math.max(hautReglages + 1, bas);
         JsonArray reglages = new JsonArray();
         ajouterReglageLocal(
@@ -596,8 +607,6 @@ public class EcranAssistant extends Screen {
                 SacsFabrication.CLE,
                 "Backpacks dans les crafts",
                 SacsFabrication.description());
-        ajouterReglageLocal(
-                reglages, ReglageDrawers.CLE, "Drawers pleins", ReglageDrawers.description());
         ajouterReglageLocal(
                 reglages,
                 VolParDimension.CLE,
@@ -667,7 +676,6 @@ public class EcranAssistant extends Screen {
                     bouton.active =
                             Fullbright.CLE.equals(cle)
                                     || SacsFabrication.CLE.equals(cle)
-                                    || ReglageDrawers.CLE.equals(cle)
                                     || VolParDimension.CLE.equals(cle)
                                     || assistantActif && !ETAT_REGLAGES.enAttente();
                     bouton.render(g, mx, my, partialTick);

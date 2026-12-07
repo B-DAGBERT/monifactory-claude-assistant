@@ -26,7 +26,7 @@ public final class OngletFilons {
     private static int positionListe, positionMinerais;
 
     private static String fichePrecedente = "";
-    private static final String[] TRIS = {"distance", "recette", "nom"};
+    private static final String[] TRIS = {"distance", "recette", "nom", "Scannable"};
 
     private final List<AbstractWidget> widgets = new ArrayList<>();
     private final List<BoutonTheme> affichages = new ArrayList<>();
@@ -47,6 +47,7 @@ public final class OngletFilons {
     private record CriteresListe(
             long revision,
             long recette,
+            long chunks,
             FilonMemoire.Position position,
             String recherche,
             boolean masquerVides,
@@ -282,6 +283,7 @@ public final class OngletFilons {
                 new CriteresListe(
                         memoire.revision(),
                         tri == 1 ? revisionRecette : 0,
+                        tri == 3 ? Filons.revisionChunks() : 0,
                         tri == 2 ? null : position,
                         recherche,
                         masquerVides,
@@ -297,6 +299,13 @@ public final class OngletFilons {
                     Comparator.<FilonMemoire.Filon, Boolean>comparing(f -> !utile(f))
                             .thenComparing(ordre);
         if (tri == 2) ordre = Comparator.comparing(this::titre);
+        if (tri == 3) {
+            Map<FilonMemoire.Filon, Boolean> disponibles = new HashMap<>();
+            ordre =
+                    Comparator.<FilonMemoire.Filon, Boolean>comparing(
+                                    f -> !disponibles.computeIfAbsent(f, Filons::scannable))
+                            .thenComparing(ordre);
+        }
         String q = normaliser(recherche);
         var connus = memoire.filonsDans(dimension);
         filonsConnus = !connus.isEmpty();
@@ -360,7 +369,7 @@ public final class OngletFilons {
 
     private void outils() {
         var font = mc.font;
-        int triLargeur = Theme.largeurBouton(font, "Tri : distance", 120);
+        int triLargeur = Theme.largeurBouton(font, "Tri : Scannable", 120);
         filtre.zone(x, y, Math.max(40, largeur - triLargeur - Theme.ECART));
         trier.zone(x + largeur - triLargeur, y, triLargeur);
         boolean options = System.currentTimeMillis() - optionsDepuis >= 650;
@@ -369,7 +378,7 @@ public final class OngletFilons {
         trier.infobulle(
                 tri == 1 && !Filons.recetteChoisie()
                         ? "Aucun arbre choisi dans EMI Recipe Tree : ordre par distance. Clique pour changer de tri."
-                        : "Distance, filons utiles à l'arbre EMI choisi (ses matières premières) ou nom.");
+                        : "Distance, filons utiles à l'arbre EMI choisi (ses matières premières) par nom, ou Scannable pour les chunks déjà chargés.");
         vides.texte(masquerVides ? "Épuisés masqués" : "Épuisés visibles");
         vides.infobulle("Afficher ou masquer les gisements épuisés (GregTech ou marqués par toi).");
         var style = AffichageFilons.style();

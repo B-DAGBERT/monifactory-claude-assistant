@@ -183,6 +183,47 @@ public final class Filons {
         return "";
     }
 
+    private static long revisionChunks;
+
+    @SubscribeEvent
+    public static void chunkCharge(net.minecraftforge.event.level.ChunkEvent.Load event) {
+        if (event.getLevel() instanceof ClientLevel) revisionChunks++;
+    }
+
+    @SubscribeEvent
+    public static void chunkDecharge(net.minecraftforge.event.level.ChunkEvent.Unload event) {
+        if (event.getLevel() instanceof ClientLevel) revisionChunks++;
+    }
+
+    static long revisionChunks() {
+        return revisionChunks;
+    }
+
+    private static VolumeFilon volumeDuScan(FilonMemoire.Filon f) {
+        VolumeFilon volume = f.definitionNative != null ? GregTechFilons.volumeScan(f) : f.volume;
+        if (volume == null)
+            volume = VolumeFilon.inconnu(f.ancre.x(), f.ancre.y(), f.ancre.z(), 16, 16);
+        return volume;
+    }
+
+    static boolean scannable(FilonMemoire.Filon f) {
+        var niveau = Minecraft.getInstance().level;
+        if (niveau == null || !f.dimension().equals(niveau.dimension().location().toString()))
+            return false;
+        var enCours = SCANS.get(f.id);
+        VolumeFilon volume = enCours == null ? volumeDuScan(f) : enCours.volume;
+        long[] colonnes = enCours == null ? volume.colonnes() : f.colonnesRestantes;
+        for (long c : colonnes) {
+            if (volume.positionsColonne(
+                                    c, niveau.getMinBuildHeight(), niveau.getMaxBuildHeight() - 1)
+                            > 0
+                    && niveau.getChunkSource()
+                                    .getChunkNow(VolumeFilon.colonneX(c), VolumeFilon.colonneZ(c))
+                            != null) return true;
+        }
+        return false;
+    }
+
     /** Lance le scan complet du filon, ou l'arrête s'il est déjà en cours. */
     public static void scannerSelection(String id) {
         if (!synchroniserMonde() || !boutonScanDisponible()) return;
@@ -205,10 +246,7 @@ public final class Filons {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
-        // Bornes natives du générateur ; sans journal GregTech, celles du dernier scan.
-        VolumeFilon volume = f.definitionNative != null ? GregTechFilons.volumeScan(f) : f.volume;
-        if (volume == null)
-            volume = VolumeFilon.inconnu(f.ancre.x(), f.ancre.y(), f.ancre.z(), 16, 16);
+        VolumeFilon volume = volumeDuScan(f);
         var scan =
                 ScanFilon.lancer(
                         memoire,

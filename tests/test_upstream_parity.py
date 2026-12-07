@@ -345,6 +345,7 @@ if who == "toi" and text.strip():
             "lirePlan",
             "lireCommande",
             "recevoirMonde",
+            "signalerPresence",  # Includes the current visual settings ticket.
         }
         # Panneau de secours sans le mod (lignes de plan.json) retiré avec les onglets Objectif
         # et Projet ; ses fonctions d'affichage n'existent plus.

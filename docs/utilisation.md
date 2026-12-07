@@ -302,8 +302,8 @@ ignore de la même façon les minerais épuisés, et la discussion les signale s
 n’est conclu pendant un scan ou sur une zone vue en partie. Avec **Épuisés visibles**, la recherche
 montre tout, pour vérifier ou rétablir un filon.
 
-La première ligne regroupe la recherche et le tri : **Tri : distance**, **Tri : recette** ou
-**Tri : nom**. **Tri : recette** place en tête, avec une **★** cyan, les filons qui fournissent une
+La première ligne regroupe la recherche et le tri : **Tri : distance**, **Tri : recette**, **Tri : nom** et **Tri : Scannable**.
+**Scannable** place en tête les filons dont au moins un chunk disponible permet au scan d’avancer, puis trie par distance. **Tri : recette** place en tête, avec une **★** cyan, les filons qui fournissent une
 matière première de l’arbre choisi dans EMI ; sans arbre, l’ordre reste celui de la distance.
 La deuxième ligne contient **Épuisés masqués / visibles** puis les réglages de surbrillance,
 enregistrés localement à chaque clic. Sur une petite fenêtre, ceux qui ne tiennent pas passent dans
@@ -354,10 +354,11 @@ progression** concerne les quêtes terminées, les nouveaux filons et les machin
 **Objectif suivant automatique** et **Surbrillance des besoins** ont disparu avec les objectifs.
 **Modèles IA…** ne règle plus que le profil **Discussion et fiches**.
 
-**Drawers pleins** affiche une croix rouge sur les tiroirs Functional Storage proches
-une fois toutes leurs cases pleines. La croix devient orange lorsque le **Void Upgrade**
-est actif. Le calcul de la capacité tient compte des upgrades installés.
-Cette option est activée par défaut et peut être désactivée dans **Réglages**.
+**Indicateurs visuels…** regroupe les interrupteurs de stockage, d’énergie, de réseaux et d’alertes.
+**Drawers pleins** utilise une croix rouge ou une croix jaune-orange entourée pour le Void Upgrade.
+**Chests et Barrels pleins** affiche une croix rouge à pleine capacité.
+Le bouton **Bulle** règle la durée de la réponse sous la minimap ou masque son aperçu en jeu.
+[Indicateurs et durées](fonctionnalites/interface-reglages.md).
 
 **Vol au changement de dimension** exécute `/fly` deux fois après un passage dans une autre
 dimension. L’option est activée par défaut et peut être désactivée dans **Réglages**. Elle

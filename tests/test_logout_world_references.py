@@ -48,6 +48,7 @@ def oubli(nom):
 
 
 HANDLER_STUBS = {
+    "fr.assistantia.Hud": oubli("Hud"),
     "fr.assistantia.CoffreTampon": oubli("CoffreTampon"),
     "fr.assistantia.Filons": oubli("Filons"),
     "fr.assistantia.Emi": """public class Emi {
@@ -66,11 +67,11 @@ import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 public class DeconnexionTest {
  public static void main(String[] args){
   Deconnexion.deconnexion(new ClientPlayerNetworkEvent.LoggingOut());
-  assert CoffreTampon.oublis==1&&Filons.oublis==1;
+  assert CoffreTampon.oublis==1&&Filons.oublis==1&&Hud.oublis==1;
   assert EnvoiMachine.oublis==1&&MachinesEmi.oublis==1&&SuiviEmiEcran.oublis==1;
   Emi.present=false;
   Deconnexion.deconnexion(new ClientPlayerNetworkEvent.LoggingOut());
-  assert CoffreTampon.oublis==2&&Filons.oublis==2:"world references are forgotten without EMI too";
+  assert CoffreTampon.oublis==2&&Filons.oublis==2&&Hud.oublis==2:"world references are forgotten without EMI too";
   assert EnvoiMachine.oublis==1&&MachinesEmi.oublis==1&&SuiviEmiEcran.oublis==1:"EMI classes untouched";
   System.out.println("PASS deconnexion");
  }

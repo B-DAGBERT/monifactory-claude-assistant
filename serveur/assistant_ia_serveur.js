@@ -7,14 +7,14 @@
 // - les listes internes de Java refusent les appels : liste() les copie dans une ArrayList ;
 // - pas de let/const dans un bloc à l'intérieur d'une fonction fléchée : utiliser des fonctions normales.
 
-const VERSION_SERVEUR = 6
+const VERSION_SERVEUR = 8
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
 const TAILLE_PARTIE = 20000       // 3 octets max par unité UTF-16 dans une chaîne NBT
 const TAILLE_MAX = 600000         // plafond en octets pour le contenu UTF modifié du relevé
 const CASES_MAX = 200             // cases lues au plus par inventaire
-const IGNORES = /pipe|cable|wire|conduit|(?:^|[:_])frame(?:_|$)|_sign|banner|bed$|skull|head$/
+const IGNORES = /pipe|cable|wire(?!mill(?:_|$))|conduit|(?:^|[:_])frame(?:_|$)|_sign|banner|bed$|skull|head$/
 
 // Ces capacités exposent un stock personnel ou le stock d'autres blocs à distance.
 const STOCKS_LIES = /^(?:lootr:|enderchests:|minecraft:ender_chest$|sophisticatedstorage:(?:controller$|.*storage_connector$)|functionalstorage:(?:framed_)?(?:storage_controller|controller_extension)$)/
@@ -281,7 +281,219 @@ function etatMachine(mm) {
   return m
 }
 
-function decrireBloc(level, pos, couverture, autorise, joueur) {
+// Observations supplémentaires uniquement pour les clients ayant activé ces repères.
+let classesVisuelles = null
+function typesVisuels() {
+  if (classesVisuelles == null)
+    classesVisuelles = {
+      chest: Java.loadClass('net.p3pp3rf1y.sophisticatedstorage.block.ChestBlockEntity'),
+      barrel: Java.loadClass('net.p3pp3rf1y.sophisticatedstorage.block.BarrelBlockEntity'),
+      cable: Java.loadClass('appeng.parts.networking.CablePart'),
+      bus: Java.loadClass('appeng.blockentity.networking.CableBusBlockEntity'),
+      fil: Java.loadClass('com.gregtechceu.gtceu.common.blockentity.CableBlockEntity'),
+      hatch: Java.loadClass('com.gregtechceu.gtceu.common.machine.multiblock.part.EnergyHatchPartMachine'),
+      capacites: Java.loadClass('com.gregtechceu.gtceu.api.machine.multiblock.PartAbility'),
+      generateur: Java.loadClass('com.gregtechceu.gtceu.api.machine.SimpleGeneratorMachine'),
+      eu: Java.loadClass('com.gregtechceu.gtceu.api.capability.recipe.EURecipeCapability'),
+      gt: Java.loadClass('com.gregtechceu.gtceu.api.GTValues'),
+      directions: ['DOWN', 'UP', 'NORTH', 'SOUTH', 'WEST', 'EAST'].map(n => Java.loadClass('net.minecraft.core.Direction').valueOf(n))
+    }
+  return classesVisuelles
+}
+
+// Garder au plus 180 candidats pendant le scan, même si les chunks arrivent à rebours.
+function retenirRepere(lignes, distance, champs) {
+  function comparer(autre) {
+    return distance - autre.distance || champs[0] - autre.champs[0] ||
+      champs[1] - autre.champs[1] || champs[2] - autre.champs[2] ||
+      (champs[4] < autre.champs[4] ? -1 : champs[4] > autre.champs[4] ? 1 : 0) ||
+      (champs[5] < autre.champs[5] ? -1 : champs[5] > autre.champs[5] ? 1 : 0)
+  }
+  let debut = 0, fin = lignes.length
+  while (debut < fin) {
+    let milieu = (debut + fin) >> 1
+    if (comparer(lignes[milieu]) < 0) fin = milieu
+    else debut = milieu + 1
+  }
+  if (debut >= 180) return
+  if (lignes.length === 180) lignes.pop()
+  lignes.splice(debut, 0, { distance: distance, champs: champs })
+}
+
+function paquetReperes(lignes) {
+  let parties = [], longueur = 2
+  for (let candidat of lignes) {
+    let ligne = JSON.stringify(candidat.champs)
+    let taille = ligne.length + (parties.length ? 1 : 0)
+    if (longueur + taille > TAILLE_PARTIE) continue
+    parties.push(ligne)
+    longueur += taille
+  }
+  return '[' + parties.join(',') + ']'
+}
+
+function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
+  if (trame == null || bloc.entity == null) return
+  const p = info.p,
+    be = bloc.entity,
+    t = typesVisuels(),
+    choix = trame.choix
+  const distance = Math.pow(p[0] - Math.floor(joueur.x), 2) + Math.pow(p[1] - Math.floor(joueur.y), 2) + Math.pow(p[2] - Math.floor(joueur.z), 2)
+  if (distance > 1024) return
+  function ligne(option, face, texte) {
+    if (choix.indexOf(option) >= 0 && texte.length <= 180)
+      retenirRepere(trame.lignes, distance, [p[0], p[1], p[2], info.b, option, str(face).toLowerCase(), texte])
+  }
+  function tier(v) {
+    for (let i = 0; i < t.gt.V.length; i++) if (Number(t.gt.V[i]) === Number(v)) return str(t.gt.VN[i])
+    return '?'
+  }
+  if (choix.indexOf('COFFRES') >= 0 && (be instanceof t.chest || be instanceof t.barrel)) {
+    // stockageLisible a déjà contrôlé les deux moitiés, leur chunk et leurs droits.
+    let stockage = be
+    if (be instanceof t.chest) {
+      let main = be.getMainPos()
+      if (info.jumeau && info.jumeau.length) {
+        let autre = bloc.level.getBlock(info.jumeau[0], p[1], info.jumeau[1]).entity
+        if (!(autre instanceof t.chest) || !main.equals(autre.getMainPos())) return
+        if (main.equals(autre.blockPos)) stockage = autre
+      }
+      if (!main.equals(stockage.blockPos)) return
+    }
+    let wrapper = stockage.getStorageWrapper()
+    let h = wrapper.getInventoryHandler(),
+      n = Number(h.getSlots()),
+      cases = 0
+    for (let i = 0; i < n; i++) {
+      if (!h.isSlotAccessible(i)) continue
+      cases++
+      let pile = h.getStackInSlot(i),
+        limite = Number(h.getStackLimit(i, pile))
+      if (h.isInfinite(i) || pile.isEmpty() || !(limite > 0 && Number(pile.count) >= limite)) return
+    }
+    if (cases) ligne('COFFRES', be.blockState.block.getFacing(be.blockState), '')
+  } else if (mm != null && typeof mm.getRecipeLogic == 'function') {
+    let face = mm.getFrontFacing(),
+      multi = typeof mm.isFormed == 'function'
+    if (multi && !mm.isFormed()) return
+    if (
+      choix.indexOf('PRODUCTION') >= 0 &&
+      (mm instanceof t.generateur || (multi && mm.getRecipeType().getMaxOutputs(t.eu.CAP) > 0))
+    )
+      ligne('PRODUCTION', face, 'Production · Indisponible')
+    if (choix.indexOf('BATTERIE') >= 0 || choix.indexOf('SORTIE') >= 0) {
+      let logique = mm.getRecipeLogic(),
+        raisons = logique.isWaiting()
+          ? [logique.getWaitingReason()]
+          : logique.isIdle()
+            ? liste(logique.getFailureReasonMap().values())
+            : []
+      let batterie = false, sortie = false
+      for (let raison of raisons)
+        if (raison != null && typeof raison.contents.getKey == 'function') {
+          let origine = str(raison.contents.getKey())
+          for (let composant of liste(raison.siblings))
+            if (typeof composant.contents.getKey == 'function') {
+              let cap = str(composant.contents.getKey())
+              if (origine === 'gtceu.recipe_logic.insufficient_in' && cap === 'recipe.capability.eu.name') {
+                batterie = true
+              }
+              if (
+                origine === 'gtceu.recipe_logic.insufficient_out' &&
+                /^recipe\.capability\.(item|fluid)\.name$/.test(cap)
+              ) {
+                sortie = true
+              }
+            }
+        }
+      if (batterie) ligne('BATTERIE', face, '')
+      if (sortie) ligne('SORTIE', face, '')
+    }
+    if (multi && choix.indexOf('ENTREE') >= 0) {
+      let sommes = {}
+      for (let part of liste(mm.getParts()))
+        if (part instanceof t.hatch) {
+          if (autorise(part.getPos()) !== true || droitMachine(joueur, part) !== true) {
+            // Le type enregistré d'une dynamo pure ne contribue pas au total d'entrée.
+            let typeBloc = part.getDefinition().getBlock()
+            if (t.capacites.OUTPUT_ENERGY.isApplicable(typeBloc) &&
+                !t.capacites.INPUT_ENERGY.isApplicable(typeBloc)) continue
+            return
+          }
+          let e = part.energyContainer,
+            v = Number(e.getInputVoltage()),
+            a = Number(e.getInputAmperage())
+          if (v > 0 && a > 0) sommes[v] = (sommes[v] || 0) + a
+        }
+      let valeurs = Object.keys(sommes)
+        .sort((a, b) => a - b)
+        .map(v => sommes[v] + ' A ' + tier(v))
+      if (valeurs.length) ligne('ENTREE', face, 'Entrée max · ' + valeurs.join('\n'))
+    }
+  } else if (choix.indexOf('AE2') >= 0 && be instanceof t.bus) {
+    let cable = be.getPart(null)
+    if (!(cable instanceof t.cable)) return
+    let node = cable.getGridNode()
+    if (node == null || !node.hasGridBooted()) return
+    let liens = node.getInWorldConnections()
+    if (liens.size() < 3) return
+    liste(liens.keySet()).forEach(face => {
+      if (autorise(bloc.pos.relative(face)) !== true) return
+      let lien = liens.get(face),
+        autre = lien.getOtherSide(node),
+        max = Number(node.getMaxChannels())
+      if (autre.getOwner() instanceof t.cable) max = Math.min(max, Number(autre.getMaxChannels()))
+      if (max > 0)
+        ligne('AE2', face, Number(lien.getUsedChannels()) + '/' + (max === 2147483647 ? '∞' : max))
+    })
+  } else if (choix.indexOf('CABLES') >= 0 && be instanceof t.fil) {
+    let faces = t.directions.filter(d => be.isConnected(d))
+    if (faces.length < 3) return
+    faces.forEach(face => {
+      let position = bloc.pos.relative(face)
+      if (!bloc.level.isLoaded(position) || autorise(position) !== true) return
+      let autre = bloc.level.getBlock(position)
+      let segment = autre.entity,
+        porteur = segment instanceof t.fil ? segment : be,
+        mesure = '?'
+      if (
+        segment instanceof t.fil &&
+        segment.isConnected(face.opposite) &&
+        t.directions.filter(d => segment.isConnected(d)).length === 2
+      ) {
+        let cle = p.join(',') + '/' + face
+        let avant = trame.avant[cle]
+        let masque = Number(be.getConnections()),
+          sorties = Number(segment.getConnections())
+        trame.branches[cle] = {
+          jonction: be,
+          segment: segment,
+          masque: masque,
+          sorties: sorties,
+          tick: ticksServeur
+        }
+        if (
+          avant &&
+          avant.jonction.equals(be) &&
+          avant.segment.equals(segment) &&
+          avant.masque === masque &&
+          avant.sorties === sorties &&
+          ticksServeur - avant.tick >= 20
+        ) {
+          let a = Number(segment.getAverageAmperage())
+          mesure = a > 0 && a < 0.01 ? '<0,01' : str(Math.round(a * 100) / 100).replace('.', ',')
+        }
+      }
+      ligne(
+        'CABLES',
+        face,
+        mesure + '/' + Number(porteur.getMaxAmperage()) + ' A ' + tier(porteur.getMaxVoltage())
+      )
+    })
+  }
+}
+
+function decrireBloc(level, pos, couverture, autorise, joueur, visuels) {
   const droit = autorise(pos)
   if (droit !== true) {
     masquerBloc(pos, couverture, droit)
@@ -289,8 +501,12 @@ function decrireBloc(level, pos, couverture, autorise, joueur) {
   }
   const bloc = level.getBlock(pos)
   const id = str(bloc.id)
-  if (IGNORES.test(id)) return null
   const info = { p: [Number(bloc.x), Number(bloc.y), Number(bloc.z)], b: id }
+  if (IGNORES.test(id)) {
+    if (visuels != null) try { visuelsBloc(visuels, bloc, info, null, autorise, joueur) }
+    catch (e) { noterErreurServeur('indicateurs réseau', e) }
+    return null
+  }
   if (!stockageLisible(bloc, info, level, couverture, autorise)) return null
   let mm = null
   try {
@@ -312,6 +528,8 @@ function decrireBloc(level, pos, couverture, autorise, joueur) {
       noterErreurServeur('machine ' + id, e)
     }
   }
+  if (visuels != null) try { visuelsBloc(visuels, bloc, info, mm, autorise, joueur) }
+  catch (e) { noterErreurServeur('indicateurs ' + id, e) }
   try {
     let objets = lireInventaireBloc(bloc, couverture)
     if (objets != null) info.o = objets // Un inventaire vide est une observation positive.
@@ -339,6 +557,18 @@ function scannerPour(p, connectes) {
   }
   let droitsIndisponibles = ftb == null
   let masques = []
+  const ticket = presents[nom] && presents[nom].visuels
+  let presence = presents[nom]
+  let dim = str(level.dimension)
+  let visuels = ticket ? {
+    choix: ticket.split(':')[1].split(','), lignes: [], branches: {},
+    avant: presence.dimension === dim && presence.dernierTicket === ticket ? presence.branches : {}
+  } : null
+  if (presence) {
+    presence.dernierTicket = ticket
+    presence.dimension = dim
+    presence.branches = visuels ? visuels.branches : {}
+  }
   let blocs = []
   const couverts = {}
   if (ftb != null) for (let dx = -RAYON_CHUNKS; dx <= RAYON_CHUNKS; dx++) {
@@ -353,7 +583,7 @@ function scannerPour(p, connectes) {
       let couverture = { complet: true, masques: masques }
       for (let i = 0; i < positions.length; i++) {
         try {
-          let info = decrireBloc(level, positions[i], couverture, autorise, p)
+          let info = decrireBloc(level, positions[i], couverture, autorise, p, visuels)
           if (info == null) continue
           if (!info.p.every(Number.isSafeInteger)
               || Math.floor(info.p[0] / 16) !== x || Math.floor(info.p[2] / 16) !== z) {
@@ -413,6 +643,11 @@ function scannerPour(p, connectes) {
     n++
   }
   data.n = n
+  if (visuels != null) {
+    data.visuels = ticket
+    data.visuels_dimension = dim
+    data.visuels_lignes = paquetReperes(visuels.lignes)
+  }
   p.sendData('assistant_ia_monde', data)
 }
 
@@ -425,6 +660,9 @@ NetworkEvents.dataReceived('assistant_ia_present', function (event) {
       presence = { prochain: ticksServeur + 1 }
       presents[nom] = presence
     }
+    let d = event.data
+    let ticket = d == null ? '' : str(typeof d.getString == 'function' ? d.getString('visuels') : d.m_128461_('visuels'))
+    presence.visuels = /^[a-f0-9-]{36}:[A-Z0-9,]{2,80}$/.test(ticket) ? ticket : ''
     presence.signal = ticksServeur
   })
 })

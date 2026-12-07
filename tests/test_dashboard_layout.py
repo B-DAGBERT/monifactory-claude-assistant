@@ -434,17 +434,26 @@ public class DashboardLayoutTest {
    s.mouseClicked(sac[0]+2,sac[1]+2,0);render(s);
    assert SacsFabrication.actif()&&Pont.envois.size()==avantSac:cas+": backpack option can be reenabled";
    Pont.actif=false;render(s);
-   int[] drawers=interrupteur("Drawers pleins","✔ Activé");
-   for(int k=0;k<4&&(drawers==null||drawers[1]+2>=ligneStatut-Theme.ECART);k++){
-    s.mouseScrolled(w/2,h/2,-1);render(s);drawers=interrupteur("Drawers pleins","✔ Activé");}
-   assert drawers!=null&&ReglageDrawers.actif():cas+": visible drawer option defaults on with assistant stopped";
-   s.mouseClicked(drawers[0]+2,drawers[1]+2,0);render(s);
+   bouton(s,"Indicateurs visuels…").onPress();
+   var sous=(EcranIndicateurs)mc.screen;sous.init(mc,w,h);
    var preference=java.nio.file.Path.of(System.getProperty("test.config"),"assistantia-drawers-pleins.txt");
-   assert !ReglageDrawers.actif()&&java.nio.file.Files.readString(preference).equals("false"):cas+": drawer option applies and persists locally";
-   drawers=interrupteur("Drawers pleins","✘ Désactivé");assert drawers!=null:cas+": drawer option displays the applied value";
-   s.mouseClicked(drawers[0]+2,drawers[1]+2,0);render(s);
-   assert ReglageDrawers.actif()&&java.nio.file.Files.readString(preference).equals("true")
-       &&Pont.envois.size()==avantSac:cas+": drawer option can be restored locally";
+   for(var opt:ReglagesVisuels.Option.values()){
+    var widget=sous.widgets.stream().map(v->(BoutonTheme)v).filter(v->v.getMessage().getString().endsWith(" "+opt.nom)).findFirst().orElseThrow();
+    for(int k=0;k<14&&!widget.visible;k++)sous.mouseScrolled(w/2,h/2,-1);
+    assert widget.visible:opt.nom;
+    boolean avantOption=opt.active();
+    sous.mouseClicked(widget.getX()+2,widget.getY()+2,0);
+    assert opt.active()!=avantOption;
+    if(opt==ReglagesVisuels.Option.DRAWERS)assert java.nio.file.Files.readString(preference).equals("false");
+    sous.mouseClicked(widget.getX()+2,widget.getY()+2,0);
+    assert opt.active()==avantOption;
+   }
+   assert Pont.envois.size()==avantSac;
+   sous.onClose();assert mc.screen==s;
+   for(String choix:new String[]{"10 s","20 s","30 s","Ne pas afficher","5 s"}) {
+    render(s);bouton(s,"Bulle · "+choix).onPress();
+   }
+   render(s);
    int[] vol=interrupteur("Vol au changement","✔ Activé");
    for(int k=0;k<4&&(vol==null||vol[1]+2>=ligneStatut-Theme.ECART);k++){
     s.mouseScrolled(w/2,h/2,-1);render(s);vol=interrupteur("Vol au changement","✔ Activé");}
@@ -575,6 +584,8 @@ class DashboardLayoutTests(unittest.TestCase):
                 "EtatDiscussion",
                 "EtatReglages",
                 "ReglageDrawers",
+                "ReglagesVisuels",
+                "EcranIndicateurs",
                 "VolParDimension",
                 "AvisMiseAJour",
                 "GroupesMachines",

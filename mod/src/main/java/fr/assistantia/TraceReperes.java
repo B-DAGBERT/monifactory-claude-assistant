@@ -19,8 +19,6 @@ public final class TraceReperes {
     /** L'étiquette est posée devant le bloc, du côté du joueur. */
     public static final double AVANCE = 0.62;
 
-    private static final TraitsReperes.Dessin CROIX = TraitsReperes.dessiner("×");
-
     private TraceReperes() {}
 
     /**
@@ -36,17 +34,6 @@ public final class TraceReperes {
             String symboles,
             int argb) {
         tracer(lignes, matrice, normales, camera, pos, TraitsReperes.dessiner(symboles), argb, 0);
-    }
-
-    /** Un repère en haut du tiroir pour laisser visible son contenu au centre. */
-    public static void tracerCroix(
-            VertexConsumer lignes,
-            Matrix4f matrice,
-            Matrix3f normales,
-            Camera camera,
-            BlockPos pos,
-            int argb) {
-        tracer(lignes, matrice, normales, camera, pos, CROIX, argb, 0.34F);
     }
 
     private static void tracer(

@@ -8,6 +8,8 @@
     "ContextePaquetForgeMixin",
     "OrigineMondeKubeJSMixin",
     "IdentiteGregTechMixin",
+    "EmissionGregTechMixin",
+    "SuspensionGregTechMixin",
     "ContenuSacMixin",
     "InventaireFavorisEmiMixin",
     "InventaireEcranArbreEmiMixin",
