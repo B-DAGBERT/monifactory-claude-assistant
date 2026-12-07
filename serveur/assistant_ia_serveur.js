@@ -7,7 +7,7 @@
 // - les listes internes de Java refusent les appels : liste() les copie dans une ArrayList ;
 // - pas de let/const dans un bloc à l'intérieur d'une fonction fléchée : utiliser des fonctions normales.
 
-const VERSION_SERVEUR = 8
+const VERSION_SERVEUR = 9
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -436,7 +436,6 @@ function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
     let node = cable.getGridNode()
     if (node == null || !node.hasGridBooted()) return
     let liens = node.getInWorldConnections()
-    if (liens.size() < 3) return
     liste(liens.keySet()).forEach(face => {
       if (autorise(bloc.pos.relative(face)) !== true) return
       let lien = liens.get(face),
@@ -448,25 +447,23 @@ function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
     })
   } else if (choix.indexOf('CABLES') >= 0 && be instanceof t.fil) {
     let faces = t.directions.filter(d => be.isConnected(d))
-    if (faces.length < 3) return
+    let simple = faces.length <= 2
     faces.forEach(face => {
       let position = bloc.pos.relative(face)
       if (!bloc.level.isLoaded(position) || autorise(position) !== true) return
       let autre = bloc.level.getBlock(position)
       let segment = autre.entity,
-        porteur = segment instanceof t.fil ? segment : be,
+        voisin = segment instanceof t.fil,
+        porteur = simple || !voisin ? be : segment,
         mesure = '?'
-      if (
-        segment instanceof t.fil &&
-        segment.isConnected(face.opposite) &&
-        t.directions.filter(d => segment.isConnected(d)).length === 2
-      ) {
+      if ((!voisin || segment.isConnected(face.opposite)) &&
+          (simple || (voisin && t.directions.filter(d => segment.isConnected(d)).length <= 2))) {
         let cle = p.join(',') + '/' + face
         let avant = trame.avant[cle]
         let masque = Number(be.getConnections()),
-          sorties = Number(segment.getConnections())
+          sorties = voisin ? Number(segment.getConnections()) : 0
         trame.branches[cle] = {
-          jonction: be,
+          cable: be,
           segment: segment,
           masque: masque,
           sorties: sorties,
@@ -474,13 +471,13 @@ function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
         }
         if (
           avant &&
-          avant.jonction.equals(be) &&
-          avant.segment.equals(segment) &&
+          avant.cable.equals(be) &&
+          (segment == null ? avant.segment == null : segment.equals(avant.segment)) &&
           avant.masque === masque &&
           avant.sorties === sorties &&
           ticksServeur - avant.tick >= 20
         ) {
-          let a = Number(segment.getAverageAmperage())
+          let a = Number(porteur.getAverageAmperage())
           mesure = a > 0 && a < 0.01 ? '<0,01' : str(Math.round(a * 100) / 100).replace('.', ',')
         }
       }

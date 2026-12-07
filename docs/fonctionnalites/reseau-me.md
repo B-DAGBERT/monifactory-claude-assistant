@@ -102,9 +102,9 @@ Si la recette accepte deux fûts pour le même besoin d’objet, elle peut rése
   **Transférer** utilise le remplisseur EMI. Pour la recette Fused Quartz du pack, la grille
   reçoit **3 Quartz → 1 Fused Quartz**. Le moule bloc reste dans le bus d’entrée du Multi Smelter.
 
-## Canaux aux jonctions
+## Canaux sur les câbles
 
-Activer **Réglages → Indicateurs visuels… → Canaux AE2**. À partir de trois connexions en monde, chaque branche affiche le nombre de canaux utilisés par sa propre `IGridConnection`. La limite vient du nœud du câble et tient compte du câble adjacent lorsqu’il est plus restrictif, ainsi que du mode de canaux du pack. Une grille en cours de démarrage attend la disponibilité des compteurs. Le calcul se fait sur le serveur et porte uniquement sur les voisins immédiats. Le test `tests.test_visual_indicators` vérifie les valeurs par branche et le changement de charge. [Lecture des branches AE2](../../mod/src/main/java/fr/assistantia/IndicateursReseaux.java).
+Activer **Réglages → Indicateurs visuels… → Canaux AE2**. Chaque face connectée d’un câble affiche le nombre de canaux utilisés par sa propre `IGridConnection`, y compris sur une extrémité, un tronçon droit ou un coude. La limite vient du nœud du câble et tient compte du câble adjacent lorsqu’il est plus restrictif, ainsi que du mode de canaux du pack. Une grille en cours de démarrage attend la disponibilité des compteurs. Le calcul se fait sur le serveur et porte uniquement sur les voisins immédiats. Le test `tests.test_visual_indicators` vérifie les valeurs par branche et le changement de charge. [Lecture des branches AE2](../../mod/src/main/java/fr/assistantia/IndicateursReseaux.java).
 
 ## Tests à lancer
 

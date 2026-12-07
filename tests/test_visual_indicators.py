@@ -23,6 +23,7 @@ class Bus {}
 class Cable {}
 class Wire {}
 let directions = ['north','south','west','east'].map(name=>({name,toString(){return name}}))
+directions.forEach((face,i)=>face.opposite=directions[i^1])
 const typesVisuels = () => ({bus:Bus,cable:Cable,fil:Wire,directions,gt:{V:[32,512],VN:['LV','HV']}})
 let ticksServeur = 0
 let player={x:0,y:0,z:0}, info={b:'sample',p:[0,0,0]}, trame
@@ -36,7 +37,8 @@ function relever(be,level){
 }
 let bus = new Bus(), cable = new Cable()
 let valeurs = [6,2,4]
-let liens = {size:()=>3,keySet:()=>directions.slice(0,3),get:face=>{
+let actives=directions.slice(0,3)
+let liens = {size:()=>actives.length,keySet:()=>actives,get:face=>{
   const i=directions.indexOf(face)
   return {getOtherSide:()=>({getOwner:()=>new Cable(),getMaxChannels:()=>i===2?8:32}),
           getUsedChannels:()=>valeurs[i]}
@@ -47,17 +49,32 @@ assert.deepEqual(relever(bus),{north:'6/32',south:'2/32',west:'4/8'})
 valeurs[0]++;droits=face=>face.name!=='south'
 assert.deepEqual(relever(bus),{north:'7/32',west:'4/8'})
 droits=()=>true
+for (const faces of [[],[0],[0,1],[0,2]]) {
+  actives=faces.map(i=>directions[i])
+  assert.deepEqual(relever(bus),Object.fromEntries(faces.map(i=>[directions[i].name,valeurs[i]+'/'+(i===2?8:32)])))
+}
 let wire=(mask,max,v,a)=>Object.assign(new Wire(),{
   equals(other){return this===other},getConnections:()=>mask,getMaxAmperage:()=>max,
-  getMaxVoltage:()=>v,getAverageAmperage:()=>a,isConnected:d=>d===undefined || Boolean(mask & 1<<directions.indexOf(d))
+  getMaxVoltage:()=>v,getAverageAmperage:()=>a,isConnected:d=>Boolean(mask & 1<<directions.indexOf(d))
 })
-let jonction=wire(15,8,512,7),segments=[wire(3,8,512,6),wire(7,4,512,4),wire(3,1,32,0),null]
+let jonction=wire(15,8,512,7),segments=[wire(3,8,512,6),wire(7,4,512,4),wire(12,1,32,0),null]
 let level={isLoaded:()=>true,getBlock:face=>({entity:segments[directions.indexOf(face)]})}
 assert.equal(relever(jonction,level).north,'?/8 A HV')
 ticksServeur=20
 assert.deepEqual(relever(jonction,level),{north:'6/8 A HV',south:'?/4 A HV',west:'0/1 A LV',east:'?/8 A HV'})
 segments[0]=wire(3,8,512,0); ticksServeur=40
 assert.equal(relever(jonction,level).north,'?/8 A HV')
+for (const mask of [0,1,3,5]) {
+  const cable=wire(mask,8,512,2.5)
+  const faces=directions.filter(d=>cable.isConnected(d))
+  segments=[null,wire(15,4,512,12),null,null]
+  assert.deepEqual(relever(cable,level),Object.fromEntries(faces.map(d=>[d.name,'?/8 A HV'])))
+  ticksServeur+=20
+  assert.deepEqual(relever(cable,level),Object.fromEntries(faces.map(d=>[d.name,'2,5/8 A HV'])))
+  droits=d=>d!==directions[0]
+  assert.equal(relever(cable,level).north,undefined)
+  droits=()=>true
+}
 """
         result = subprocess.run(
             ["node", "-"],

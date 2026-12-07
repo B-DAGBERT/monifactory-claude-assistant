@@ -43,7 +43,6 @@ final class IndicateursReseaux {
         Object noeud = lire(GRID, part);
         if (noeud == null || !Boolean.TRUE.equals(lire(PRET, noeud))) return;
         var liens = (Map<?, ?>) lire(LIENS, noeud);
-        if (liens.size() < 3) return;
         long local = nombre(MAX, noeud);
         for (var e : liens.entrySet()) {
             if (!autorise.test(bloc.getBlockPos().relative((Direction) e.getKey()))) continue;
@@ -62,7 +61,8 @@ final class IndicateursReseaux {
         }
     }
 
-    record Branche(BlockEntity jonction, int connexions, BlockEntity segment, int sorties) {}
+    record Branche(
+            BlockEntity cable, int connexions, Direction face, BlockEntity voisin, int sorties) {}
 
     static void gt(
             BlockEntity bloc,
@@ -72,7 +72,7 @@ final class IndicateursReseaux {
             Map<Branche, Long> apres)
             throws ReflectiveOperationException {
         int connexions = (int) lire(CONNEXIONS, bloc);
-        if (Integer.bitCount(connexions) < 3) return;
+        boolean simple = Integer.bitCount(connexions) <= 2;
         var niveau = bloc.getLevel();
         long tick = niveau.getGameTime();
         for (Direction face : Direction.values()) {
@@ -80,20 +80,19 @@ final class IndicateursReseaux {
             var pos = bloc.getBlockPos().relative(face);
             if (!autorise.test(pos)) continue;
             var segment = niveau.getBlockEntity(pos);
-            // Le compteur d'une autre jonction cumulerait plusieurs branches.
             boolean voisin = cable(segment);
-            Object porteur = voisin ? segment : bloc;
+            int sorties = voisin ? (int) lire(CONNEXIONS, segment) : 0;
+            boolean retour = !voisin || (sorties & (1 << face.getOpposite().ordinal())) != 0;
+            // Un segment sans dérivation donne son propre débit. À une jonction,
+            // seul un voisin sans dérivation peut isoler le débit de cette branche.
+            Object porteur = simple || !voisin ? bloc : segment;
             String mesure = "?";
-            if (voisin) {
-                int sorties = (int) lire(CONNEXIONS, segment);
-                if ((sorties & (1 << face.getOpposite().ordinal())) != 0
-                        && Integer.bitCount(sorties) == 2) {
-                    var branche = new Branche(bloc, connexions, segment, sorties);
-                    long debut = avant.getOrDefault(branche, tick);
-                    apres.put(branche, debut);
-                    if (tick - debut >= 20)
-                        mesure = IndicateursMachines.amperes((double) lire(AMPERES, segment));
-                }
+            if (retour && (simple || (voisin && Integer.bitCount(sorties) <= 2))) {
+                var branche = new Branche(bloc, connexions, face, segment, sorties);
+                long debut = avant.getOrDefault(branche, tick);
+                apres.put(branche, debut);
+                if (tick - debut >= 20)
+                    mesure = IndicateursMachines.amperes((double) lire(AMPERES, porteur));
             }
             reperes.add(
                     RepereBloc.branche(

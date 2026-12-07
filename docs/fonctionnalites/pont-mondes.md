@@ -24,7 +24,7 @@ identités correspondent. Une trame ancienne sans identité conserve l’inventa
 
 ## Relevés des indicateurs de blocs
 
-Le client lit les Drawers synchronisés à proximité. Les autres indicateurs proviennent du serveur intégré ou du script serveur 8 avec le script client 20. Le ticket de présence contient les options demandées. Le relevé distant réutilise le parcours des chunks chargés et ses contrôles d’accès. Le serveur privilégie les repères proches, à distance égale par coordonnées, option et face. Un paquet contient au plus 180 lignes et 20 000 caractères. Le client vérifie le ticket, la dimension, la distance et l’identité du bloc. Un changement de monde ou d’options invalide le relevé. À expiration, les anciens indicateurs disparaissent. Le rendu utilise le dernier relevé reçu.
+Le client lit les Drawers synchronisés à proximité. Les autres indicateurs proviennent du serveur intégré ou, à distance, du script serveur avec le script client 20. Depuis la version 9 du script serveur, chaque face connectée des câbles AE2 et GregTech peut porter un repère. Le ticket de présence contient les options demandées. Le relevé distant réutilise le parcours des chunks chargés et ses contrôles d’accès. Le serveur privilégie les repères proches, à distance égale par coordonnées, option et face. Un paquet contient au plus 180 lignes et 20 000 caractères. Le client vérifie le ticket, la dimension, la distance et l’identité du bloc. Un changement de monde ou d’options invalide le relevé. À expiration, les anciens indicateurs disparaissent. Le rendu utilise le dernier relevé reçu.
 
 ## Tests à lancer
 

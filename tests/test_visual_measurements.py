@@ -11,6 +11,8 @@ MC = "net.minecraft."
 GT = "com.gregtechceu.gtceu."
 STORAGE = "net.p3pp3rf1y.sophisticatedstorage.block."
 STUBS = {
+    GT + "api.GTValues": """public class GTValues {
+ public static final long[] V={8,32}; public static final String[] VN={"ULV","LV"};}""",
     MC + "core.Direction": """public enum Direction { DOWN,UP,NORTH,SOUTH,WEST,EAST;
  public Direction getOpposite(){return values()[ordinal()^1];}}""",
     MC + "core.BlockPos": """public record BlockPos(int x) {
@@ -27,8 +29,8 @@ public class BlockState {
  public ChestType getValue(Object property){return ChestType.LEFT;}
 }""",
     MC + "world.level.Level": """import net.minecraft.world.level.block.entity.BlockEntity;
-public class Level {public BlockEntity voisin; public int lectures;
- public long getGameTime(){return 50;} public BlockEntity getBlockEntity(net.minecraft.core.BlockPos p){lectures++;return voisin;}
+public class Level {public BlockEntity voisin; public int lectures; public long tick=50;
+ public long getGameTime(){return tick;} public BlockEntity getBlockEntity(net.minecraft.core.BlockPos p){lectures++;return voisin;}
 }""",
     MC + "world.level.block.entity.BlockEntity": """public class BlockEntity {
  public final net.minecraft.world.level.Level level=new net.minecraft.world.level.Level();
@@ -98,13 +100,13 @@ public class RecipeLogic {public enum Status {IDLE,WAITING} public Status getSta
  public final com.gregtechceu.gtceu.api.capability.IEnergyContainer energyContainer=new com.gregtechceu.gtceu.api.capability.IEnergyContainer();}""",
     GT
     + "common.blockentity.CableBlockEntity": """public class CableBlockEntity extends net.minecraft.world.level.block.entity.BlockEntity {
- public int getConnections(){return 7;}public long getMaxVoltage(){return 32;} public long getMaxAmperage(){return 2;}
+ public int masque=7; public int getConnections(){return masque;}public long getMaxVoltage(){return 32;} public long getMaxAmperage(){return 2;}
  public double getAverageAmperage(){return 1;}}""",
     "fr.assistantia.ReglagesVisuels": "class ReglagesVisuels {enum Option {PRODUCTION,ENTREE,COFFRES,AE2,CABLES,BATTERIE,SORTIE}}",
     "fr.assistantia.RepereBloc": """import net.minecraft.core.Direction;import net.minecraft.world.level.block.entity.BlockEntity;
-record RepereBloc(ReglagesVisuels.Option option,Direction face) {
- static RepereBloc face(BlockEntity b,Direction f,ReglagesVisuels.Option o,String t,double h){return new RepereBloc(o,f);}
- static RepereBloc branche(BlockEntity b,Direction f,ReglagesVisuels.Option o,String t){return new RepereBloc(o,f);}
+record RepereBloc(ReglagesVisuels.Option option,Direction face,String texte) {
+ static RepereBloc face(BlockEntity b,Direction f,ReglagesVisuels.Option o,String t,double h){return new RepereBloc(o,f,t);}
+ static RepereBloc branche(BlockEntity b,Direction f,ReglagesVisuels.Option o,String t){return new RepereBloc(o,f,t);}
 }""",
 }
 
@@ -168,6 +170,20 @@ public class MesuresTest {
     var lines=new ArrayList<RepereBloc>();
     IndicateursReseaux.gt(cable,p->p.x()!=2 || Boolean.TRUE.equals(droit),lines,new HashMap<>(),new HashMap<>());
     assert lines.size()==(Boolean.TRUE.equals(droit)?3:2);
+   }
+   for(int masque:new int[]{0,1,3,5}){
+    cable.masque=masque;
+    var attendu=new ArrayList<Direction>();
+    for(var face:Direction.values())if((masque & (1<<face.ordinal()))!=0)attendu.add(face);
+    var lignes=new ArrayList<RepereBloc>();
+    var precedent=new HashMap<IndicateursReseaux.Branche,Long>();
+    IndicateursReseaux.gt(cable,p->true,lignes,Map.of(),precedent);
+    assert lignes.stream().map(RepereBloc::face).toList().equals(attendu);
+    assert lignes.stream().allMatch(r->r.texte().equals("?/2 A LV"));
+    cable.level.tick+=20;lignes.clear();
+    IndicateursReseaux.gt(cable,p->true,lignes,precedent,new HashMap<>());
+    assert lignes.stream().map(RepereBloc::face).toList().equals(attendu);
+    assert lignes.stream().allMatch(r->r.texte().equals("1/2 A LV"));
    }
  }
 }
