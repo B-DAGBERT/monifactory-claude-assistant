@@ -12,6 +12,7 @@ from monifactory_assistant.application.game import GameController
 from monifactory_assistant.application.interface import InterfaceController
 from monifactory_assistant.game.requests import CommandQueue
 from monifactory_assistant.game.storage import Storage
+from monifactory_assistant.persistence import atomic_json
 from monifactory_assistant.providers.responses import split_actions
 
 
@@ -92,6 +93,28 @@ class LegacyRequestRecoveryTests(unittest.TestCase):
         self.action.assert_called_once()
         self.assertFalse(list(inbox.glob("*.json")))
 
+    def test_legacy_waits_for_receipt_and_restores_prior_question_on_unlock(self):
+        question = {"n": 999_000, "etat": "acceptee"}
+        receipt = self.folder / "reponses_demandes.json"
+        receipt.write_text(json.dumps({"q": {"n": 999_000, "question": question}}))
+        self.write()
+        read = Path.read_text
+
+        def lock_receipt(path, *args, **kwargs):
+            if path == receipt:
+                raise PermissionError
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", lock_receipt):
+            app = self.app()
+            app.check_mod_requests()
+            self.action.assert_not_called()
+        app.check_mod_requests()
+        self.action.assert_called_once()
+        self.assertEqual(app.question_ack, question)
+        app.check_mod_requests()
+        self.action.assert_called_once()
+
     def test_receipt_corruption_blocks_the_legacy_fallback_too(self):
         self.write()
         (self.folder / "reponses_demandes.json").write_text("{broken", encoding="utf-8")
@@ -139,12 +162,12 @@ class LegacyRequestRecoveryTests(unittest.TestCase):
         save = first.request_queue._save
         calls = 0
 
-        def fail_confirmation():
+        def fail_confirmation(ident, row):
             nonlocal calls
             calls += 1
             if calls == 2:
                 raise OSError("confirmation interrupted")
-            save()
+            save(ident, row)
 
         with patch.object(first.request_queue, "_save", side_effect=fail_confirmation):
             first.check_mod_requests()
@@ -300,6 +323,106 @@ class LegacyRequestRecoveryTests(unittest.TestCase):
         app.check_mod_requests()
         self.action.assert_not_called()
         self.assertFalse(app.request_queue.valid)
+
+
+class DurableQueueRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.queue = CommandQueue(self.folder, clock=lambda: 1000)
+        self.queue.inbox.mkdir()
+        self.dispatch = Mock(return_value={"etat": "traitee"})
+
+    def put(self, ident, n=1_000_000):
+        path = self.queue.inbox / (ident + ".json")
+        path.write_text(json.dumps({"requete": ident, "n": n}))
+        return path
+
+    def test_locked_file_does_not_block_others_even_across_poll_limit(self):
+        locked = [self.put(str(i)) for i in range(8)]
+        ready = self.put("ready")
+        read = Path.read_text
+
+        def read_unlocked(path, *args, **kwargs):
+            if path in locked:
+                raise PermissionError
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read_unlocked):
+            self.queue.poll(self.dispatch)
+            self.queue.poll(self.dispatch)
+        self.dispatch.assert_called_once_with({"requete": "ready", "n": 1_000_000})
+        self.assertFalse(ready.exists())
+        self.assertTrue(all(path.exists() for path in locked))
+        self.queue.poll(self.dispatch)
+        self.assertEqual(self.dispatch.call_count, 9)
+
+    def test_locked_file_does_not_delay_a_readable_neighbour(self):
+        locked = self.put("a")
+        ready = self.put("b")
+        read = Path.read_text
+
+        def lock_first(path, *args, **kwargs):
+            if path == locked:
+                raise PermissionError
+            return read(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", lock_first):
+            self.assertTrue(self.queue.poll(self.dispatch))
+        self.dispatch.assert_called_once_with({"requete": "b", "n": 1_000_000})
+        self.assertFalse(ready.exists())
+        self.assertTrue(locked.exists())
+        self.assertEqual(self.queue.pending, 1)
+        self.assertTrue(self.queue.error)
+
+    def test_poll_reloads_locked_history_before_processing_duplicates(self):
+        self.put("done")
+        self.queue.poll(self.dispatch)
+        duplicate = self.put("done")
+        with patch.object(Path, "read_text", side_effect=PermissionError):
+            queue = CommandQueue(self.folder, clock=lambda: 1000)
+            self.assertFalse(queue.poll(self.dispatch))
+        self.assertTrue(queue.poll(self.dispatch))
+        self.assertFalse(duplicate.exists())
+        self.dispatch.assert_called_once()
+        self.assertEqual(queue.last["etat"], "traitee")
+
+    def test_interrupted_receipt_must_be_saved_before_removal(self):
+        path = self.put("action")
+
+        def reserve_only(target, rows, **kwargs):
+            if rows["action"]["etat"] != "traitement":
+                raise PermissionError
+            atomic_json(target, rows, **kwargs)
+
+        with patch("monifactory_assistant.game.requests.atomic_json", side_effect=reserve_only):
+            for _ in range(3):
+                self.assertFalse(self.queue.poll(self.dispatch))
+                self.assertTrue(path.exists())
+            self.assertEqual(
+                json.loads(self.queue.receipt.read_text())["action"]["etat"], "traitement"
+            )
+        self.assertTrue(self.queue.poll(self.dispatch))
+        self.assertFalse(path.exists())
+        self.assertEqual(
+            json.loads(self.queue.receipt.read_text(encoding="utf-8"))["action"]["etat"],
+            "interrompue",
+        )
+        self.dispatch.assert_called_once()
+
+    def test_expired_receipt_must_be_saved_before_removal(self):
+        path = self.put("old", 950_000)
+        with patch("monifactory_assistant.game.requests.atomic_json", side_effect=PermissionError):
+            for _ in range(2):
+                self.assertFalse(self.queue.poll(self.dispatch))
+                self.assertTrue(path.exists())
+        self.assertTrue(self.queue.poll(self.dispatch))
+        self.assertFalse(path.exists())
+        self.assertEqual(
+            json.loads(self.queue.receipt.read_text(encoding="utf-8"))["old"]["etat"], "expiree"
+        )
+        self.dispatch.assert_not_called()
 
 
 class StructuredActionsTests(unittest.TestCase):

@@ -108,7 +108,7 @@ class App(GameController, ConversationController, InterfaceController):
         )
         self.last_mod_view = None
         self.mod_request_time, self.mod_request_n = None, None
-        self.question_ack = {}
+        self.question_ack = self.request_queue.last_question()
         self.update_notice = update_notice()
         self.update_notice_id = update_notice_key()
         self.ai_settings = AISettings(HERE)
@@ -127,11 +127,6 @@ class App(GameController, ConversationController, InterfaceController):
             self.load_places(None)
         else:
             self.load_places()
-        # A committed acknowledgement remains visible even if the UI missed the last frame.
-        for row in sorted(self.request_queue.rows.values(), key=lambda item: item["n"]):
-            if "question" in row:
-                self.question_ack = row["question"]
-
         self.discussion_viewer = None
         try:
             self.discussion_viewer = DiscussionViewer(self.bridge.dir, HERE / ".runtime")

@@ -116,8 +116,7 @@ class RequestQueueTests(unittest.TestCase):
 
     def test_crash_after_reservation_never_replays_an_uncertain_action(self):
         self.put("uncertain")
-        self.queue.rows["uncertain"] = {"n": 1_000_000, "etat": "traitement"}
-        self.queue._save()
+        self.queue._save("uncertain", {"n": 1_000_000, "etat": "traitement"})
         restarted = CommandQueue(self.folder, clock=lambda: self.now)
         restarted.poll(self.dispatch, self.restore)
         self.dispatch.assert_not_called()
@@ -136,12 +135,12 @@ class RequestQueueTests(unittest.TestCase):
         original = self.queue._save
         calls = 0
 
-        def fail_ack():
+        def fail_ack(ident, row):
             nonlocal calls
             calls += 1
             if calls == 2:
                 raise OSError("lost ack")
-            original()
+            original(ident, row)
 
         with patch.object(self.queue, "_save", side_effect=fail_ack):
             self.queue.poll(self.dispatch, self.restore)

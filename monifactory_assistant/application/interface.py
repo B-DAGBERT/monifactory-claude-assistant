@@ -147,6 +147,10 @@ class InterfaceController:
             if ai_settings is not None and ai_settings.poll(self.bridge, self):
                 self.refresh(force=True)
             requests = getattr(self, "request_queue", None)
+            if requests is not None and not requests.valid:
+                if not requests.ensure_ready():
+                    return
+                self.question_ack = requests.last_question()
             if requests is not None and requests.poll(
                 self.dispatch_queued_request, self.restore_request_reply
             ):
