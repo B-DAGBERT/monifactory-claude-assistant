@@ -11,6 +11,7 @@
 
 - Vérifier la portée monde, session et dimension avant d’utiliser une demande ou un résultat. Après reconnexion, ignorer les accusés et exports de l’ancienne connexion.
 - Réutiliser l’identité de la demande après un retard ou une nouvelle tentative. Un accusé durable empêche de rejouer l’action. Une erreur dans un parcours doit laisser les autres demandes traitables.
+- Sur les deux canaux, si l’écriture de la réservation échoue, retenter la demande tant qu’elle reste valide. Si l’écriture de la confirmation échoue après l’appel au gestionnaire, conserver la réservation et signaler un résultat incertain à la reprise.
 - Discussion joint la portée Forge au clic sur les deux canaux, y compris en mode historique. Le script client 18 joint la portée Forge à `etat.json` au moment du relevé des coordonnées, même si les autres échanges utilisent les fichiers historiques.
 - Un lieu mémorisé conserve sa dimension durant le guidage. Dans une autre dimension, le HUD masque la direction et le faisceau. La destination reste active dans la même connexion et l’arrivée se vérifie dans la dimension du lieu. Le parcours complet est exercé dans `tests.test_mod_view`.
 - Un relevé manquant ou illisible reste indisponible. Les observations historiques restent dans leur monde. Les migrations personnelles sont des commandes explicites.

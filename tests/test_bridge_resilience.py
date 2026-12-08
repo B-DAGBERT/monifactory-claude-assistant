@@ -100,11 +100,38 @@ class LegacyRequestRecoveryTests(unittest.TestCase):
         self.action.assert_not_called()
         self.assertIn("illisible", app.request_queue.error)
 
-    def test_reservation_failure_never_dispatches_legacy_action(self):
+    def test_poll_retries_after_a_temporary_reservation_failure(self):
+        queue = CommandQueue(self.folder, clock=lambda: self.now)
+        request = {"requete": "retry", "n": 1_000_000, "type": "action", "action": "voix"}
+        queue.inbox.mkdir()
+        path = queue.inbox / "retry.json"
+        path.write_text(json.dumps(request), encoding="utf-8")
+        result = {"etat": "traitee", "message": "Action effectuée"}
+        dispatch = Mock(return_value=result)
+
+        with patch("monifactory_assistant.game.requests.atomic_json", side_effect=PermissionError):
+            self.assertFalse(queue.poll(dispatch))
+        dispatch.assert_not_called()
+        self.assertTrue(path.exists())
+
+        self.assertTrue(queue.poll(dispatch))
+        dispatch.assert_called_once_with(request)
+        self.assertEqual(
+            json.loads(queue.receipt.read_text(encoding="utf-8"))["retry"],
+            {"n": request["n"], **result},
+        )
+        self.assertFalse(path.exists())
+        self.assertFalse(queue.poll(dispatch))
+        dispatch.assert_called_once_with(request)
+
+    def test_legacy_retries_after_a_temporary_reservation_failure(self):
         self.write()
+        app = self.app()
         with patch("monifactory_assistant.game.requests.atomic_json", side_effect=OSError("full")):
-            self.app().check_mod_requests()
+            app.check_mod_requests()
         self.action.assert_not_called()
+        app.check_mod_requests()
+        self.action.assert_called_once()
 
     def test_lost_confirmation_does_not_replay_legacy_action(self):
         self.write()
@@ -121,6 +148,9 @@ class LegacyRequestRecoveryTests(unittest.TestCase):
 
         with patch.object(first.request_queue, "_save", side_effect=fail_confirmation):
             first.check_mod_requests()
+        self.action.assert_called_once()
+        first.check_mod_requests()
+        self.assertEqual(first.request_queue.last["etat"], "interrompue")
         self.app().check_mod_requests()
         self.action.assert_called_once()
 

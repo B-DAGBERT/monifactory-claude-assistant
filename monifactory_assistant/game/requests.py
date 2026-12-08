@@ -85,7 +85,12 @@ class CommandQueue:
             self._save()
         else:
             self.rows[ident] = {"n": n, "etat": "traitement"}
-            self._save()  # No dispatch without a durable reservation, on either channel.
+            try:
+                self._save()
+            except OSError:
+                # Dispatch has not started: the next attempt may reserve this request again.
+                self.rows.pop(ident, None)
+                raise
             try:
                 row = {"n": n, **dispatch(request)}
             except Exception:
