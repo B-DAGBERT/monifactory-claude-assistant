@@ -61,50 +61,37 @@ final class IndicateursReseaux {
         }
     }
 
-    record Branche(
-            BlockEntity cable, int connexions, Direction face, BlockEntity voisin, int sorties) {}
-
-    static void gt(
-            BlockEntity bloc,
-            Predicate<BlockPos> autorise,
-            List<RepereBloc> reperes,
-            Map<Branche, Long> avant,
-            Map<Branche, Long> apres)
-            throws ReflectiveOperationException {
+    /**
+     * Un repère par bloc de câble GregTech, au centre du bloc. GregTech compte, bloc par bloc, les
+     * ampères de chaque transfert qui traverse le bloc et en fait la moyenne sur les 20 derniers
+     * ticks, comme le Portable Scanner. Chaque bloc affiche donc sa propre charge, et une jonction
+     * tout ce qui la traverse.
+     */
+    static void gt(BlockEntity bloc, List<RepereBloc> reperes) throws ReflectiveOperationException {
         int connexions = (int) lire(CONNEXIONS, bloc);
-        boolean simple = Integer.bitCount(connexions) <= 2;
-        var niveau = bloc.getLevel();
-        long tick = niveau.getGameTime();
-        for (Direction face : Direction.values()) {
-            if ((connexions & (1 << face.ordinal())) == 0) continue;
-            var pos = bloc.getBlockPos().relative(face);
-            if (!autorise.test(pos)) continue;
-            var segment = niveau.getBlockEntity(pos);
-            boolean voisin = cable(segment);
-            int sorties = voisin ? (int) lire(CONNEXIONS, segment) : 0;
-            boolean retour = !voisin || (sorties & (1 << face.getOpposite().ordinal())) != 0;
-            // Un segment sans dérivation donne son propre débit. À une jonction,
-            // seul un voisin sans dérivation peut isoler le débit de cette branche.
-            Object porteur = simple || !voisin ? bloc : segment;
-            String mesure = "?";
-            if (retour && (simple || (voisin && Integer.bitCount(sorties) <= 2))) {
-                var branche = new Branche(bloc, connexions, face, segment, sorties);
-                long debut = avant.getOrDefault(branche, tick);
-                apres.put(branche, debut);
-                if (tick - debut >= 20)
-                    mesure = IndicateursMachines.amperes((double) lire(AMPERES, porteur));
-            }
-            reperes.add(
-                    RepereBloc.branche(
-                            bloc,
-                            face,
-                            CABLES,
-                            mesure
-                                    + "/"
-                                    + nombre(LIMITE, porteur)
-                                    + " A "
-                                    + IndicateursMachines.tier(nombre(TENSION, porteur))));
+        reperes.add(
+                RepereBloc.cable(
+                        bloc,
+                        axe(connexions),
+                        connexions,
+                        IndicateursMachines.amperes((double) lire(AMPERES, bloc))
+                                + "/"
+                                + nombre(LIMITE, bloc)
+                                + " A "
+                                + IndicateursMachines.tier(nombre(TENSION, bloc))));
+    }
+
+    /** Axe du câble dans le bloc : une connexion traversante d’abord, sinon la première. */
+    static Direction axe(int connexions) {
+        Direction choisi = null;
+        for (var d : Direction.values()) {
+            if ((connexions & 1 << d.ordinal()) == 0) continue;
+            boolean traverse = (connexions & 1 << d.getOpposite().ordinal()) != 0;
+            if (choisi == null
+                    || traverse && (connexions & 1 << choisi.getOpposite().ordinal()) == 0)
+                choisi = d;
         }
+        return choisi == null ? Direction.UP : choisi;
     }
 
     private IndicateursReseaux() {}

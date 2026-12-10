@@ -7,7 +7,7 @@
 // - les listes internes de Java refusent les appels : liste() les copie dans une ArrayList ;
 // - pas de let/const dans un bloc à l'intérieur d'une fonction fléchée : utiliser des fonctions normales.
 
-const VERSION_SERVEUR = 9
+const VERSION_SERVEUR = 10
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -332,6 +332,22 @@ function paquetReperes(lignes) {
   return '[' + parties.join(',') + ']'
 }
 
+// ---------- Câbles GregTech : un repère par bloc ----------
+// GregTech compte, bloc par bloc, les ampères de chaque transfert qui traverse le bloc et en fait la
+// moyenne sur les 20 derniers ticks, comme le Portable Scanner : chaque bloc affiche sa propre charge,
+// et une jonction tout ce qui la traverse. Même règle que IndicateursReseaux.gt du mod.
+// Les directions suivent l'ordre de Direction : bas, haut, nord, sud, ouest, est (opposée = i ^ 1).
+
+// Axe du câble dans le bloc : une connexion traversante d'abord, sinon la première, sinon le haut.
+function axeCable(masque) {
+  let choisi = -1
+  for (let i = 0; i < 6; i++) {
+    if ((masque & (1 << i)) === 0) continue
+    if (choisi < 0 || ((masque & (1 << (i ^ 1))) !== 0 && (masque & (1 << (choisi ^ 1))) === 0)) choisi = i
+  }
+  return choisi < 0 ? 1 : choisi
+}
+
 function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
   if (trame == null || bloc.entity == null) return
   const p = info.p,
@@ -446,47 +462,12 @@ function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
         ligne('AE2', face, Number(lien.getUsedChannels()) + '/' + (max === 2147483647 ? '∞' : max))
     })
   } else if (choix.indexOf('CABLES') >= 0 && be instanceof t.fil) {
-    let faces = t.directions.filter(d => be.isConnected(d))
-    let simple = faces.length <= 2
-    faces.forEach(face => {
-      let position = bloc.pos.relative(face)
-      if (!bloc.level.isLoaded(position) || autorise(position) !== true) return
-      let autre = bloc.level.getBlock(position)
-      let segment = autre.entity,
-        voisin = segment instanceof t.fil,
-        porteur = simple || !voisin ? be : segment,
-        mesure = '?'
-      if ((!voisin || segment.isConnected(face.opposite)) &&
-          (simple || (voisin && t.directions.filter(d => segment.isConnected(d)).length <= 2))) {
-        let cle = p.join(',') + '/' + face
-        let avant = trame.avant[cle]
-        let masque = Number(be.getConnections()),
-          sorties = voisin ? Number(segment.getConnections()) : 0
-        trame.branches[cle] = {
-          cable: be,
-          segment: segment,
-          masque: masque,
-          sorties: sorties,
-          tick: ticksServeur
-        }
-        if (
-          avant &&
-          avant.cable.equals(be) &&
-          (segment == null ? avant.segment == null : segment.equals(avant.segment)) &&
-          avant.masque === masque &&
-          avant.sorties === sorties &&
-          ticksServeur - avant.tick >= 20
-        ) {
-          let a = Number(porteur.getAverageAmperage())
-          mesure = a > 0 && a < 0.01 ? '<0,01' : str(Math.round(a * 100) / 100).replace('.', ',')
-        }
-      }
-      ligne(
-        'CABLES',
-        face,
-        mesure + '/' + Number(porteur.getMaxAmperage()) + ' A ' + tier(porteur.getMaxVoltage())
-      )
-    })
+    // Le dernier champ marque les faces connectées, où le mod ne pose pas le texte.
+    let masque = Number(be.getConnections()), a = Number(be.getAverageAmperage())
+    let mesure = a > 0 && a < 0.01 ? '<0,01' : str(Math.round(a * 100) / 100).replace('.', ',')
+    retenirRepere(trame.lignes, distance, [p[0], p[1], p[2], info.b, 'CABLES',
+      str(t.directions[axeCable(masque)]).toLowerCase(),
+      mesure + '/' + Number(be.getMaxAmperage()) + ' A ' + tier(be.getMaxVoltage()), masque & 63])
   }
 }
 
@@ -555,17 +536,8 @@ function scannerPour(p, connectes) {
   let droitsIndisponibles = ftb == null
   let masques = []
   const ticket = presents[nom] && presents[nom].visuels
-  let presence = presents[nom]
   let dim = str(level.dimension)
-  let visuels = ticket ? {
-    choix: ticket.split(':')[1].split(','), lignes: [], branches: {},
-    avant: presence.dimension === dim && presence.dernierTicket === ticket ? presence.branches : {}
-  } : null
-  if (presence) {
-    presence.dernierTicket = ticket
-    presence.dimension = dim
-    presence.branches = visuels ? visuels.branches : {}
-  }
+  let visuels = ticket ? { choix: ticket.split(':')[1].split(','), lignes: [] } : null
   let blocs = []
   const couverts = {}
   if (ftb != null) for (let dx = -RAYON_CHUNKS; dx <= RAYON_CHUNKS; dx++) {

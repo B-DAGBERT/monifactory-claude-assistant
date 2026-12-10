@@ -29,7 +29,7 @@ final class ReglagesVisuels {
         CABLES(
                 "Réseaux",
                 "Ampérage des câbles GregTech",
-                "Ampères moyens et limite sur chaque connexion du câble."),
+                "Ampères moyens et limite au centre de chaque bloc de câble."),
         BATTERIE(
                 "Alertes",
                 "Manque d’énergie",

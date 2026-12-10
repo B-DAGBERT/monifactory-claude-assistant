@@ -19,7 +19,7 @@ Quand `assistant.local.json` est illisible, le panneau peut modifier la configur
 
 Le panneau de recette se place sous la fiche Jade lorsque leurs rectangles se croisent dans l’image du jeu. En visant le ciel, il reprend sa place sous le compteur de FPS.
 
-**Réglages → Indicateurs visuels…** ouvre une liste défilante avec quatre rubriques. **Stockage** contient les deux croix de remplissage. **Énergie** contient la production livrée et l’entrée maximale des multiblocs. **Réseaux** contient les branches AE2 et GregTech. **Alertes** contient le manque d’énergie et la sortie bloquée. Les huit boutons sont indépendants. Le choix existant pour **Drawers pleins** conserve son fichier et sa valeur. Les sept nouveaux indicateurs sont désactivés à la première ouverture. Retour ou Échap ramène à Réglages.
+**Réglages → Indicateurs visuels…** ouvre une liste défilante avec quatre rubriques. **Stockage** contient les deux croix de remplissage. **Énergie** contient la production livrée et l’entrée maximale des multiblocs. **Réseaux** contient les canaux AE2 et l’ampérage des câbles GregTech. **Alertes** contient le manque d’énergie et la sortie bloquée. Les huit boutons sont indépendants. Le choix existant pour **Drawers pleins** conserve son fichier et sa valeur. Les sept nouveaux indicateurs sont désactivés à la première ouverture. Retour ou Échap ramène à Réglages.
 
 Dans Réglages, **Bulle** fait défiler 5 s, 10 s, 20 s, 30 s et **Ne pas afficher**. Le défaut est 10 s. Le texte en cours reste visible jusqu’à la fin de la réponse si la bulle est activée. La durée concerne la réponse terminée et démarre une seule fois au premier affichage en jeu, dans la fenêtre de disponibilité de la réponse. Discussion conserve son historique.
 
