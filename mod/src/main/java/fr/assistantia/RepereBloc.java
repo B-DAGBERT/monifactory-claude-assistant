@@ -22,6 +22,7 @@ record RepereBloc(
         Direction face,
         Direction branche,
         AABB section,
+        int bloques,
         ReglagesVisuels.Option option,
         String texte) {
     private static final double DECALAGE = 0.003;
@@ -62,14 +63,32 @@ record RepereBloc(
             centre =
                     centre.relative(droite, option == ReglagesVisuels.Option.BATTERIE ? -.22 : .22);
         }
-        return new RepereBloc(pos, etat, centre, face, null, null, option, texte);
+        return new RepereBloc(pos, etat, centre, face, null, null, 0, option, texte);
     }
 
     static RepereBloc branche(
             BlockEntity b, Direction branche, ReglagesVisuels.Option option, String texte) {
+        return surCable(b, branche, .32, 0, option, texte);
+    }
+
+    /**
+     * Repère au centre d’un bloc de câble GregTech, autour de l’axe du câble. Une face bloquée
+     * porte une connexion : le texte n’y est posé qu’en dernier recours.
+     */
+    static RepereBloc cable(BlockEntity b, Direction axe, int bloques, String texte) {
+        return surCable(b, axe, 0, bloques, ReglagesVisuels.Option.CABLES, texte);
+    }
+
+    private static RepereBloc surCable(
+            BlockEntity b,
+            Direction branche,
+            double decalage,
+            int bloques,
+            ReglagesVisuels.Option option,
+            String texte) {
         var pos = b.getBlockPos();
         var etat = b.getBlockState();
-        var ancre = new Vec3(.5, .5, .5).relative(branche, .32);
+        var ancre = new Vec3(.5, .5, .5).relative(branche, decalage);
         var axe = branche.getAxis();
         double coord = ancre.get(axe);
         // Une branche épaisse ou recouverte peut dépasser la section du centre du câble.
@@ -86,6 +105,7 @@ record RepereBloc(
                 null,
                 branche,
                 section,
+                bloques,
                 option,
                 texte);
     }
@@ -96,14 +116,17 @@ record RepereBloc(
         Vec3 point = centre;
         if (branche != null) {
             double meilleur = -1;
-            for (var d : Direction.values())
-                if (d.getAxis() != branche.getAxis()) {
-                    double produit = oeil.dot(Vec3.atLowerCornerOf(d.getNormal()));
-                    if (produit > meilleur) {
-                        meilleur = produit;
-                        normale = d;
+            // Sur une face connectée, le bras du câble cacherait le texte.
+            for (int passe = 0; passe < 2 && normale == null; passe++)
+                for (var d : Direction.values())
+                    if (d.getAxis() != branche.getAxis()
+                            && (passe == 1 || (bloques & 1 << d.ordinal()) == 0)) {
+                        double produit = oeil.dot(Vec3.atLowerCornerOf(d.getNormal()));
+                        if (normale == null || produit > meilleur) {
+                            meilleur = produit;
+                            normale = d;
+                        }
                     }
-                }
             var axe = normale.getAxis();
             double bord =
                     normale.getAxisDirection() == Direction.AxisDirection.POSITIVE
@@ -156,7 +179,12 @@ record RepereBloc(
                                 .split("\n");
                 int max = 1;
                 for (String ligne : lignes) max = Math.max(max, font.width(ligne));
-                float echelle = Math.min(.018f, (branche == null ? .94f : .31f) / max);
+                // Seul repère de son bloc, l’ampérage d’un câble peut occuper la moitié du bloc.
+                float largeur =
+                        branche == null
+                                ? .94f
+                                : option == ReglagesVisuels.Option.CABLES ? .5f : .31f;
+                float echelle = Math.min(.018f, largeur / max);
                 // Font place le fond à Z +0,01. Le repousser vers la face laisse les lettres
                 // devant.
                 pose.scale(echelle, -echelle, -0.15f);

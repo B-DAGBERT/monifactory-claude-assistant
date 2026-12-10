@@ -100,13 +100,16 @@ public class RecipeLogic {public enum Status {IDLE,WAITING} public Status getSta
  public final com.gregtechceu.gtceu.api.capability.IEnergyContainer energyContainer=new com.gregtechceu.gtceu.api.capability.IEnergyContainer();}""",
     GT
     + "common.blockentity.CableBlockEntity": """public class CableBlockEntity extends net.minecraft.world.level.block.entity.BlockEntity {
- public int masque=7; public int getConnections(){return masque;}public long getMaxVoltage(){return 32;} public long getMaxAmperage(){return 2;}
- public double getAverageAmperage(){return 1;}}""",
+ public int masque; public double amperes; public long limite=2,tension=32;
+ public int getConnections(){return masque;} public long getMaxVoltage(){return tension;} public long getMaxAmperage(){return limite;}
+ public double getAverageAmperage(){return amperes;}}""",
     "fr.assistantia.ReglagesVisuels": "class ReglagesVisuels {enum Option {PRODUCTION,ENTREE,COFFRES,AE2,CABLES,BATTERIE,SORTIE}}",
     "fr.assistantia.RepereBloc": """import net.minecraft.core.Direction;import net.minecraft.world.level.block.entity.BlockEntity;
-record RepereBloc(ReglagesVisuels.Option option,Direction face,String texte) {
- static RepereBloc face(BlockEntity b,Direction f,ReglagesVisuels.Option o,String t,double h){return new RepereBloc(o,f,t);}
- static RepereBloc branche(BlockEntity b,Direction f,ReglagesVisuels.Option o,String t){return new RepereBloc(o,f,t);}
+record RepereBloc(ReglagesVisuels.Option option,Direction face,String texte,int bloques) {
+ static RepereBloc face(BlockEntity b,Direction f,ReglagesVisuels.Option o,String t,double h){return new RepereBloc(o,f,t,0);}
+ static RepereBloc branche(BlockEntity b,Direction f,ReglagesVisuels.Option o,String t){return new RepereBloc(o,f,t,0);}
+ static RepereBloc cable(BlockEntity b,Direction axe,int bloques,String t){
+  return new RepereBloc(ReglagesVisuels.Option.CABLES,axe,t,bloques);}
 }""",
 }
 
@@ -161,37 +164,44 @@ public class MesuresTest {
     m.owner=droit;assert relever(m,opts,true).isEmpty();m.owner=true;
    }
    var chest=new ChestBlockEntity();chest.level.voisin=new ChestBlockEntity();
-   var cable=new CableBlockEntity();
    for(Boolean droit:Arrays.asList(true,false,null)){
     int avant=chest.level.lectures;
     var face=IndicateursStockage.facePleine(chest,p->Boolean.TRUE.equals(droit));
     assert (face==Direction.NORTH)==Boolean.TRUE.equals(droit);
     assert chest.level.lectures-avant==(Boolean.TRUE.equals(droit)?1:0);
-    var lines=new ArrayList<RepereBloc>();
-    IndicateursReseaux.gt(cable,p->p.x()!=2 || Boolean.TRUE.equals(droit),lines,new HashMap<>(),new HashMap<>());
-    assert lines.size()==(Boolean.TRUE.equals(droit)?3:2);
    }
-   for(int masque:new int[]{0,1,3,5}){
-    cable.masque=masque;
-    var attendu=new ArrayList<Direction>();
-    for(var face:Direction.values())if((masque & (1<<face.ordinal()))!=0)attendu.add(face);
-    var lignes=new ArrayList<RepereBloc>();
-    var precedent=new HashMap<IndicateursReseaux.Branche,Long>();
-    IndicateursReseaux.gt(cable,p->true,lignes,Map.of(),precedent);
-    assert lignes.stream().map(RepereBloc::face).toList().equals(attendu);
-    assert lignes.stream().allMatch(r->r.texte().equals("?/2 A LV"));
-    cable.level.tick+=20;lignes.clear();
-    IndicateursReseaux.gt(cable,p->true,lignes,precedent,new HashMap<>());
-    assert lignes.stream().map(RepereBloc::face).toList().equals(attendu);
-    assert lignes.stream().allMatch(r->r.texte().equals("1/2 A LV"));
-   }
+   cables();
+ }
+ // Faces: down 1, up 2, north 4, south 8, west 16, east 32.
+ // One label per cable block, with the block's own load, read without any neighbour.
+ static void cable(String attendu,double amperes,int masque,boolean cuivre){
+  var c=new CableBlockEntity();c.amperes=amperes;c.masque=masque;
+  if(cuivre){c.limite=1;c.tension=8;}
+  var lignes=new ArrayList<RepereBloc>();
+  try{IndicateursReseaux.gt(c,lignes);}catch(ReflectiveOperationException e){throw new AssertionError(e);}
+  var lu=lignes.stream().map(r->r.option()+" "+r.face()+" "+r.bloques()+" "+r.texte()).toList();
+  assert lu.equals(List.of("CABLES "+attendu)):lu;
+  assert c.level.lectures==0:"neighbour read";
+ }
+ static void cables(){
+  cable("WEST 48 1,5/2 A LV",1.5,16|32,false);
+  // A machine on a side keeps the axis and blocks its face.
+  cable("WEST 52 3/2 A LV",3,4|16|32,false);
+  // A junction shows its own counter: everything crossing it.
+  cable("WEST 56 2,25/2 A LV",2.25,8|16|32,false);
+  // Elbow, end and vertical cable: a straight connection first, else the first one.
+  cable("SOUTH 40 1/2 A LV",1,8|32,false);
+  cable("EAST 32 0/2 A LV",0,32,false);
+  cable("DOWN 3 1/2 A LV",1,1|2,false);
+  // A lone block stands up. Another cable type keeps its own limit and tier.
+  cable("UP 0 <0,01/1 A ULV",0.004,0,true);
  }
 }
 """
 
 
 class VisualMeasurementsTests(unittest.TestCase):
-    def test_controller_alerts_hatches_double_chest_and_adjacent_segments(self):
+    def test_controller_alerts_hatches_double_chest_and_cable_blocks(self):
         with tempfile.TemporaryDirectory() as directory:
             main = Path(directory) / "MesuresTest.java"
             main.write_text(HARNESS)

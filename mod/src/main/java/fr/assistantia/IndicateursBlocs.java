@@ -56,7 +56,8 @@ public final class IndicateursBlocs {
             if (lignes.size() > 180) return;
             for (var ligne : lignes) {
                 var champs = ligne.getAsJsonArray();
-                if (champs.size() != 7) continue;
+                // Un câble GregTech ajoute ses faces connectées, où le texte n’est pas posé.
+                if (champs.size() != 7 && champs.size() != 8) continue;
                 var pos =
                         new BlockPos(
                                 champs.get(0).getAsInt(),
@@ -78,9 +79,14 @@ public final class IndicateursBlocs {
                 if (face == null
                         || !choix.contains(option)
                         || option == DRAWERS
-                        || texte.length() > 180) continue;
+                        || texte.length() > 180
+                        || (option == CABLES) != (champs.size() == 8)) continue;
+                if (option == CABLES) {
+                    liste.add(RepereBloc.cable(be, face, champs.get(7).getAsInt() & 63, texte));
+                    continue;
+                }
                 liste.add(
-                        option == AE2 || option == CABLES
+                        option == AE2
                                 ? RepereBloc.branche(be, face, option, texte)
                                 : RepereBloc.face(
                                         be,
@@ -208,7 +214,6 @@ public final class IndicateursBlocs {
 
     private static class Historique {
         Map<Object, IndicateursMachines.Compte> emetteurs = Map.of();
-        Map<IndicateursReseaux.Branche, Long> branches = Map.of();
         long tick;
     }
 
@@ -218,13 +223,9 @@ public final class IndicateursBlocs {
             Set<ReglagesVisuels.Option> options,
             List<RepereBloc> liste,
             Historique historique) {
-        if (niveau.getGameTime() - historique.tick > 30) {
-            historique.emetteurs = Map.of();
-            historique.branches = Map.of();
-        }
+        if (niveau.getGameTime() - historique.tick > 30) historique.emetteurs = Map.of();
         historique.tick = niveau.getGameTime();
         Map<Object, IndicateursMachines.Compte> emetteurs = new IdentityHashMap<>();
-        Map<IndicateursReseaux.Branche, Long> branches = new HashMap<>();
         var autorise = DroitsIndicateurs.pour(joueur);
         boolean machines =
                 options.contains(ENTREE)
@@ -253,8 +254,7 @@ public final class IndicateursBlocs {
                         } else if (options.contains(AE2) && IndicateursReseaux.bus(b))
                             IndicateursReseaux.ae(b, autorise, liste);
                         else if (options.contains(CABLES) && IndicateursReseaux.cable(b))
-                            IndicateursReseaux.gt(
-                                    b, autorise, liste, historique.branches, branches);
+                            IndicateursReseaux.gt(b, liste);
                     } catch (ReflectiveOperationException | RuntimeException indisponible) {
                         if (erreurs.add(b.getClass()))
                             LogUtils.getLogger()
@@ -265,7 +265,6 @@ public final class IndicateursBlocs {
                     }
                 });
         historique.emetteurs = emetteurs;
-        historique.branches = branches;
     }
 
     @SubscribeEvent
