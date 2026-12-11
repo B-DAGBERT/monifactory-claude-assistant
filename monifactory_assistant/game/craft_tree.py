@@ -5,6 +5,7 @@ connues du joueur, descend jusqu’aux matières premières et relève ce qui bl
 (tension pas encore atteinte, machine jamais vue, matière sans recette ni stock, boucle).
 """
 
+import functools
 import heapq
 import math
 import re
@@ -13,6 +14,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 TIERS = ("ULV", "LV", "MV", "HV", "EV", "IV", "LuV", "ZPM", "UV", "UHV", "UEV", "UIV", "UXV")
+_TIER_INDEX = {tier.lower(): index for index, tier in enumerate(TIERS)}
 _TIER_PREFIX = re.compile(r"^gtceu:(ulv|lv|mv|hv|ev|iv|luv|zpm|uv|uhv|uev|uiv|uxv)_")
 _STEAM = re.compile(r"^gtceu:(lp|hp)_steam_")
 _DURATION = re.compile(r"\b([0-9]+)t\b")
@@ -85,15 +87,21 @@ def tier_of_eut(eut):
     return len(TIERS) - 1
 
 
+@functools.lru_cache(maxsize=4096)
 def tier_of_machine(machine_id):
     """Tier électrique d’une machine GregTech, 0/1 pour la vapeur basse/haute pression."""
     match = _TIER_PREFIX.match(machine_id)
     if match:
-        return [t.lower() for t in TIERS].index(match[1])
+        return _TIER_INDEX[match[1]]
     steam = _STEAM.match(machine_id)
     if steam:
         return 0 if steam[1] == "lp" else 1
     return None
+
+
+def electric_tier(machine_id):
+    """Tier d’une machine électrique GregTech (gtceu:mv_bender → 2), None pour le reste."""
+    return tier_of_machine(machine_id) if _TIER_PREFIX.match(machine_id) else None
 
 
 @dataclass(frozen=True)
@@ -125,7 +133,23 @@ class Recipe:
 
 def _tokens(text):
     for raw in text.split(" + "):
-        match = _TOKEN.match(raw.strip())
+        raw = raw.strip()
+        words = raw.split()
+        # Cas courants sans expression régulière : « id » ou « 12x id ». Le reste (chance,
+        # espaces inattendus) passe par _TOKEN, qui fait foi.
+        if len(words) == 1:
+            yield raw, 1
+            continue
+        if (
+            len(words) == 2
+            and raw == f"{words[0]} {words[1]}"
+            and words[0].endswith("x")
+            and words[0][:-1].isascii()
+            and words[0][:-1].isdigit()
+        ):
+            yield words[1], int(words[0][:-1])
+            continue
+        match = _TOKEN.match(raw)
         if match and match[2]:
             yield match[2], int(match[1] or 1)
 
@@ -201,6 +225,7 @@ class CraftTree:
         self._tags = None
         self._cost = {}
         self._via = {}
+        self._status = {}
 
     # ---------- Catalogue ----------
 
@@ -218,12 +243,7 @@ class CraftTree:
             self._parsed[item] = parsed
         return self._parsed[item]
 
-    def tag_members(self, spec):
-        """Membres d’un tag (#gtceu:circuits/lv) ou de variantes (a|b), d’après EMI."""
-        if "|" in spec:
-            return [m for m in spec.split("|") if m]
-        if not spec.startswith("#"):
-            return [spec]
+    def _tag_table(self):
         if self._tags is None:
             self._tags = {}
             for line in getattr(self.index, "by_category", {}).get("emi:tag", ()):
@@ -231,18 +251,41 @@ class CraftTree:
                 if len(parts) >= 3 and parts[2].startswith("emi:/tag/"):
                     members = parts[1].partition(" => ")[0].strip()
                     self._tags[parts[2]] = [m for m in members.split("|") if m]
+        return self._tags
+
+    def tag_members(self, spec):
+        """Membres d’un tag (#gtceu:circuits/lv) ou de variantes (a|b), d’après EMI."""
+        if "|" in spec:
+            return [m for m in spec.split("|") if m]
+        if not spec.startswith("#"):
+            return [spec]
+        tags = self._tag_table()
         namespace, _, path = spec[1:].partition(":")
         for kind in ("item", "fluid"):
-            members = self._tags.get(f"emi:/tag/{kind}/{namespace}/{path}")
+            members = tags.get(f"emi:/tag/{kind}/{namespace}/{path}")
             if members:
                 return members
         return []
+
+    def tool_items(self):
+        """Objets des tags d’outils (#gtceu:tools/…) : rendus après un craft, jamais consommés."""
+        return frozenset(
+            member
+            for key, members in self._tag_table().items()
+            if "/tools/" in key
+            for member in members
+        )
 
     # ---------- Choix d’une recette ----------
 
     def machine_status(self, recipe):
         """("ok" | "machine" | "tension", machine conseillée ou None)."""
-        category, tier = recipe.category, recipe.tier
+        key = (recipe.category, recipe.tier)
+        if key not in self._status:
+            self._status[key] = self._machine_status(*key)
+        return self._status[key]
+
+    def _machine_status(self, category, tier):
         if category in ALWAYS_AVAILABLE:
             return "ok", None
         candidates = list(dict.fromkeys(self.index.machines.get(category, ())))
@@ -278,14 +321,16 @@ class CraftTree:
     # tensions non atteintes comptent fort, un objet en stock ne coûte rien.
     _PENALTY = {"ok": 0, "machine": 8, "tension": 1000}
 
-    def solve(self, root):
-        """Coût minimal de chaque objet atteignable depuis root (Dijkstra sur graphe ET/OU).
+    def solve(self, *roots):
+        """Coût minimal de chaque objet atteignable depuis les racines (Dijkstra sur graphe ET/OU).
 
         Une recette vaut 1 + pénalité + la somme de ses ingrédients : elle coûte toujours plus
         que chacun d’eux, donc les objets se figent par coût croissant. Un chemin qui repasse
         par une boucle (poudre ↔ petite poudre, lingot ↔ fluide) n’est jamais le moins cher.
+        Plusieurs racines (les patterns d’un réseau ME) partagent un seul calcul.
         """
-        seen, frontier, expanded = {root}, [root], []
+        frontier = list(dict.fromkeys(roots))
+        seen, expanded = set(frontier), []
         for _ in range(SOLVE_DEPTH):
             following = []
             for item in frontier:
@@ -352,6 +397,10 @@ class CraftTree:
 
     def cost(self, item):
         return self._cost.get(item, UNEXPLORED)
+
+    def chosen(self, item):
+        """Recette retenue par le calcul de coûts, None pour un objet en stock ou de base."""
+        return self._via.get(item)
 
     def only_recycled(self, item):
         """Seules des recettes de recyclage le produisent (les diagrammes de filons non)."""

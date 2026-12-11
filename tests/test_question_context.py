@@ -203,6 +203,44 @@ class QuestionContextTests(TestCase):
         self.assertIn("Réseau relevé par le serveur il y a 5 s autour du bloc visé", context)
         self.assertIn("0.25 stack/s = 16 objets/s", context)
 
+    def test_pattern_questions_attach_the_check_and_skip_the_tree_of_automated_items(self):
+        survey = {
+            "v": 1,
+            "t": START,
+            "recu": START,
+            "dimension": "minecraft:overworld",
+            "reseaux": [{"noeuds": 12, "stock": {}}],
+            "providers": [{"p": [1, 64, 0], "m": "ae2:molecular_assembler"}],
+            "patterns": [
+                {"d": "ae2:crafting_pattern", "i": [[[INGOT], 2]], "o": [[PLATE, 1]], "pv": [0]}
+            ],
+            "noms": {PLATE: "Bronze Plate"},
+        }
+        written = {}
+        self.app.bridge = SimpleNamespace(
+            read=lambda name: survey if name == "patterns_me.json" else written.get(name),
+            write=written.__setitem__,
+        )
+        question = "Vérifie mes patterns pour crafter Bronze Plate"
+        context = self.app.context(None, with_storage=True, question=question)
+        self.assertIn("Vérification des patterns AE2 calculée par l’assistant", context)
+        self.assertIn("Chaîne demandée, pattern par pattern :", context)
+        self.assertIn("- Bronze Plate [gtceu:bronze_plate] : pattern crafting", context)
+        # L’objet est déjà automatisé : sa chaîne de patterns remplace l’arbre générique.
+        self.assertNotIn("Arbre de fabrication complet calculé", context)
+        self.assertEqual(written["patterns_me_memoire.json"], survey)
+        # Hors du monde ou de la dimension du relevé, la copie du monde prend le relais.
+        self.app.bridge = SimpleNamespace(read=written.get)
+        context = self.app.context(None, with_storage=True, question="vérifie mes patterns")
+        self.assertIn("1 patterns (1 crafting) dans 1 providers", context)
+        # Sans relevé, l’IA sait comment en obtenir un ; l’arbre reste joint.
+        self.app.bridge = SimpleNamespace(read=lambda name: None)
+        context = self.app.context(None, with_storage=True, question=question)
+        self.assertIn("Patterns AE2 : aucun relevé lisible", context)
+        self.assertIn("Arbre de fabrication complet calculé", context)
+        context = self.app.context(None, with_storage=True, question="Comment faire Bronze Plate ?")
+        self.assertNotIn("Patterns AE2", context)
+
     def test_unsupported_recipe_and_expansion_budget_fall_back_without_partial_truncation(self):
         recipes = self.app.recipe_index
         recipes.by_output[PLATE] = ["unknown recipe format"]

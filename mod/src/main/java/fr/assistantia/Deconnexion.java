@@ -17,6 +17,7 @@ public final class Deconnexion {
         Hud.oublierMonde();
         CoffreTampon.oublierMonde();
         Filons.oublierMonde();
+        PatternsMe.oublierMonde();
         // Les classes de compatibilité EMI ne sont chargées qu'en sa présence.
         if (Emi.present()) {
             fr.assistantia.compat.emi.EnvoiMachine.oublierMonde();

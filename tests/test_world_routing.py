@@ -15,6 +15,7 @@ from monifactory_assistant.application.game import GameController
 from monifactory_assistant.application.interface import InterfaceController
 from monifactory_assistant.game.bridge import Bridge
 from monifactory_assistant.game.emi_search import RecipeChestSearch, recipe_chest_view
+from monifactory_assistant.game.pattern_survey import read_patterns
 from monifactory_assistant.game.storage import StorageMonitor
 from monifactory_assistant.game.world import World
 from monifactory_assistant.game.world_scope import installation_id
@@ -218,6 +219,33 @@ class WorldRoutingTests(unittest.TestCase):
         self.assertFalse(restarted.poll(self.bridge, OVERWORLD))
         self.assertEqual(restarted.containers()[0]["objets"][0]["n"], 4)
         self.assertFalse(restarted.active)
+
+    def test_pattern_survey_is_remembered_per_world_across_dimensions_and_sessions(self):
+        with tempfile.TemporaryDirectory() as root:
+            bridge = setup_bridge(Path(root))
+            enter(bridge, WORLD_A, SESSION_A)
+            survey = {
+                **tags(WORLD_A, SESSION_A),
+                "v": 1,
+                "t": 5,
+                "recu": 6,
+                "dimension": OVERWORLD,
+                "providers": [],
+                "patterns": [],
+            }
+            dump(bridge.dir / "patterns_me.json", survey)
+            self.assertEqual(read_patterns(bridge)["t"], 5)
+            # Le relevé du jeu ne vaut plus ailleurs : la copie du monde prend le relais.
+            enter(bridge, WORLD_A, SESSION_A, NETHER)
+            self.assertIsNone(bridge.read("patterns_me.json"))
+            self.assertEqual(read_patterns(bridge)["t"], 5)
+            enter(bridge, WORLD_A, SESSION_B)
+            self.assertEqual(read_patterns(bridge)["t"], 5)
+            # Un autre monde ne voit jamais les patterns du premier.
+            enter(bridge, WORLD_B, SESSION_B)
+            self.assertIsNone(read_patterns(bridge))
+            enter(bridge, WORLD_A, SESSION_B)
+            self.assertEqual(read_patterns(bridge)["t"], 5)
 
     def test_two_scopes_and_installations_never_fall_back_to_legacy_stock(self):
         dump(self.bridge.dir / "stockage.json", stored(99))

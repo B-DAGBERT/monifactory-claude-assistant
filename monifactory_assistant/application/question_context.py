@@ -15,6 +15,7 @@ from monifactory_assistant.game.context import (
 )
 from monifactory_assistant.game.craft_tree import describe_trees, possessions_from, wants_tree
 from monifactory_assistant.game.network import describe_network
+from monifactory_assistant.game.patterns import describe_patterns, wants_patterns
 from monifactory_assistant.game.recipes import RecipeIndex
 from monifactory_assistant.game.storage import Storage
 from monifactory_assistant.game.veins import describe_veins
@@ -37,6 +38,8 @@ class QuestionContextSources:
     read_removed_chests: Callable[[], list[tuple[float, dict, bool]]]
     # Réseau du bloc visé (reseau.json, déjà validé par le pont) ; absent hors du jeu.
     read_network: Callable[[], dict | None] = field(default=lambda: None)
+    # Patterns AE2 relevés (patterns_me.json, sinon la dernière copie de ce monde).
+    read_patterns: Callable[[], dict | None] = field(default=lambda: None)
 
 
 def _words(question):
@@ -46,14 +49,14 @@ def _words(question):
     return re.findall(r"[a-z0-9]+", normalized)
 
 
-def craft_trees(question, recipes, sources):
+def craft_trees(question, recipes, sources, skip=frozenset()):
     """Arbres complets des objets cités quand la question porte sur une fabrication."""
     if not isinstance(question, str) or recipes is None or not wants_tree(_words(question)):
         return ""
     items = [
         item
         for item in recipes.items_in(question, limit=3)
-        if recipes.by_output.get(item) or recipes.knows_item(item)
+        if (recipes.by_output.get(item) or recipes.knows_item(item)) and item not in skip
     ]
     if not items:
         return ""
@@ -61,6 +64,22 @@ def craft_trees(question, recipes, sources):
         sources.read_game(), sources.read_storage(), sources.read_world()
     )
     return describe_trees(items, recipes, possessions)
+
+
+def pattern_check(question, recipes, sources):
+    """Vérification des patterns AE2 quand la question en parle : (texte, objets couverts)."""
+    if not isinstance(question, str) or recipes is None or not wants_patterns(_words(question)):
+        return "", set()
+    # « pattern provider » désigne le bloc, pas un objet dont vérifier la chaîne.
+    items = [
+        item
+        for item in recipes.items_in(question, limit=3)
+        if "pattern" not in item.partition(":")[2]
+    ]
+    possessions = possessions_from(
+        sources.read_game(), sources.read_storage(), sources.read_world()
+    )
+    return describe_patterns(sources.read_patterns(), recipes, possessions, items)
 
 
 def build_question_context(
@@ -98,7 +117,11 @@ def build_question_context(
             network = describe_network(sources.read_network(), recipes)
             if network:
                 parts.append(network)
-            trees = craft_trees(question, recipes, sources)
+            patterns, covered = pattern_check(question, recipes, sources)
+            if patterns:
+                parts.append(patterns)
+            # Un objet déjà automatisé est suivi par la vérification de sa chaîne de patterns.
+            trees = craft_trees(question, recipes, sources, skip=covered)
             if trees:
                 parts.append(trees)
         if recipes.catalog is not None and selection.profile != "reglage":

@@ -226,6 +226,12 @@ var identiteForge = {isolation: () => false, monde: () => '', session: () => ''}
 var appels = {chapitres: 0}, termine = {A: true}, progres = 3;
 var runTick = null, recevoir = null, recevoirs = {}, memoires = [];
 var envoyes = [], reseauDemandes = [], reseauTransmis = [];
+var patternsDemandes = [], patternsTransmis = [], patternsErreurs = [];
+var PatternsStub = {
+  demande: () => patternsDemandes.shift() || null,
+  transmettre: (d, n, m, s, dim) => { patternsTransmis.push([n, m, s, dim]); return true; },
+  erreur: () => patternsErreurs.shift() || ''
+};
 var ReseauStub = {
   demande: () => reseauDemandes.shift() || null,
   transmettre: (d, n, m, s, dim) => { reseauTransmis.push([n, m, s, dim]); return true; },
@@ -260,6 +266,7 @@ var QuestFileStub = {exists: () => true, INSTANCE: fichierQuetes};
 var Java = {loadClass: function (name) {
   if (name === 'fr.assistantia.EchangesKubeJS') { if (sansMod) throw Error('absent'); return EchangesStub; }
   if (name === 'fr.assistantia.ReseauVise') { if (sansMod) throw Error('absent'); return ReseauStub; }
+  if (name === 'fr.assistantia.PatternsMe') { if (sansMod) throw Error('absent'); return PatternsStub; }
   if (name === 'dev.ftb.mods.ftbquests.client.ClientQuestFile') return QuestFileStub;
   if (name === 'fr.assistantia.IdentiteMonde') return identiteForge;
   if (name === 'fr.assistantia.MemoireMondeKubeJS') return memoireStub;
@@ -650,6 +657,42 @@ class KubeJSChangeOnlyTests(unittest.TestCase):
         self.assertEqual(r["demandes"], [{"n": 3}])
         self.assertEqual([entry[0] for entry in r["reseau"]], [2])
         self.assertEqual(r["monde"], 0)
+
+    def test_pattern_request_and_server_reply_go_through_the_mod(self):
+        r = run_script(
+            self,
+            r"""
+        tick(20);
+        patternsDemandes.push({n: 4});
+        patternsErreurs.push('patterns AE2 non relus : test');
+        tick(6);
+        r.demandes = envoyes.filter(e => e[0] === 'assistant_ia_patterns').map(e => e[1]);
+        recevoirs['assistant_ia_patterns']({data: {getInt: k => 3, getString: k => ''}});
+        recevoirs['assistant_ia_patterns']({data: {getInt: k => 41, getString: k => ''}});
+        r.patterns = patternsTransmis;
+        r.reseau = reseauTransmis.length;
+        r.monde = transmis.length;
+        """,
+            console_errors=["Assistant IA, patterns AE2 : patterns AE2 non relus : test"],
+        )
+        # La demande part une fois ; une réponse en 3 parties va au mod, une de 41 parties est refusée.
+        self.assertEqual(r["demandes"], [{"n": 4}])
+        self.assertEqual(r["patterns"], [[3, "", "", ""]])
+        self.assertEqual(r["reseau"], 0)
+        self.assertEqual(r["monde"], 0)
+
+    def test_old_mod_without_pattern_survey_keeps_the_script_running(self):
+        r = run_script(
+            self,
+            r"""
+        tick(40);
+        r.etats = ecritures.filter(e => e[0].indexOf('etat.json') >= 0).length;
+        r.demandes = envoyes.filter(e => e[0] === 'assistant_ia_patterns').length;
+        """,
+            without_mod=True,
+        )
+        self.assertGreater(r["etats"], 0)
+        self.assertEqual(r["demandes"], 0)
 
 
 if __name__ == "__main__":
