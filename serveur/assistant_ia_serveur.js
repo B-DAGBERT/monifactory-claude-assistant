@@ -1,13 +1,22 @@
-// Assistant Monifactory, côté serveur : regarde autour de chaque joueur qui a l'assistant (coffres, machines
-// GregTech, boilers, multiblocs) et répartit les relevés sur les ticks du serveur.
+// Assistant Monifactory, côté serveur : trois relevés pour les joueurs qui ont l'assistant, répartis sur
+// les ticks du serveur.
+// - Autour de chaque joueur (canal assistant_ia_monde) : coffres, machines GregTech, boilers, multiblocs
+//   et repères visuels.
+// - Base complète, à la demande du mod (canal assistant_ia_base) : chunks revendiqués par l'équipe FTB
+//   du joueur, chaque machine GregTech (recette, tier, hatchs, bobines, sorties, covers), pipes,
+//   câbles, blocs AE2 et autres blocs.
+// - Patterns AE2 des réseaux ME proches, à la demande du mod (canal assistant_ia_patterns).
 // LECTURE SEULE : ce script ne modifie rien dans le monde.
 // À déposer dans kubejs/server_scripts/ sur le serveur, puis /reload (ou redémarrer le serveur).
 //
 // Pièges de ce Rhino (KubeJS 6), comme dans le script client :
 // - les listes internes de Java refusent les appels : liste() les copie dans une ArrayList ;
-// - pas de let/const dans un bloc à l'intérieur d'une fonction fléchée : utiliser des fonctions normales.
+// - un tableau Java n'a ni iterator ni autre membre : le lire par indice ;
+// - pas de let/const dans un bloc à l'intérieur d'une fonction fléchée : utiliser des fonctions normales ;
+// - pas de const dans un bloc d'une fonction qui contient une fermeture ou un try/catch : let ;
+// - les méthodes d'une chaîne Java masquent celles de JavaScript : str() la convertit.
 
-const VERSION_SERVEUR = 11
+const VERSION_SERVEUR = 12
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -64,7 +73,7 @@ function dansLimite(texte) {
   if (3 * n <= TAILLE_MAX) return true
   let octets = 0
   for (let i = 0; i < n; i++) {
-    let code = texte.charCodeAt(i)
+    let code = texte.codePointAt(i) // charCodeAt rend un Character Java dans ce Rhino
     octets += code >= 1 && code <= 127 ? 1 : code <= 2047 ? 2 : 3
     if (octets > TAILLE_MAX) return false
   }
@@ -673,28 +682,51 @@ ServerEvents.tick(function (event) {
   })
 })
 
-// ---------- Réseau autour du bloc visé (demandé par le mod) ----------
-// Le joueur ouvre le menu de l'assistant ou regarde un bloc à interface : depuis ce bloc et les
-// machines proches, on suit les pipes, câbles et covers GregTech jusqu'aux blocs qu'ils relient.
-// Toujours en lecture seule, avec les mêmes droits que le relevé autour du joueur, et réparti sur
-// plusieurs ticks (quelques millisecondes par tick) pour ne pas ralentir le serveur.
+// ---------- Relevé complet de la base (demandé par le mod) ----------
+// Le mod demande ce relevé à l'ouverture du menu de l'assistant et régulièrement en jeu. La base : les
+// chunks revendiqués par l'équipe FTB du joueur dans sa dimension, plus les 5 x 5 chunks autour de lui
+// (13 x 13 sans FTB Chunks lisible), 1024 au plus, les plus proches d'abord. Chaque entité de bloc
+// lisible y est décrite : machine GregTech (dernière recette, tier, hatchs, bobines, sorties, covers,
+// énergie, tampons), pipe ou câble (matériau et faces reliées), bloc AE2, autre bloc. Lecture seule,
+// mêmes droits que le relevé autour du joueur. Un relevé à la fois, 4 ms de serveur par tick, puis une
+// page de 30 morceaux envoyée par tick.
 
-const RESEAU_NOEUDS_MAX = 600
-const RESEAU_DISTANCE_MAX = 48     // blocs autour du joueur
-const RESEAU_RAYON_DEPART = 8      // machines et pipes proches du joueur servent aussi de départ
-const RESEAU_DEPARTS_MAX = 40
-const RESEAU_BUDGET_MS = 4         // temps de serveur par tick
-const RESEAU_ECART = 40            // ticks entre deux relevés d'un même joueur
+const BASE_ECART = 600             // ticks entre deux relevés d'un même joueur
+const BASE_BUDGET_MS = 4           // temps de serveur par tick
+const BASE_DUREE_MAX = 60000       // temps réel pour tout le relevé, en ms
+const BASE_CHUNKS_MAX = 1024
+const BASE_RAYON_CLAIMS = 2        // 5 x 5 chunks autour du joueur, en plus des claims
+const BASE_RAYON_SEUL = 6          // 13 x 13 chunks sans FTB Chunks
+const BASE_MACHINES_MAX = 4000
+const BASE_TUYAUX_MAX = 30000
+const BASE_ME_MAX = 3000
+const BASE_AUTRES_MAX = 5000
+const BASE_PARTIES_PAGE = 30       // morceaux de TAILLE_PARTIE caractères par paquet
+const BASE_PAGES_MAX = 8
+const BASE_RANGS = 4096            // distances rangées une à une ; au-delà, ensemble
+const BASE_PIECES_MAX = 64
+const BASE_CONTROLEURS_MAX = 4
+const BASE_OBJETS_MAX = 9
+const BASE_CONTENUS_MAX = 32       // entrées ou sorties d'une recette gardées par sorte
+const BASE_RAISON_MAX = 160
+const BASE_LOT = 64                // éléments ajoutés d'un coup au texte du relevé
 const FACES = ['down', 'up', 'north', 'south', 'west', 'east']
-const OPPOSEES = [1, 0, 3, 2, 5, 4]
-const DECALAGES = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]
+// Blocs d'AE2 et de ses addons. Un câble AE2 sans part n'est pas envoyé.
+const ESPACES_AE2 = /^(?:ae2[a-z0-9_]*|expatternprovider|megacells|merequester|mae2|fulleng|appflux|advanced_ae):/
+// Clés d'état d'une machine, retirées d'abord quand le relevé dépasse les pages permises.
+const CLES_ETAT = ['ei', 'eo', 'fi', 'fo', 'o', 'fl', 'en', 'pr', 'du', 'r']
 let directionsJava = null
-let PositionServeur = null
 let CapacitesForge = null
 let registreFluides = null
-const demandesReseau = Object.create(null)   // nom du joueur -> dernière demande
-const derniersReseaux = Object.create(null)  // nom du joueur -> tick du dernier relevé
-let travailReseau = null                     // un relevé à la fois
+let registreObjets = null
+let classesBase = null
+const demandesBase = Object.create(null)   // nom du joueur -> dernière demande
+const derniersBase = Object.create(null)   // nom du joueur -> tick du dernier relevé commencé
+let travailBase = null                     // un relevé à la fois
+let relevesBase = 0                        // numéro du dernier relevé commencé
+// Chunks qu'un relevé a dû laisser faute de temps, par joueur : le suivant les lit d'abord, pour qu'une
+// très grande base soit relue en entier au fil des relevés (le mod garde l'ancien état entre-temps).
+const retardsBase = Object.create(null)
 
 function directions() {
   if (directionsJava == null) {
@@ -714,11 +746,6 @@ function coordonnees(pos) {
     Number(typeof pos.getY == 'function' ? pos.getY() : pos.m_123342_()),
     Number(typeof pos.getZ == 'function' ? pos.getZ() : pos.m_123343_())
   ]
-}
-
-function positionJava(p) {
-  if (PositionServeur == null) PositionServeur = Java.loadClass('net.minecraft.core.BlockPos')
-  return new PositionServeur(p[0], p[1], p[2])
 }
 
 function estTuyau(entite) {
@@ -780,6 +807,12 @@ function lireCovers(conteneur, dirs) {
   return out.length > 0 ? out : null
 }
 
+// Un conteneur de covers sans cover est passé sans lire ses six faces.
+function aDesCovers(conteneur) {
+  if (conteneur == null) return false
+  return typeof conteneur.hasAnyCover == 'function' ? conteneur.hasAnyCover() == true : true
+}
+
 function objetsDe(stockage) {
   if (stockage == null || typeof stockage.getSlots != 'function') return null
   const cases = Number(stockage.getSlots())
@@ -799,6 +832,17 @@ function idFluide(fluide) {
     registreFluides = Java.loadClass('net.minecraftforge.registries.ForgeRegistries').FLUIDS
   }
   return str(registreFluides.getKey(fluide.getFluid()))
+}
+
+// Id d'un objet (Item, ou ItemLike comme l'objet d'une part AE2).
+function idObjet(objet) {
+  if (registreObjets == null) {
+    registreObjets = Java.loadClass('net.minecraftforge.registries.ForgeRegistries').ITEMS
+  }
+  let item = objet
+  if (typeof objet.asItem == 'function') item = objet.asItem()
+  else if (typeof objet.m_5456_ == 'function') item = objet.m_5456_()
+  return str(registreObjets.getKey(item))
 }
 
 function fluidesDe(reservoirs) {
@@ -829,289 +873,1020 @@ function positionMachine(machine) {
   return coordonnees(m.getPos())
 }
 
-// Ce qu'un joueur expert regarde sur une machine : tier, faces, recette, énergie, tampons, covers
-function lireMachineReseau(mm, bloc, entite, noeud, dirs) {
-  noeud.k = 'm'
-  try { noeud.m = etatMachine(mm) } catch (e) { noterErreurServeur('état de machine', e) }
-  try { noeud.tier = Number(mm.getDefinition().getTier()) } catch (e) { /* Sans tier. */ }
-  if (typeof mm.getFrontFacing == 'function') noeud.fa = str(mm.getFrontFacing())
-  if (typeof mm.hasAutoOutputItem == 'function' && mm.hasAutoOutputItem() == true) {
-    let face = mm.getOutputFacingItems()
-    noeud.so = [face == null ? null : str(face), mm.isAutoOutputItems() == true]
-  }
-  if (typeof mm.hasAutoOutputFluid == 'function' && mm.hasAutoOutputFluid() == true) {
-    let face = mm.getOutputFacingFluids()
-    noeud.sf = [face == null ? null : str(face), mm.isAutoOutputFluids() == true]
-  }
-  if (typeof mm.getRecipeLogic == 'function') {
-    let recette = mm.getRecipeLogic().getLastRecipe()
-    if (recette != null) {
-      noeud.rc = str(recette.id)
-      noeud.par = Number(recette.parallels)
+function positionsMachines(machines, max) {
+  const out = []
+  for (let i = 0; i < machines.length && out.length < max; i++) {
+    try {
+      out.push(positionMachine(machines[i]))
+    } catch (e) {
+      noterErreurServeur('position de pièce', e)
     }
   }
-  if (typeof mm.getOverclockTier == 'function') noeud.oc = Number(mm.getOverclockTier())
-  let energie = mm.energyContainer
-  if (energie == null && typeof mm.getEnergyContainer == 'function') energie = mm.getEnergyContainer()
-  if (energie != null && typeof energie.getEnergyCapacity == 'function') {
-    noeud.en = [Number(energie.getEnergyStored()), Number(energie.getEnergyCapacity()),
-      Number(energie.getInputVoltage()), Number(energie.getInputAmperage()),
-      Number(energie.getOutputVoltage()), Number(energie.getOutputAmperage())]
-  }
-  noeud.ei = objetsDe(mm.importItems)
-  noeud.eo = objetsDe(mm.exportItems)
-  noeud.fi = fluidesDe(mm.importFluids)
-  noeud.fo = fluidesDe(mm.exportFluids)
-  if (noeud.ei == null && noeud.eo == null) {
-    // Bus, hatch, tank ou machine sans tampons séparés : son inventaire et ses réservoirs.
-    try { noeud.o = lireInventaireBloc(bloc, { complet: true }) } catch (e) { /* Rien de lisible. */ }
-  }
-  if (noeud.fi == null && noeud.fo == null) {
-    try { noeud.fl = fluidesEntite(entite) } catch (e) { /* Pas de réservoir. */ }
-  }
-  if (typeof mm.isFormed == 'function' && typeof mm.getParts == 'function' && mm.isFormed() == true) {
-    noeud.parts = liste(mm.getParts()).slice(0, 64).map(positionMachine)
-  }
-  if (typeof mm.getControllers == 'function') {
-    noeud.ctrl = liste(mm.getControllers()).slice(0, 4).map(positionMachine)
-  }
-  if (typeof mm.getCoverContainer == 'function') noeud.cv = lireCovers(mm.getCoverContainer(), dirs)
-}
-
-function ajouterPosition(travail, p) {
-  if (p == null || !p.every(Number.isSafeInteger)) return
-  const cle = p[0] + ',' + p[1] + ',' + p[2]
-  if (travail.vus[cle]) return
-  if (Math.max(Math.abs(p[0] - travail.centre[0]), Math.abs(p[1] - travail.centre[1]),
-    Math.abs(p[2] - travail.centre[2])) > RESEAU_DISTANCE_MAX) {
-    travail.tronque = true
-    return
-  }
-  travail.vus[cle] = true
-  travail.file.push(p)
-}
-
-function voisin(p, face) {
-  return [p[0] + DECALAGES[face][0], p[1] + DECALAGES[face][1], p[2] + DECALAGES[face][2]]
-}
-
-function charge(level, pos) {
-  return (typeof level.isLoaded == 'function' ? level.isLoaded(pos) : level.m_46749_(pos)) == true
-}
-
-// Un bloc qui n'est pas un pipe s'ouvre aux pipes tournés vers lui et aux machines qui y déversent.
-function voisinsRelies(travail, p, dirs) {
-  for (let i = 0; i < 6; i++) {
-    let q = voisin(p, i)
-    if (travail.vus[q[0] + ',' + q[1] + ',' + q[2]]) continue
-    let pos = positionJava(q)
-    if (!charge(travail.level, pos) || travail.autorise(pos) !== true) continue
-    let entite = travail.level.getBlock(pos).entity
-    if (entite == null) continue
-    if (estTuyau(entite)) {
-      if (entite.isConnected(dirs[OPPOSEES[i]]) == true) ajouterPosition(travail, q)
-      continue
-    }
-    let mm = null
-    try { mm = entite.metaMachine } catch (e) { mm = null }
-    if (mm == null) continue
-    let versMoi = FACES[OPPOSEES[i]]
-    if (typeof mm.getOutputFacingItems == 'function' && mm.isAutoOutputItems() == true
-        && str(mm.getOutputFacingItems()) === versMoi) ajouterPosition(travail, q)
-    else if (typeof mm.getOutputFacingFluids == 'function' && mm.isAutoOutputFluids() == true
-        && str(mm.getOutputFacingFluids()) === versMoi) ajouterPosition(travail, q)
-  }
-}
-
-function visiterReseau(travail, p) {
-  const level = travail.level
-  const pos = positionJava(p)
-  if (!charge(level, pos)) {
-    travail.tronque = true
-    return
-  }
-  const droit = travail.autorise(pos)
-  if (droit !== true) {
-    travail.noeuds.push({ p: p, masque: 1 })
-    return
-  }
-  const bloc = level.getBlock(pos)
-  const entite = bloc.entity
-  if (entite == null) return
-  const id = str(bloc.id)
-  const noeud = { p: p, b: id }
-  const dirs = directions()
-  if (estTuyau(entite)) {
-    if (travail.props[id] == null) travail.props[id] = proprietesTuyau(entite)
-    noeud.k = travail.props[id].k
-    noeud.c = []
-    for (let i = 0; i < 6; i++) {
-      if (entite.isConnected(dirs[i]) == true) {
-        noeud.c.push(FACES[i])
-        ajouterPosition(travail, voisin(p, i))
-      }
-    }
-    noeud.cv = lireCovers(entite.getCoverContainer(), dirs)
-    travail.noeuds.push(noeud)
-    return
-  }
-  let mm = null
-  try { mm = entite.metaMachine } catch (e) { mm = null }
-  if (mm != null) {
-    let acces = droitMachine(travail.joueur, mm)
-    if (acces !== true) {
-      travail.noeuds.push({ p: p, masque: 1 })
-      return
-    }
-    lireMachineReseau(mm, bloc, entite, noeud, dirs)
-    if (noeud.so != null && noeud.so[1] === true && noeud.so[0] != null) {
-      ajouterPosition(travail, voisin(p, FACES.indexOf(noeud.so[0])))
-    }
-    if (noeud.sf != null && noeud.sf[1] === true && noeud.sf[0] != null) {
-      ajouterPosition(travail, voisin(p, FACES.indexOf(noeud.sf[0])))
-    }
-    ;(noeud.parts || []).concat(noeud.ctrl || []).forEach(q => ajouterPosition(travail, q))
-  } else {
-    if (STOCKS_LIES.test(id)) return
-    noeud.k = 's'
-    try { noeud.o = lireInventaireBloc(bloc, { complet: true }) } catch (e) { /* Illisible. */ }
-    try { noeud.fl = fluidesEntite(entite) } catch (e) { /* Pas de réservoir. */ }
-  }
-  voisinsRelies(travail, p, dirs)
-  travail.noeuds.push(noeud)
-}
-
-function commencerReseau(joueur, demande, nom) {
-  const level = joueur.level
-  const ftb = autorisationScan(joueur, level)
-  if (ftb == null) return null
-  const autorise = function (pos) {
-    let monde = droitMonde(joueur, level, pos)
-    return monde === true ? ftb(pos) : monde
-  }
-  const centre = [Math.floor(joueur.getX()), Math.floor(joueur.getY()), Math.floor(joueur.getZ())]
-  const travail = {
-    nom: nom, n: demande.n, level: level, joueur: joueur, autorise: autorise, centre: centre,
-    cible: demande.cible, file: [], tete: 0, vus: Object.create(null), noeuds: [],
-    props: Object.create(null), tronque: false
-  }
-  if (demande.cible != null) ajouterPosition(travail, demande.cible)
-  // Les machines et pipes proches du joueur, du plus près au plus loin.
-  const source = premiere('source de chunks', [() => level.getChunkSource(), () => level.m_7726_()])
-  if (source == null) return travail
-  const proches = []
-  const cx = Math.floor(centre[0] / 16), cz = Math.floor(centre[2] / 16)
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dz = -1; dz <= 1; dz++) {
-      let positions = positionsTechniques(source, cx + dx, cz + dz) || []
-      for (let i = 0; i < positions.length; i++) {
-        let q = coordonnees(positions[i])
-        let distance = Math.max(Math.abs(q[0] - centre[0]), Math.abs(q[1] - centre[1]), Math.abs(q[2] - centre[2]))
-        if (distance <= RESEAU_RAYON_DEPART) proches.push([distance, q])
-      }
-    }
-  }
-  proches.sort((a, b) => a[0] - b[0])
-  proches.slice(0, RESEAU_DEPARTS_MAX).forEach(e => ajouterPosition(travail, e[1]))
-  return travail
-}
-
-function allegerNoeud(noeud) {
-  const copie = {}
-  Object.keys(noeud).forEach(k => {
-    if (k !== 'o' && k !== 'ei' && k !== 'eo' && k !== 'fi' && k !== 'fo' && k !== 'fl') copie[k] = noeud[k]
-  })
-  return copie
-}
-
-function envoyerReseau(joueur, travail) {
-  let noeuds = travail.noeuds
-  let json = ''
-  for (let essai = 0; essai < 6; essai++) {
-    json = JSON.stringify({
-      v: 1, n: travail.n, t: Date.now(), dimension: str(travail.level.dimension),
-      cible: travail.cible, joueur: travail.centre, noeuds: noeuds, props: travail.props,
-      tronque: travail.tronque, erreurs: erreursServeur
-    })
-    if (dansLimite(json)) break
-    if (essai === 0) {
-      noeuds = noeuds.map(allegerNoeud)
-    } else {
-      noeuds = noeuds.slice(0, Math.floor(noeuds.length / 2))
-      travail.tronque = true
-    }
-  }
-  if (!dansLimite(json)) return
-  const data = {}
-  let parties = 0
-  for (let i = 0; i < longueur(json); i += TAILLE_PARTIE) {
-    data['p' + parties] = json.substring(i, Math.min(i + TAILLE_PARTIE, longueur(json)))
-    parties++
-  }
-  data.n = parties
-  joueur.sendData('assistant_ia_reseau', data)
+  return out
 }
 
 function entierDe(d, cle) {
-  return Number(premiere('demande de réseau', [() => d.getInt(cle), () => d.m_128451_(cle)]))
+  return Number(premiere('demande', [() => d.getInt(cle), () => d.m_128451_(cle)]))
 }
 
 function contientCle(d, cle) {
   return (typeof d.contains == 'function' ? d.contains(cle) : d.m_128441_(cle)) == true
 }
 
-NetworkEvents.dataReceived('assistant_ia_reseau', function (event) {
-  essayerServeur('demande de réseau', function () {
-    const d = event.data
-    const nom = str(event.player.getName().getString())
-    let cible = null
-    if (contientCle(d, 'x')) cible = [entierDe(d, 'x'), entierDe(d, 'y'), entierDe(d, 'z')]
-    demandesReseau[nom] = {
-      n: entierDe(d, 'n'), cible: cible,
-      dimension: str(premiere('demande de réseau', [() => d.getString('dimension'), () => d.m_128461_('dimension')]))
+// Classes de GregTech et d'AE2, chargées une fois ; une classe absente reste null.
+function classesDeBase() {
+  if (classesBase == null) {
+    let noms = {
+      aide: 'com.gregtechceu.gtceu.api.recipe.RecipeHelper',
+      objets: 'com.gregtechceu.gtceu.api.capability.recipe.ItemRecipeCapability',
+      fluides: 'com.gregtechceu.gtceu.api.capability.recipe.FluidRecipeCapability',
+      circuit: 'com.gregtechceu.gtceu.common.item.IntCircuitBehaviour',
+      bus: 'appeng.blockentity.networking.CableBusBlockEntity',
+      cable: 'appeng.parts.networking.CablePart'
     }
+    let classes = {}
+    Object.keys(noms).forEach(function (cle) {
+      try {
+        classes[cle] = Java.loadClass(noms[cle])
+      } catch (e) {
+        classes[cle] = null
+        noterErreurServeur('classe ' + noms[cle], e)
+      }
+    })
+    classesBase = classes
+  }
+  return classesBase
+}
+
+// Identifiant d'une dimension (ResourceKey) : minecraft:overworld.
+function idDimension(cle) {
+  let lieu = null
+  try {
+    lieu = typeof cle.location == 'function' ? cle.location() : cle.m_135782_()
+  } catch (e) {
+    lieu = null
+  }
+  if (lieu != null) return str(lieu)
+  // ResourceKey[minecraft:dimension / minecraft:overworld]
+  const texte = str(cle)
+  const trouve = /\/\s*([^\s\]]+)\]$/.exec(texte)
+  return trouve == null ? texte : trouve[1]
+}
+
+// JSON du relevé, en ASCII. Le JSON.stringify de ce Rhino écrit les nombres comme Java (7.0, 1.6E7) :
+// ils passent ici par String(), comme en JavaScript (7, 16000000). JSON.stringify ne sert qu'aux
+// chaînes, puis texteAscii écrit chaque caractère hors ASCII en \uXXXX. Un caractère vaut alors un
+// octet en UTF modifié, et une page de 30 morceaux de 20 000 caractères tient dans TAILLE_MAX octets.
+function jsonAscii(valeur) {
+  if (valeur == null) return 'null'
+  const type = typeof valeur
+  if (type === 'number') return isFinite(valeur) ? String(valeur) : 'null'
+  if (type === 'boolean') return valeur ? 'true' : 'false'
+  if (type === 'string') return texteAscii(JSON.stringify(valeur))
+  if (Array.isArray(valeur)) return '[' + valeur.map(function (v) { return jsonAscii(v) }).join(',') + ']'
+  const morceaux = []
+  Object.keys(valeur).forEach(function (cle) {
+    let v = valeur[cle]
+    if (v !== undefined && typeof v !== 'function') morceaux.push(texteAscii(JSON.stringify(cle)) + ':' + jsonAscii(v))
+  })
+  return '{' + morceaux.join(',') + '}'
+}
+
+// Dans ce Rhino, charCodeAt rend un java.lang.Character qui n'est pas un nombre : codePointAt rend le
+// code (pour une moitié de paire UTF-16, isolée par l'expression, le code de cette moitié).
+function texteAscii(texte) {
+  if (!/[^\x00-\x7f]/.test(texte)) return texte
+  return texte.replace(/[^\x00-\x7f]/g, function (c) {
+    return '\\u' + ('0000' + c.codePointAt(0).toString(16)).slice(-4)
+  })
+}
+
+// ----- Listes du relevé, rangées par distance au joueur (en blocs), sans tri -----
+
+function listeRangee() {
+  return { seaux: [], nombre: 0, taille: 0 }
+}
+
+function ranger(liste, rang, texte) {
+  let seau = liste.seaux[rang]
+  if (seau == null) {
+    seau = []
+    liste.seaux[rang] = seau
+  }
+  seau.push(texte)
+  liste.nombre++
+  liste.taille += texte.length
+}
+
+// Éléments du plus proche au plus loin, et le début de chaque distance : [[rang, index], ...].
+function aplatir(liste) {
+  const morceaux = []
+  const segments = []
+  let total = 0
+  for (let rang = 0; rang < liste.seaux.length; rang++) {
+    let seau = liste.seaux[rang]
+    if (seau == null) continue
+    segments.push([rang, total])
+    morceaux.push(seau)
+    total += seau.length
+  }
+  return { elements: Array.prototype.concat.apply([], morceaux), segments: segments }
+}
+
+// Taille d'une liste une fois jointe par des virgules.
+function tailleRangee(liste) {
+  return liste.taille + Math.max(0, liste.nombre - 1)
+}
+
+function tailleJointe(elements) {
+  let taille = Math.max(0, elements.length - 1)
+  for (let i = 0; i < elements.length; i++) taille += elements[i].length
+  return taille
+}
+
+// Nombre d'éléments gardés en tête de liste dans « place » caractères, virgules comprises.
+function garderDebut(elements, place) {
+  let taille = 0
+  let garde = 0
+  while (garde < elements.length) {
+    let ajout = elements[garde].length + (garde > 0 ? 1 : 0)
+    if (taille + ajout > place) break
+    taille += ajout
+    garde++
+  }
+  return garde
+}
+
+// Distance de l'élément « index » d'une liste aplatie et début de cette distance : [rang, début].
+function segmentDe(segments, index) {
+  let segment = null
+  for (let i = 0; i < segments.length && segments[i][1] <= index; i++) segment = segments[i]
+  return segment
+}
+
+// Nombre d'éléments en tête de liste plus proches que « rang ».
+function avantRang(segments, total, rang) {
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i][0] >= rang) return segments[i][1]
+  }
+  return total
+}
+
+// Covers gardées quand seuls les « gardes » premiers pipes restent : celles des pipes plus proches que
+// le dernier gardé, puis celles des pipes gardés à sa distance (même ordre que les pipes).
+function couverturesGardees(travail, tuyaux, couvertures, gardes) {
+  if (gardes <= 0) return 0
+  const segment = segmentDe(tuyaux.segments, gardes - 1)
+  const dansSeau = gardes - segment[1]
+  const places = travail.placesCouvertures[segment[0]] || []
+  let n = avantRang(couvertures.segments, couvertures.elements.length, segment[0])
+  for (let i = 0; i < places.length && places[i] < dansSeau; i++) n++
+  return n
+}
+
+// ----- Recette et machine GregTech -----
+
+// Objet d'une entrée ou sortie de recette : [id, quantité]. La quantité d'un objet tiré au hasard à
+// chaque cycle (IRangedIngredient) est sa moyenne, lue sans tirage : getItems() tirerait un nombre.
+function objetDuContenu(contenu) {
+  const ingredient = contenu.content
+  if (ingredient == null) return null
+  let interieur = ingredient
+  let n = null
+  if (typeof ingredient.getMidRoll == 'function' && typeof ingredient.getInner == 'function') {
+    n = Number(ingredient.getMidRoll())
+    interieur = ingredient.getInner()
+  } else if (typeof ingredient.getAmount == 'function' && typeof ingredient.getInner == 'function') {
+    n = Number(ingredient.getAmount())
+    interieur = ingredient.getInner()
+  }
+  const piles = premiere('objets de recette', [() => interieur.getItems(), () => interieur.m_43908_()])
+  if (piles == null || piles.length == 0 || piles[0] == null) return null
+  const id = str(piles[0].id)
+  if (id === '' || id === 'minecraft:air') return null
+  return [id, n == null ? Number(piles[0].getCount()) : n]
+}
+
+function fluideDuContenu(contenu) {
+  const ingredient = contenu.content
+  if (ingredient == null) return null
+  let interieur = ingredient
+  let n = null
+  if (typeof ingredient.getMidRoll == 'function' && typeof ingredient.getInner == 'function') {
+    n = Number(ingredient.getMidRoll())
+    interieur = ingredient.getInner()
+  }
+  const piles = interieur.getStacks()
+  if (piles == null || piles.length == 0 || piles[0] == null) return null
+  if (n == null) n = Number(typeof interieur.getAmount == 'function' ? interieur.getAmount() : piles[0].getAmount())
+  return [idFluide(piles[0]), n]
+}
+
+// Entrées ou sorties d'une recette par cycle. Une entrée non consommée (chance 0 : circuit, moule,
+// catalyseur) porte 0 en troisième valeur ; une sortie à chance, sa probabilité entre 0 et 1. Un
+// contenu par tick compte pour toute la durée du cycle.
+function contenusRecette(recette, cap, entree, fluide) {
+  const out = []
+  const parCycle = liste(entree ? recette.getInputContents(cap) : recette.getOutputContents(cap))
+  let parTick = []
+  if (typeof recette.getTickInputContents == 'function') {
+    parTick = liste(entree ? recette.getTickInputContents(cap) : recette.getTickOutputContents(cap))
+  }
+  const contenus = parCycle.concat(parTick)
+  const duree = Math.max(1, Number(recette.duration))
+  for (let i = 0; i < contenus.length && out.length < BASE_CONTENUS_MAX; i++) {
+    let contenu = contenus[i]
+    let ligne = null
+    try {
+      ligne = fluide ? fluideDuContenu(contenu) : objetDuContenu(contenu)
+    } catch (e) {
+      noterErreurServeur('contenu de recette', e)
+    }
+    if (ligne == null) continue
+    if (i >= parCycle.length) ligne[1] = ligne[1] * duree
+    let chance = Number(contenu.chance)
+    let chanceMax = Number(contenu.maxChance)
+    if (entree && chance === 0) ligne.push(0)
+    else if (chanceMax > 0 && chance < chanceMax) ligne.push(Math.round(chance / chanceMax * 10000) / 10000)
+    out.push(ligne)
+  }
+  return out
+}
+
+// Dernière recette exécutée, déjà modifiée par la machine (overclock, parallèles) : quantités par cycle.
+function lireRecetteBase(recette) {
+  const classes = classesDeBase()
+  const rc = { id: str(recette.id), du: Number(recette.duration) }
+  if (classes.aide != null) {
+    try {
+      let energie = classes.aide.getRealEUtWithIO(recette)
+      if (energie != null && energie.isEmpty() != true) {
+        rc.eu = Number(energie.voltage()) * Number(energie.amperage())
+        if (energie.isOutput() == true) rc.gen = 1
+      }
+    } catch (e) {
+      noterErreurServeur('EU/t de recette', e)
+    }
+  }
+  const paralleles = Number(recette.parallels)
+  if (paralleles > 1) rc.par = paralleles
+  const lots = Number(recette.batchParallels)
+  if (lots > 1) rc.bp = lots
+  const sousTick = Number(recette.subtickParallels)
+  if (sousTick > 1) rc.stp = sousTick
+  const overclocks = Number(recette.ocLevel)
+  if (overclocks > 0) rc.oc = overclocks
+  if (classes.objets != null) {
+    let entrees = contenusRecette(recette, classes.objets.CAP, true, false)
+    if (entrees.length > 0) rc.ii = entrees
+    let sorties = contenusRecette(recette, classes.objets.CAP, false, false)
+    if (sorties.length > 0) rc.oi = sorties
+  }
+  if (classes.fluides != null) {
+    let entrees = contenusRecette(recette, classes.fluides.CAP, true, true)
+    if (entrees.length > 0) rc['if'] = entrees
+    let sorties = contenusRecette(recette, classes.fluides.CAP, false, true)
+    if (sorties.length > 0) rc.of = sorties
+  }
+  return rc
+}
+
+// Ce qu'un joueur expert regarde sur une machine GregTech, avec les clés courtes de base.json. Chaque
+// lecture est isolée : une machine particulière ne coupe pas le relevé.
+function lireMachineBase(mm, bloc, entite, id, p) {
+  const m = { p: p, b: id }
+  const classes = classesDeBase()
+  const controleur = typeof mm.getParts == 'function' && typeof mm.isFormed == 'function'
+  essayerServeur('tier de machine', function () {
+    m.t = Number(mm.getDefinition().getTier())
+  })
+  essayerServeur('face de machine', function () {
+    let face = typeof mm.getFrontFacing == 'function' ? mm.getFrontFacing() : null
+    if (face != null) m.fa = str(face).toLowerCase()
+  })
+  if (typeof mm.getRecipeLogic == 'function') {
+    essayerServeur('logique de recette', function () {
+      let logique = mm.getRecipeLogic()
+      if (logique == null) return
+      m.s = str(logique.getStatus())
+      if (logique.isWorking() == true) {
+        m.pr = Number(logique.getProgress())
+        m.du = Number(logique.getDuration())
+      }
+      let raison = logique.getWaitingReason()
+      let texte = raison == null ? '' : str(raison.getString()).slice(0, BASE_RAISON_MAX)
+      if (texte !== '') m.r = texte
+    })
+    essayerServeur('dernière recette', function () {
+      let logique = mm.getRecipeLogic()
+      let recette = logique == null ? null : logique.getLastRecipe()
+      if (recette != null) m.rc = lireRecetteBase(recette)
+    })
+  }
+  essayerServeur('marche de machine', function () {
+    if (typeof mm.isWorkingEnabled == 'function' && mm.isWorkingEnabled() != true) m.on = 0
+  })
+  if (controleur) {
+    essayerServeur('multibloc formé', function () {
+      m.f = mm.isFormed() == true ? 1 : 0
+    })
+  }
+  if (typeof mm.getRecipeTypes == 'function') {
+    essayerServeur('types de recette', function () {
+      let types = mm.getRecipeTypes()
+      let rt = []
+      for (let i = 0; types != null && i < types.length; i++) {
+        if (types[i] == null) continue
+        let nom = types[i].registryName
+        rt.push(str(nom == null ? types[i] : nom))
+      }
+      if (rt.length > 0) m.rt = rt
+      if (rt.length > 1 && typeof mm.getActiveRecipeType == 'function') m.ra = Number(mm.getActiveRecipeType())
+    })
+  }
+  if (m.f === 1) {
+    essayerServeur('contrôleur électrique', function () {
+      if (typeof mm.getMaxVoltage == 'function') m.ev = Number(mm.getMaxVoltage())
+      if (typeof mm.getOverclockTier == 'function') m.ot = Number(mm.getOverclockTier())
+    })
+    essayerServeur('bobines', function () {
+      if (typeof mm.getCoilType != 'function') return
+      let bobine = mm.getCoilType()
+      if (bobine != null) {
+        m.coil = [str(bobine.getName()), Number(bobine.getCoilTemperature()), Number(mm.getCoilTier())]
+      }
+    })
+    essayerServeur('pièces de multibloc', function () {
+      let pieces = positionsMachines(liste(mm.getParts()), BASE_PIECES_MAX)
+      if (pieces.length > 0) m.parts = pieces
+    })
+  }
+  if (typeof mm.getControllers == 'function') {
+    essayerServeur('contrôleurs de pièce', function () {
+      let controleurs = positionsMachines(liste(mm.getControllers()), BASE_CONTROLEURS_MAX)
+      if (controleurs.length > 0) m.ctrl = controleurs
+    })
+  }
+  essayerServeur('sorties automatiques', function () {
+    if (typeof mm.hasAutoOutputItem == 'function' && mm.hasAutoOutputItem() == true) {
+      let faceObjets = mm.getOutputFacingItems()
+      if (faceObjets != null) m.so = [str(faceObjets).toLowerCase(), mm.isAutoOutputItems() == true ? 1 : 0]
+    }
+    if (typeof mm.hasAutoOutputFluid == 'function' && mm.hasAutoOutputFluid() == true) {
+      let faceFluides = mm.getOutputFacingFluids()
+      if (faceFluides != null) m.sf = [str(faceFluides).toLowerCase(), mm.isAutoOutputFluids() == true ? 1 : 0]
+    }
+  })
+  if (typeof mm.getCoverContainer == 'function') {
+    essayerServeur('covers de machine', function () {
+      let conteneur = mm.getCoverContainer()
+      let covers = aDesCovers(conteneur) ? lireCovers(conteneur, directions()) : null
+      if (covers != null) m.cv = covers
+    })
+  }
+  if (typeof mm.getCircuitInventory == 'function' && classes.circuit != null) {
+    essayerServeur('circuit programmé', function () {
+      if (typeof mm.isCircuitSlotEnabled == 'function' && mm.isCircuitSlotEnabled() != true) return
+      let inventaire = mm.getCircuitInventory()
+      if (inventaire == null || !(Number(inventaire.getSlots()) > 0)) return
+      let pile = inventaire.getStackInSlot(0)
+      if (pile != null && !pile.isEmpty() && classes.circuit.isIntegratedCircuit(pile) == true) {
+        m.ci = Number(classes.circuit.getCircuitConfiguration(pile))
+      }
+    })
+  }
+  essayerServeur('bus distinct', function () {
+    if (typeof mm.isDistinct == 'function' && mm.isDistinct() == true) m.ds = 1
+  })
+  essayerServeur('énergie de machine', function () {
+    // Champ public d'une machine simple ou d'un hatch ; getEnergyContainer() d'un contrôleur.
+    let energie = mm.energyContainer
+    if (energie == null && typeof mm.getEnergyContainer == 'function') energie = mm.getEnergyContainer()
+    if (energie == null || typeof energie.getEnergyCapacity != 'function') return
+    let en = [Number(energie.getEnergyStored()), Number(energie.getEnergyCapacity()),
+      Number(energie.getInputVoltage()), Number(energie.getInputAmperage()),
+      Number(energie.getOutputVoltage()), Number(energie.getOutputAmperage())]
+    if (en[0] > 0 || en[1] > 0) m.en = en
+  })
+  essayerServeur('tampons de machine', function () {
+    let ei = objetsDe(mm.importItems)
+    let eo = objetsDe(mm.exportItems)
+    if (ei != null && ei.length > 0) m.ei = ei.slice(0, BASE_OBJETS_MAX)
+    if (eo != null && eo.length > 0) m.eo = eo.slice(0, BASE_OBJETS_MAX)
+    let fi = fluidesDe(mm.importFluids)
+    let fo = fluidesDe(mm.exportFluids)
+    if (fi != null && fi.length > 0) m.fi = fi
+    if (fo != null && fo.length > 0) m.fo = fo
+    if (ei == null && eo == null) {
+      // Bus, hatch, drum ou super chest : son propre inventaire.
+      let o = typeof mm.getInventory == 'function'
+        ? objetsDe(mm.getInventory()) : lireInventaireBloc(bloc, { complet: true })
+      if (o != null && o.length > 0) m.o = o.slice(0, BASE_OBJETS_MAX)
+    }
+    if (fi == null && fo == null) {
+      // Hatch : son réservoir public ; drum, super tank : la capacité fluide du bloc.
+      let fl = fluidesDe(mm.tank)
+      if (fl == null) fl = fluidesEntite(entite)
+      if (fl != null && fl.length > 0) m.fl = fl
+    }
+  })
+  return m
+}
+
+// La même machine sans ses clés d'état (tampons, énergie, progression, attente).
+function machineLegere(m, complet) {
+  let retire = false
+  const copie = {}
+  Object.keys(m).forEach(function (cle) {
+    if (CLES_ETAT.indexOf(cle) >= 0) retire = true
+    else copie[cle] = m[cle]
+  })
+  return retire ? jsonAscii(copie) : complet
+}
+
+// ----- Lecture des chunks de la base -----
+
+// Claims FTB de l'équipe du joueur : une copie de la collection, lue ensuite quelques millisecondes par
+// tick. null sans FTB Chunks lisible.
+function claimsDuJoueur(joueur) {
+  if (!Platform.isLoaded('ftbchunks')) return null
+  try {
+    let api = Java.loadClass('dev.ftb.mods.ftbchunks.api.FTBChunksAPI').api()
+    if (api.isManagerLoaded() != true) return null
+    return new ArrayList(api.getManager().getOrCreateData(joueur).getClaimedChunks())
+  } catch (e) {
+    noterErreurServeur('claims FTB', e)
+    return null
+  }
+}
+
+// Ajoute un chunk à la base, rangé par distance au chunk du joueur, une seule fois.
+function ajouterChunkBase(travail, x, z) {
+  const cle = x + ',' + z
+  if (travail.vusZone[cle]) return
+  travail.vusZone[cle] = true
+  const dx = x - travail.chunkJoueur[0]
+  const dz = z - travail.chunkJoueur[1]
+  const rang = Math.min(BASE_RANGS, Math.floor(Math.sqrt(dx * dx + dz * dz)))
+  if (travail.seauxZone[rang] == null) travail.seauxZone[rang] = []
+  travail.seauxZone[rang].push([x, z])
+}
+
+// Les chunks autour du joueur : 5 x 5 avec les claims FTB, 13 x 13 sans FTB Chunks lisible.
+function entourerBase(travail) {
+  const rayon = travail.claims == null ? BASE_RAYON_SEUL : BASE_RAYON_CLAIMS
+  travail.vusZone = Object.create(null)
+  travail.seauxZone = []
+  for (let dx = -rayon; dx <= rayon; dx++) {
+    for (let dz = -rayon; dz <= rayon; dz++) {
+      ajouterChunkBase(travail, travail.chunkJoueur[0] + dx, travail.chunkJoueur[1] + dz)
+    }
+  }
+}
+
+// Ajoute les claims de la dimension du joueur, au moins un par tick et BASE_BUDGET_MS au plus. Des
+// claims illisibles : la base redevient les 13 x 13 chunks autour du joueur.
+function lireClaimsBase(travail, debut) {
+  let lus = 0
+  try {
+    while (travail.claims != null && travail.claim < travail.nombreClaims) {
+      if (lus > 0 && Date.now() - debut >= BASE_BUDGET_MS) return
+      lus++
+      let position = travail.claims.get(travail.claim++).getPos()
+      if (idDimension(position.dimension()) === travail.dimension) {
+        ajouterChunkBase(travail, Number(position.x()), Number(position.z()))
+      }
+    }
+  } catch (e) {
+    noterErreurServeur('claims FTB', e)
+    travail.claims = null
+    entourerBase(travail)
+  }
+  // Chunks de la base, du plus proche du joueur au plus loin, BASE_CHUNKS_MAX au plus.
+  const chunks = aplatir({ seaux: travail.seauxZone }).elements
+  travail.zone = travail.claims == null ? 'rayon' : 'claims'
+  travail.chunks = devantLesRetards(travail, chunks.slice(0, BASE_CHUNKS_MAX))
+  if (chunks.length > BASE_CHUNKS_MAX) travail.tronque = true
+  travail.claims = null
+  travail.vusZone = null
+  travail.seauxZone = null
+  travail.etape = 'lecture'
+}
+
+// Les chunks laissés faute de temps au relevé précédent du joueur passent devant, dans leur ordre.
+function devantLesRetards(travail, chunks) {
+  const retard = retardsBase[travail.nom]
+  if (retard == null || retard.dimension !== travail.dimension) return chunks
+  const devant = []
+  const derriere = []
+  for (let i = 0; i < chunks.length; i++) {
+    if (retard.cles[chunks[i][0] + ',' + chunks[i][1]] === true) devant.push(chunks[i])
+    else derriere.push(chunks[i])
+  }
+  return devant.concat(derriere)
+}
+
+function retenirRetardsBase(travail, reste) {
+  if (reste.length == 0) {
+    delete retardsBase[travail.nom]
+    return
+  }
+  const cles = Object.create(null)
+  for (let i = 0; i < reste.length; i++) cles[reste[i][0] + ',' + reste[i][1]] = true
+  retardsBase[travail.nom] = { dimension: travail.dimension, cles: cles }
+}
+
+function commencerBase(joueur, demande, nom) {
+  const level = joueur.level
+  const ftb = autorisationScan(joueur, level)
+  if (ftb == null) return null
+  const source = premiere('source de chunks', [() => level.getChunkSource(), () => level.m_7726_()])
+  if (source == null) return null
+  const autorise = function (pos) {
+    let monde = droitMonde(joueur, level, pos)
+    return monde === true ? ftb(pos) : monde
+  }
+  const centre = [Math.floor(joueur.getX()), Math.floor(joueur.getY()), Math.floor(joueur.getZ())]
+  const claims = claimsDuJoueur(joueur)
+  relevesBase++
+  const travail = {
+    nom: nom, n: demande.n, releve: relevesBase, joueur: joueur, level: level, dimension: str(level.dimension),
+    autorise: autorise, source: source, centre: centre,
+    chunkJoueur: [Math.floor(centre[0] / 16), Math.floor(centre[2] / 16)],
+    claims: claims, nombreClaims: claims == null ? 0 : Number(claims.size()), claim: 0,
+    vusZone: null, seauxZone: null, zone: null, chunks: null, chunk: 0,
+    positions: null, position: 0, chunkCourant: null, chunkComplet: true,
+    lus: [], nonCharges: [], incomplets: [],
+    machines: listeRangee(), machinesLegeres: listeRangee(), tuyaux: listeRangee(),
+    couvertures: listeRangee(), placesCouvertures: [], me: listeRangee(), autres: listeRangee(),
+    typesTuyaux: [], indexTuyaux: Object.create(null), typesAutres: [], indexAutres: Object.create(null),
+    masques: 0, tronque: false, debut: Date.now(), etape: 'zone',
+    segments: null, segment: 0, element: 0, tampon: '', parties: null, octets: null, pages: null, page: 0
+  }
+  entourerBase(travail)
+  return travail
+}
+
+function rangBase(travail, p) {
+  const dx = p[0] - travail.centre[0], dy = p[1] - travail.centre[1], dz = p[2] - travail.centre[2]
+  return Math.min(BASE_RANGS, Math.floor(Math.sqrt(dx * dx + dy * dy + dz * dz)))
+}
+
+// Un plafond est atteint : le relevé est tronqué et le chunk en cours n'est lu qu'en partie.
+function limiteBase(travail) {
+  travail.tronque = true
+  travail.chunkComplet = false
+}
+
+function ajouterTuyauBase(travail, entite, id, p, rang) {
+  if (travail.tuyaux.nombre >= BASE_TUYAUX_MAX) {
+    limiteBase(travail)
+    return
+  }
+  let type = travail.indexTuyaux[id]
+  if (type == null) {
+    let proprietes = { b: id }
+    let materiau = proprietesTuyau(entite)
+    Object.keys(materiau).forEach(function (cle) { proprietes[cle] = materiau[cle] })
+    type = travail.typesTuyaux.length
+    travail.typesTuyaux.push(proprietes)
+    travail.indexTuyaux[id] = type
+  }
+  // Bit i : face FACES[i] reliée (ordre de Direction, comme PipeBlockEntity.isConnected).
+  const masque = Number(entite.getConnections()) & 63
+  ranger(travail.tuyaux, rang, '[' + p[0] + ',' + p[1] + ',' + p[2] + ',' + type + ',' + masque + ']')
+  const conteneur = entite.getCoverContainer()
+  if (aDesCovers(conteneur)) {
+    let covers = lireCovers(conteneur, directions())
+    if (covers != null) {
+      ranger(travail.couvertures, rang, jsonAscii({ p: p, cv: covers }))
+      // Place du pipe parmi ceux de sa distance : ses covers partent avec lui si la liste est coupée.
+      let places = travail.placesCouvertures[rang]
+      if (places == null) {
+        places = []
+        travail.placesCouvertures[rang] = places
+      }
+      places.push(travail.tuyaux.seaux[rang].length - 1)
+    }
+  }
+}
+
+function ajouterMachineBase(travail, mm, bloc, entite, id, p, rang) {
+  const acces = droitMachine(travail.joueur, mm)
+  if (acces !== true) {
+    travail.masques++
+    if (acces == null) travail.chunkComplet = false
+    return
+  }
+  if (travail.machines.nombre >= BASE_MACHINES_MAX) {
+    limiteBase(travail)
+    return
+  }
+  const machine = lireMachineBase(mm, bloc, entite, id, p)
+  const complet = jsonAscii(machine)
+  ranger(travail.machines, rang, complet)
+  ranger(travail.machinesLegeres, rang, machineLegere(machine, complet))
+}
+
+function estBusAe2(entite) {
+  const classes = classesDeBase()
+  if (classes.bus != null) return entite instanceof classes.bus
+  return typeof entite.getPart == 'function' && typeof entite.getCableConnectionType == 'function'
+}
+
+// Câble AE2 : envoyé seulement s'il porte une part qui n'est pas un câble (interface, bus, provider…).
+function ajouterBusAe2(travail, entite, id, p, rang) {
+  const classes = classesDeBase()
+  const dirs = directions()
+  const parts = []
+  for (let i = 0; i < 6; i++) {
+    let part = entite.getPart(dirs[i])
+    if (part == null || classes.cable != null && part instanceof classes.cable) continue
+    let objet = part.getPartItem()
+    let idPart = objet == null ? '' : idObjet(objet)
+    if (idPart !== '') parts.push([FACES[i], idPart])
+  }
+  if (parts.length === 0) return
+  if (travail.me.nombre >= BASE_ME_MAX) {
+    limiteBase(travail)
+    return
+  }
+  ranger(travail.me, rang, jsonAscii({ p: p, b: id, parts: parts }))
+}
+
+function ajouterAutreBase(travail, id, p, rang) {
+  if (travail.autres.nombre >= BASE_AUTRES_MAX) {
+    limiteBase(travail)
+    return
+  }
+  let type = travail.indexAutres[id]
+  if (type == null) {
+    type = travail.typesAutres.length
+    travail.typesAutres.push(id)
+    travail.indexAutres[id] = type
+  }
+  ranger(travail.autres, rang, '[' + p[0] + ',' + p[1] + ',' + p[2] + ',' + type + ']')
+}
+
+// Une entité de bloc : droits d'abord, puis pipe, machine GregTech, AE2 ou autre bloc.
+function lireBlocBase(travail, pos) {
+  const droit = travail.autorise(pos)
+  if (droit !== true) {
+    // Protection du monde ou claim FTB : rien d'autre n'est envoyé sur ce bloc.
+    travail.masques++
+    if (droit == null) travail.chunkComplet = false
+    return
+  }
+  const bloc = travail.level.getBlock(pos)
+  const entite = bloc.entity
+  if (entite == null) return
+  const id = str(bloc.id)
+  const p = coordonnees(pos)
+  const rang = rangBase(travail, p)
+  if (estTuyau(entite)) {
+    ajouterTuyauBase(travail, entite, id, p, rang)
+    return
+  }
+  let mm = null
+  try {
+    mm = entite.metaMachine
+  } catch (e) {
+    travail.chunkComplet = false
+    noterErreurServeur('identité GregTech ' + id, e)
+    return
+  }
+  if (mm != null) ajouterMachineBase(travail, mm, bloc, entite, id, p, rang)
+  else if (estBusAe2(entite)) ajouterBusAe2(travail, entite, id, p, rang)
+  else if (ESPACES_AE2.test(id)) {
+    if (travail.me.nombre >= BASE_ME_MAX) limiteBase(travail)
+    else ranger(travail.me, rang, jsonAscii({ p: p, b: id }))
+  } else if (!IGNORES.test(id) && !STOCKS_LIES.test(id)) ajouterAutreBase(travail, id, p, rang)
+}
+
+function chunkCharge(source, c) {
+  let chunk = null
+  if (typeof source.getChunkNow == 'function') chunk = source.getChunkNow(c[0], c[1])
+  else if (typeof source.m_7131_ == 'function') chunk = source.m_7131_(c[0], c[1])
+  return chunk != null
+}
+
+// Lit les chunks un à un et reprend au même bloc au tick suivant. Au moins un bloc par tick.
+function lireChunksBase(travail, debut) {
+  let blocs = 0
+  if (travail.positions != null && !chunkCharge(travail.source, travail.chunkCourant)) {
+    // Déchargé depuis le tick précédent : la fin du chunk n'est pas lue.
+    travail.incomplets.push(travail.chunkCourant)
+    travail.positions = null
+  }
+  for (;;) {
+    if (Date.now() - travail.debut >= BASE_DUREE_MAX) {
+      // Temps du relevé écoulé : le chunk en cours et ceux qui restent sont incomplets (le mod garde
+      // alors ce qu'il en savait).
+      travail.tronque = true
+      let reste = travail.positions != null ? [travail.chunkCourant] : []
+      for (let i = travail.chunk; i < travail.chunks.length; i++) reste.push(travail.chunks[i])
+      for (let i = 0; i < reste.length; i++) travail.incomplets.push(reste[i])
+      retenirRetardsBase(travail, reste)
+      travail.chunk = travail.chunks.length
+      travail.positions = null
+      travail.etape = 'assemblage'
+      return
+    }
+    if (travail.positions == null) {
+      if (travail.chunk >= travail.chunks.length) {
+        retenirRetardsBase(travail, [])
+        travail.etape = 'assemblage'
+        return
+      }
+      let c = travail.chunks[travail.chunk++]
+      let positions = null
+      try {
+        positions = positionsTechniques(travail.source, c[0], c[1])
+      } catch (e) {
+        noterErreurServeur('chunk de la base', e)
+        travail.incomplets.push(c)
+        continue
+      }
+      if (positions == null) {
+        travail.nonCharges.push(c)
+        continue
+      }
+      travail.positions = positions
+      travail.position = 0
+      travail.chunkCourant = c
+      travail.chunkComplet = true
+    }
+    while (travail.position < travail.positions.length) {
+      if (blocs > 0 && Date.now() - debut >= BASE_BUDGET_MS) return
+      blocs++
+      let pos = travail.positions[travail.position++]
+      try {
+        lireBlocBase(travail, pos)
+      } catch (e) {
+        travail.chunkComplet = false
+        noterErreurServeur('bloc de la base', e)
+      }
+    }
+    if (travail.chunkComplet) travail.lus.push(travail.chunkCourant)
+    else travail.incomplets.push(travail.chunkCourant)
+    travail.positions = null
+    if (Date.now() - debut >= BASE_BUDGET_MS) return
+  }
+}
+
+// ----- Assemblage et envoi -----
+
+// Liste de chunks [[cx, cz], ...] : écrite à la main, elle peut compter 1024 chunks.
+function chunksJson(chunks) {
+  return '[' + chunks.map(function (c) { return '[' + c[0] + ',' + c[1] + ']' }).join(',') + ']'
+}
+
+// Le relevé en segments : textes fixes et listes d'éléments déjà écrits en JSON.
+function segmentsBase(travail, listes, tronque) {
+  return [
+    '{"v":1,"n":' + jsonAscii(travail.n) + ',"t":' + jsonAscii(travail.t)
+      + ',"dimension":' + jsonAscii(travail.dimension) + ',"joueur":' + jsonAscii(travail.centre)
+      + ',"zone":' + jsonAscii(travail.zone) + ',"chunks":' + chunksJson(travail.lus)
+      + ',"non_charges":' + chunksJson(travail.nonCharges) + ',"incomplets":' + chunksJson(travail.incomplets)
+      + ',"tronque":' + (tronque ? 'true' : 'false') + ',"masques":' + jsonAscii(travail.masques)
+      + ',"machines":[',
+    listes.machines,
+    '],"tuyaux":[',
+    listes.tuyaux,
+    '],"types_tuyaux":' + jsonAscii(travail.typesTuyaux) + ',"covers_tuyaux":[',
+    listes.couvertures,
+    '],"me":[',
+    listes.me,
+    '],"autres":[',
+    listes.autres,
+    '],"types_autres":' + jsonAscii(travail.typesAutres) + ',"erreurs":' + jsonAscii(travail.erreurs) + '}'
+  ]
+}
+
+// Morceaux par page : BASE_PARTIES_PAGE, et pas plus que TAILLE_MAX octets de morceaux pleins.
+function partiesParPage() {
+  return Math.max(1, Math.min(BASE_PARTIES_PAGE, Math.floor(TAILLE_MAX / TAILLE_PARTIE)))
+}
+
+// Ce que le relevé garde, en un tick, d'après les tailles déjà connues. Le JSON est en ASCII
+// (jsonAscii) : un caractère vaut un octet. S'il dépasse BASE_PAGES_MAX pages : d'abord sans les clés
+// d'état des machines, puis sans les autres blocs les plus loin, puis sans les pipes les plus loin (et
+// leurs covers), puis sans les blocs AE2 et enfin les machines les plus loin.
+function assemblerBase(travail) {
+  travail.t = Date.now()
+  travail.erreurs = erreursServeur.slice()
+  const limite = partiesParPage() * TAILLE_PARTIE * BASE_PAGES_MAX
+  const vide = { machines: [], tuyaux: [], couvertures: [], me: [], autres: [] }
+  let fixe = 0
+  segmentsBase(travail, vide, false).forEach(function (s) { if (typeof s === 'string') fixe += s.length })
+  const tailles = {
+    machines: tailleRangee(travail.machines), tuyaux: tailleRangee(travail.tuyaux),
+    couvertures: tailleRangee(travail.couvertures), me: tailleRangee(travail.me),
+    autres: tailleRangee(travail.autres)
+  }
+  let tronque = travail.tronque
+  function total() {
+    return fixe + tailles.machines + tailles.tuyaux + tailles.couvertures + tailles.me + tailles.autres
+  }
+  let machines = travail.machines
+  if (total() > limite) {
+    tronque = true
+    machines = travail.machinesLegeres
+    tailles.machines = tailleRangee(machines)
+  }
+  const tuyaux = aplatir(travail.tuyaux)
+  const couvertures = aplatir(travail.couvertures)
+  const listes = {
+    machines: aplatir(machines).elements, tuyaux: tuyaux.elements,
+    couvertures: couvertures.elements, me: aplatir(travail.me).elements, autres: aplatir(travail.autres).elements
+  }
+  function couper(cle) {
+    let garde = garderDebut(listes[cle], limite - (total() - tailles[cle]))
+    if (garde < listes[cle].length) {
+      listes[cle] = listes[cle].slice(0, garde)
+      tailles[cle] = tailleJointe(listes[cle])
+    }
+    return garde
+  }
+  if (total() > limite) couper('autres')
+  if (total() > limite) {
+    // Les covers des pipes retirés partent avec eux.
+    let couvertes = couverturesGardees(travail, tuyaux, couvertures, couper('tuyaux'))
+    if (couvertes < listes.couvertures.length) {
+      listes.couvertures = listes.couvertures.slice(0, couvertes)
+      tailles.couvertures = tailleJointe(listes.couvertures)
+    }
+  }
+  if (total() > limite) couper('me')
+  if (total() > limite) couper('machines')
+  if (total() > limite) {
+    noterErreurServeur('relevé de base', 'trop gros pour ' + BASE_PAGES_MAX + ' pages')
+    travail.etape = 'fin'
+    return
+  }
+  travail.segments = segmentsBase(travail, listes, tronque)
+  travail.segment = 0
+  travail.element = 0
+  travail.tampon = ''
+  travail.parties = []
+  travail.octets = []
+  travail.etape = 'ecriture'
+}
+
+// Octets d'un morceau en UTF modifié, même règle que dansLimite : 1 par caractère de 1 à 127, 2 jusqu'à
+// 2047, 3 au-delà (une paire UTF-16 : 3 + 3). codePointAt, pas charCodeAt (voir texteAscii).
+function octetsUtf(texte) {
+  const n = longueur(texte)
+  if (!/[^\x01-\x7f]/.test(texte)) return n
+  let octets = 0
+  for (let i = 0; i < n; i++) {
+    let code = texte.codePointAt(i)
+    octets += code >= 1 && code <= 127 ? 1 : code <= 2047 ? 2 : 3
+  }
+  return octets
+}
+
+// Ajoute au texte le segment suivant, ou BASE_LOT éléments de la liste en cours, puis en coupe les
+// morceaux pleins.
+function ajouterLotBase(travail) {
+  const segment = travail.segments[travail.segment]
+  if (typeof segment === 'string') {
+    travail.tampon += segment
+    travail.segment++
+  } else {
+    let fin = Math.min(segment.length, travail.element + BASE_LOT)
+    if (fin > travail.element) {
+      travail.tampon += (travail.element > 0 ? ',' : '') + segment.slice(travail.element, fin).join(',')
+    }
+    travail.element = fin
+    if (fin >= segment.length) {
+      travail.segment++
+      travail.element = 0
+    }
+  }
+  let coupe = 0
+  while (longueur(travail.tampon) - coupe >= TAILLE_PARTIE) {
+    travail.parties.push(travail.tampon.substring(coupe, coupe + TAILLE_PARTIE))
+    coupe += TAILLE_PARTIE
+  }
+  if (coupe > 0) travail.tampon = travail.tampon.substring(coupe)
+}
+
+// Range les morceaux en pages : BASE_PARTIES_PAGE morceaux et TAILLE_MAX octets au plus par page, la
+// limite des autres relevés.
+function paginerBase(travail) {
+  const pages = []
+  let page = []
+  let octets = 0
+  for (let i = 0; i < travail.parties.length; i++) {
+    if (page.length > 0 && (page.length >= BASE_PARTIES_PAGE || octets + travail.octets[i] > TAILLE_MAX)) {
+      pages.push(page)
+      page = []
+      octets = 0
+    }
+    page.push(travail.parties[i])
+    octets += travail.octets[i]
+  }
+  pages.push(page)
+  if (pages.length > BASE_PAGES_MAX) {
+    noterErreurServeur('relevé de base', pages.length + ' pages au lieu de ' + BASE_PAGES_MAX + ' au plus')
+    travail.etape = 'fin'
+    return
+  }
+  travail.pages = pages
+  travail.page = 0
+  travail.etape = 'envoi'
+}
+
+// Écrit le JSON en morceaux de TAILLE_PARTIE caractères et mesure chacun, au moins une opération par
+// tick et BASE_BUDGET_MS au plus, puis forme les pages.
+function ecrireBase(travail, debut) {
+  let faits = 0
+  for (;;) {
+    if (faits > 0 && Date.now() - debut >= BASE_BUDGET_MS) return
+    faits++
+    if (travail.octets.length < travail.parties.length) {
+      travail.octets.push(octetsUtf(travail.parties[travail.octets.length]))
+    } else if (travail.segment < travail.segments.length) {
+      ajouterLotBase(travail)
+    } else if (longueur(travail.tampon) > 0) {
+      travail.parties.push(travail.tampon)
+      travail.tampon = ''
+    } else {
+      paginerBase(travail)
+      return
+    }
+  }
+}
+
+// Une page par tick : releve, demande, page, pages, n et les morceaux p0… de cette page.
+function envoyerPageBase(joueur, travail) {
+  const parties = travail.pages[travail.page]
+  const data = {
+    releve: travail.releve, demande: travail.n, page: travail.page, pages: travail.pages.length,
+    n: parties.length
+  }
+  for (let i = 0; i < parties.length; i++) data['p' + i] = parties[i]
+  joueur.sendData('assistant_ia_base', data)
+  travail.page++
+  if (travail.page >= travail.pages.length) travail.etape = 'fin'
+}
+
+// La dernière demande de chaque joueur est gardée jusqu'à ce qu'elle puisse être servie. Une demande
+// faite depuis une autre dimension que celle du joueur est ignorée, ici et au moment de la servir.
+NetworkEvents.dataReceived('assistant_ia_base', function (event) {
+  essayerServeur('demande de relevé de base', function () {
+    const d = event.data
+    const joueur = event.player
+    const dimension = texteNbt(d, 'dimension')
+    if (str(joueur.level.dimension) !== dimension) return
+    demandesBase[str(joueur.getName().getString())] = { n: entierDe(d, 'n'), dimension: dimension }
   })
 })
 
-function tickReseau(serveur) {
-  if (travailReseau == null) {
-    let noms = Object.keys(demandesReseau)
+function tickBase(serveur) {
+  if (travailBase == null) {
+    let noms = Object.keys(demandesBase)
     let nom = null
     for (let i = 0; i < noms.length; i++) {
-      if (ticksServeur - (derniersReseaux[noms[i]] || -RESEAU_ECART) >= RESEAU_ECART) {
+      let dernier = derniersBase[noms[i]]
+      if (dernier == null || ticksServeur - dernier >= BASE_ECART) {
         nom = noms[i]
         break
       }
     }
     if (nom == null) return
-    let demande = demandesReseau[nom]
-    delete demandesReseau[nom]
-    derniersReseaux[nom] = ticksServeur
-    let joueur = liste(serveur.players).find(p => str(p.getName().getString()) === nom)
-    if (joueur == null || str(joueur.level.dimension) !== demande.dimension) return
-    travailReseau = commencerReseau(joueur, demande, nom)
-    if (travailReseau == null) return
+    let demande = demandesBase[nom]
+    delete demandesBase[nom]
+    let demandeur = joueurNomme(serveur, nom)
+    if (demandeur == null || str(demandeur.level.dimension) !== demande.dimension) return
+    derniersBase[nom] = ticksServeur
+    travailBase = commencerBase(demandeur, demande, nom)
+    if (travailBase == null) return
   }
-  const travail = travailReseau
-  const joueur = liste(serveur.players).find(p => str(p.getName().getString()) === travail.nom)
+  const travail = travailBase
+  const joueur = joueurNomme(serveur, travail.nom)
   // Deux enveloppes Rhino d'un même monde ne sont pas forcément identiques : comparer les noms.
-  if (joueur == null || str(joueur.level.dimension) !== str(travail.level.dimension)) {
-    travailReseau = null
+  if (joueur == null || str(joueur.level.dimension) !== travail.dimension) {
+    travailBase = null
     return
   }
   const debut = Date.now()
-  while (travail.tete < travail.file.length && travail.noeuds.length < RESEAU_NOEUDS_MAX) {
-    if (Date.now() - debut >= RESEAU_BUDGET_MS) return
-    let p = travail.file[travail.tete++]
-    try { visiterReseau(travail, p) } catch (e) { noterErreurServeur('réseau', e) }
+  try {
+    if (travail.etape === 'zone') lireClaimsBase(travail, debut)
+    else if (travail.etape === 'lecture') lireChunksBase(travail, debut)
+    else if (travail.etape === 'assemblage') assemblerBase(travail)
+    else if (travail.etape === 'ecriture') ecrireBase(travail, debut)
+    else if (travail.etape === 'envoi') envoyerPageBase(joueur, travail)
+  } catch (e) {
+    noterErreurServeur('relevé de base', e)
+    travail.etape = 'fin'
   }
-  if (travail.tete < travail.file.length) travail.tronque = true
-  travailReseau = null
-  envoyerReseau(joueur, travail)
+  if (travail.etape === 'fin') travailBase = null
 }
 
 ServerEvents.tick(function (event) {
-  essayerServeur('réseau', function () { tickReseau(event.server) })
+  essayerServeur('base', function () { tickBase(event.server) })
 })
 
 // ---------- Patterns AE2 des réseaux ME proches (demandés par le mod) ----------

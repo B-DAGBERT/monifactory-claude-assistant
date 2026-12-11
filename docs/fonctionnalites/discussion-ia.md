@@ -6,7 +6,8 @@
 - [Contrôleur de conversation](../../monifactory_assistant/application/conversation.py) reçoit les questions, les fiches d’objets et les événements vocaux. [Audio](../../monifactory_assistant/audio.py) gère la capture, la transcription et la lecture.
 - [Construction du contexte](../../monifactory_assistant/application/question_context.py) assemble le texte des observations à partir de lecteurs explicites fournis par le contrôleur.
 - [Index des recettes](../../monifactory_assistant/game/recipes.py) relie les noms cités aux objets du pack et joint leurs recettes à la question. Le [contrôleur de jeu](../../monifactory_assistant/application/game.py) le recharge après chaque export.
-- [Arbre de fabrication](../../monifactory_assistant/game/craft_tree.py) descend l’arbre complet d’un objet cité dans une question de fabrication ou de faisabilité. [Réseau du bloc visé](../../monifactory_assistant/game/network.py) décrit ce que le script serveur a relevé autour du bloc regardé. Le [préprompt](../../monifactory_assistant/prompts.py) en fait des sources prioritaires.
+- [Arbre de fabrication](../../monifactory_assistant/game/craft_tree.py) descend l’arbre complet d’un objet cité dans une question de fabrication ou de faisabilité. [Base complète](../../monifactory_assistant/game/base.py) modélise la base relevée par le script serveur : machines, recettes à plein régime, lignes, bilan matière et chaînes de production. Le [préprompt](../../monifactory_assistant/prompts.py) en fait des sources prioritaires.
+- [Mémoire de l’IA](../../monifactory_assistant/application/ai_memory.py) garde les notes de l’IA et les derniers échanges de chaque monde.
 - [Vérification des patterns](../../monifactory_assistant/game/patterns.py) compare les patterns AE2 relevés par [PatternsMe](../../mod/src/main/java/fr/assistantia/PatternsMe.java) aux recettes faisables à la progression du joueur. [Relevé des patterns](../../monifactory_assistant/game/pattern_survey.py) garde le dernier relevé de chaque monde.
 - [Session](../../monifactory_assistant/providers/session.py) délègue à [Codex](../../monifactory_assistant/providers/codex.py) ou [Claude](../../monifactory_assistant/providers/claude.py) et décide du renouvellement de leur session. [Session enregistrée](../../monifactory_assistant/providers/saved_session.py) tient l’identifiant, sa portée, la génération manuelle, le nombre de questions et l’heure de la dernière question dans `session.json` ou `session_claude.json`. [Discussion en lecture seule](../../monifactory_assistant/ui/discussion.py) sert le suivi local.
 
@@ -22,7 +23,7 @@
 
 ## Session du fournisseur
 
-Chaque question joint environ 40 Ko de contexte du monde. Comme l’assistant d’origine, une session garde au plus 10 questions. Avant une question, la façade [Session](../../monifactory_assistant/providers/session.py) ouvre une session neuve quand la session enregistrée :
+Chaque question joint environ 40 Ko de contexte du monde, dont la liste complète de la base. Comme l’assistant d’origine, une session garde au plus 10 questions. Avant une question, la façade [Session](../../monifactory_assistant/providers/session.py) ouvre une session neuve quand la session enregistrée :
 
 - compte déjà 10 questions ;
 - a reçu sa dernière question il y a plus de 4 h ;
@@ -34,9 +35,11 @@ La reprise d’un fil exige aussi la même portée vérifiée (monde, connexion 
 
 Sans isolation des mondes (mode historique, sans `isolation_mondes.json`), le pont n’a pas de portée. Le fil et le rappel suivent alors l’identité Forge qui autorise les actions : celle jointe au clic, ou celle lue à l’admission pour une question locale. Une réponse livrée après un changement de cette identité reste visible, mais n’entre pas dans le rappel. `test_legacy_mode_keeps_the_thread_and_recall_of_the_forge_identity` et `test_legacy_mode_keeps_the_claude_session_between_questions` couvrent ce mode.
 
-Le renouvellement n’envoie rien. La question en cours part une seule fois, précédée d’au plus deux échanges livrés dans la même portée vérifiée (monde, connexion et dimension) et la même génération de conversation. Ce rappel est étiqueté « Échanges précédents ». Il conserve le texte des réponses sans leurs actions et borne chaque texte à environ 1 200 caractères. Une question restée sans réponse n’y figure pas et n’est jamais renvoyée. Si la première question de la session neuve échoue, la suivante porte encore le rappel admissible.
+Le renouvellement n’envoie rien. La question en cours part une seule fois, précédée d’au plus six échanges livrés dans la même portée vérifiée (monde, connexion et dimension) et la même génération de conversation. Ce rappel est étiqueté « Échanges précédents ». Il conserve le texte des réponses sans leurs actions et borne chaque texte à environ 1 500 caractères. Une question restée sans réponse n’y figure pas et n’est jamais renvoyée. Si la première question de la session neuve échoue, la suivante porte encore le rappel admissible.
 
 La provenance du rappel reste en mémoire. Les messages restaurés depuis la vue, les échanges sans portée vérifiée et les réponses livrées après un changement de contexte peuvent rester visibles dans Discussion. Le rappel exclut ces messages.
+
+Chaque échange admis au rappel est aussi écrit dans `discussion_memoire.json` (12 derniers, avec l’identifiant du monde). Quand le rappel en mémoire est vide (redémarrage de l’assistant, reconnexion, changement de dimension), les six derniers échanges du même monde viennent de ce fichier, avec la même étiquette. Une question sans monde vérifié n’en reçoit aucun. **Nouvelle conversation** vide ce fichier.
 
 **Nouvelle conversation** change immédiatement la génération et tente d’effacer l’identifiant du fichier principal. Une adoption tardive dans l’ancienne génération ne peut plus le réinscrire. Une réponse déjà en cours peut arriver et rester visible avec la mention « Réponse de la conversation précédente ». Ses actions sont écartées. Le fournisseur termine la remise à zéro avant d’accepter le premier tour de la nouvelle génération. Au démarrage, Codex réclame le fil enregistré seulement si la portée courante est vérifiée et si le fil reste réutilisable.
 
@@ -60,7 +63,7 @@ Les files de synthèse et de lecture conservent la preuve des réponses vocales 
 
 `inventaire_details.txt`, lu seulement par l’IA, n’est relevé que pendant que l’assistant tourne (`Pont.assistantActif()`). Sans lui, rien n’est calculé. À son retour, le fichier est réécrit même inchangé. Seules les piles nouvelles ou modifiées (objet, quantité, usure, NBT) recalculent leur ligne, et le texte reste identique octet pour octet. Le fil d’écriture le remplace, puis écrit en mode isolé son marqueur `inventaire_details_contexte.json` une fois le texte écrit. [Stats](../../mod/src/main/java/fr/assistantia/Stats.java) · [Pont](../../mod/src/main/java/fr/assistantia/Pont.java)
 
-## Arbre complet et réseau du bloc visé
+## Arbre complet
 
 Une question de fabrication ou de faisabilité (faire, fabriquer, crafter, possible, bloque, manque…) qui cite un objet reçoit son arbre complet, deux objets au plus.
 
@@ -72,18 +75,35 @@ Une question de fabrication ou de faisabilité (faire, fabriquer, crafter, possi
 
 `test_craft_tree` couvre le blocage lointain, les boucles, le recyclage, les tags et les outils. Sur le catalogue réel du pack, un arbre se calcule en 1 à 2 s.
 
-L’ouverture du menu de l’assistant, ou un bloc à interface regardé en jeu au plus toutes les 30 s, prépare une demande de relevé. [ReseauVise](../../mod/src/main/java/fr/assistantia/ReseauVise.java) la prépare, le script client l’envoie sur le canal `assistant_ia_reseau` et le [script serveur](../../serveur/assistant_ia_serveur.js) (version 6) relève le réseau.
+## Base complète
 
-- **Départ :** le bloc visé (jusqu’à 24 blocs dans la visée) et les blocs à interface à moins de 8 blocs du joueur.
-- **Parcours :** le script suit les pipes et câbles GregTech connectés, les sorties automatiques des machines et les pièces des multiblocs. Il s’arrête à 600 blocs ou à 48 blocs du joueur, avec les droits du relevé ordinaire (claims FTB, propriétaire GregTech). Il prend 4 ms de serveur par tick au plus.
-- **Contenu relevé :**
-  - débit, priorité, tension et étanchéité de chaque matériau ;
-  - covers avec leur sens, débit réglé, mode et filtre ;
-  - tier, faces, sortie automatique et dernière recette de chaque machine, avec son énergie et ses tampons.
-- **Écriture :** le mod ajoute le nom affiché et l’infobulle de chaque pipe, cover et machine, puis écrit `reseau.json`. Ce fichier est vérifié par portée comme les autres relevés.
-- **Dans la question :** le résumé est joint tant que le relevé a moins de 3 min. Les débits du pipe le plus lent, du cover et de la recette en cours y sont calculés.
+L’IA connaît toute la base du joueur, pas seulement les machines autour de lui.
 
-`test_server_network` exécute le relevé serveur sous Node sur une chaîne simulée. Le script serveur doit être redéployé sur le serveur (`kubejs/server_scripts`, puis `/reload`) pour activer le relevé.
+- **Relevé :** [ReleveBase](../../mod/src/main/java/fr/assistantia/ReleveBase.java) prépare une demande à l’ouverture du menu (au plus toutes les 20 s) et toutes les 3 min pendant que l’assistant tourne. Le script client l’envoie sur le canal `assistant_ia_base`. Le [script serveur](../../serveur/assistant_ia_serveur.js) version 12 relève les chunks revendiqués par l’équipe FTB du joueur dans sa dimension, plus 5 × 5 chunks autour de lui (13 × 13 sans FTB Chunks), avec les droits du relevé ordinaire et 4 ms de serveur par tick au plus. Un relevé dure 60 s au plus : les chunks qu’il n’a pas eu le temps de lire passent en premier au relevé suivant du joueur.
+- **Contenu :** chaque machine GregTech avec son tier, ses pièces de multibloc, ses hatchs d’énergie, ses bobines, sa sortie automatique, ses covers, son circuit et sa dernière recette exécutée (après overclock et parallèles), les pipes et leurs connexions, les blocs AE2 et les autres blocs à inventaire. L’état du moment (statut, tampons, énergie) est joint à part.
+- **Écriture :** le mod assemble les pages, ajoute les noms affichés et les infobulles, puis écrit `base.json`, vérifié par portée comme les autres relevés. L’assistant garde le dernier relevé de chaque dimension dans `base_memoire.json`. Un chunk non chargé ou pas encore relu garde ses machines du relevé précédent, avec leur date.
+- **Calcul :** le débit à plein régime d’une machine vaut quantité par cycle × 20 / durée. Les lignes regroupent les machines reliées par pipes, sorties automatiques et covers ; un stockage relie, le réseau ME ne relie pas. Une chaîne remonte les producteurs d’un produit et de ses entrées. Chaque produit est partagé entre toutes ses machines qui le fabriquent et l’utilisent ; un point fixe donne le taux de chaque machine et le facteur limitant, cause première en dernier.
+- **Dans la question :**
+  - « Ta base » : la liste complète par type de machine, chaque multibloc avec son installation, les lignes et les manques de la base à plein régime (18 000 caractères au plus ; les multiblocs identiques sont regroupés).
+  - « Chaîne de X à plein régime » pour chaque produit de la base cité par son nom du jeu, trois au plus.
+  - Le bloc regardé à l’ouverture du menu, et sa ligne en détail si la question le désigne (« ça », « cette ligne »…).
+  - L’état des machines seulement pour une question de diagnostic (arrêté, bloqué, marche, état, vide, plein, maintenant…) ou « contexte complet ».
+  - `base.txt`, réécrit à chaque nouveau relevé dans le dossier du monde : une ligne par machine, le bilan matière, les lignes, les chaînes des produits finis et les infobulles. L’IA y cherche avec Grep avant d’affirmer qu’une machine manque.
+- **Sans relevé :** la mémoire du monde et les machines ouvertes sont listées en entier par type, sans recettes.
+
+Les filons ne sont joints qu’aux questions de minerai, de fabrication ou au contexte complet. Le journal des événements ne l’est qu’aux diagnostics et au contexte complet.
+
+`test_base` couvre les débits, les chaînes, les lignes, la mémoire du monde et la liste de secours. `test_server_base` exécute le relevé serveur sous Node. Le script serveur version 12 doit être déployé sur le serveur, avec l’accord du joueur, pour activer le relevé.
+
+## Mémoire de l’IA
+
+L’IA garde des notes durables dans `memoire_ia.json`, par monde en mode isolé : 60 notes de 300 caractères au plus. Elles sont jointes à chaque question sous « Ta mémoire », numérotées.
+
+- `{"type": "retenir", "texte": …}` ajoute une note. Une note déjà connue (même texte normalisé) n’est pas doublée ; une note trop longue est raccourcie. Discussion affiche « Retenu : … ».
+- `{"type": "oublier", "numero": n}` retire la note n de la liste montrée avec la question. Le numéro est résolu en texte avant l’exécution du lot. Discussion affiche « Oublié : … ».
+- Un numéro inconnu ou une note vide refusent tout le lot, comme toute action invalide. Les autres mémoires (lieux, coffres, filons, réglages) restent hors de portée de la discussion.
+
+`test_model_keeps_and_drops_only_its_own_notes` couvre ces actions.
 
 ## Vérification des patterns AE2
 
@@ -126,9 +146,9 @@ La durée de la réponse sous la minimap se règle dans **Réglages → Bulle**.
 ```sh
 python -m unittest tests.test_discussion_menu tests.test_discussion_viewer tests.test_discussion_session tests.test_transport -v
 python -m unittest tests.test_question_context tests.test_question_lifecycle tests.test_production_conversation tests.test_production_service -v
-python -m unittest tests.test_recipe_loading tests.test_upstream_parity tests.test_craft_tree tests.test_server_network -v
+python -m unittest tests.test_recipe_loading tests.test_upstream_parity tests.test_craft_tree tests.test_base tests.test_server_base -v
 python -m unittest tests.test_patterns tests.test_server_patterns -v
-python -m unittest tests.test_providers tests.test_integration tests.test_ai_settings -v
+python -m unittest tests.test_providers tests.test_integration tests.test_ai_settings tests.test_ai_action_guard -v
 python -m unittest tests.test_stats_publication tests.test_bridge_world_scope -v
 ```
 

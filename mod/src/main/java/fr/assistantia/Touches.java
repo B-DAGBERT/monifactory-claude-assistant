@@ -67,12 +67,12 @@ public final class Touches {
         Pont.rafraichir();
         TouchesMac.tick();
         Minecraft mc = Minecraft.getInstance();
-        ReseauVise.tick(mc);
+        ReleveBase.tick(mc);
         PatternsMe.tick(mc);
         while (OUVRIR.consumeClick()) {
             if (mc.screen == null && mc.player != null) {
                 // Avant l'écran : le bloc regardé est encore celui du réticule.
-                ReseauVise.demander(mc);
+                ReleveBase.demander(mc);
                 PatternsMe.demander(mc);
                 mc.setScreen(new EcranAssistant());
             }

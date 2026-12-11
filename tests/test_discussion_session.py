@@ -382,7 +382,7 @@ class RecallAndTimingTests(unittest.TestCase):
             ),
             RecallExchange(scope, object(), "Autre génération", "Réponse isolée."),
         ]
-        lines = previous_exchanges(exchanges, scope, generation).splitlines()
+        lines = previous_exchanges(exchanges, scope, generation, count=2, limit=1200).splitlines()
         self.assertTrue(lines[0].startswith("Échanges précédents"))
         self.assertIn("pas de nouvelles demandes", lines[0])
         self.assertEqual(len(lines), 5)
@@ -398,6 +398,11 @@ class RecallAndTimingTests(unittest.TestCase):
         text = "\n".join(lines)
         for absent in ("Première", "Autre monde", "Autre génération"):
             self.assertNotIn(absent, text)
+        # Par défaut, six échanges de 1 500 caractères au plus.
+        lines = previous_exchanges(exchanges, scope, generation).splitlines()
+        self.assertEqual(len(lines), 7)
+        self.assertEqual(lines[1], "Question : Première question")
+        self.assertLessEqual(len(lines[4].removeprefix("Réponse : ")), 1500)
         self.assertEqual(previous_exchanges([], scope, generation), "")
         self.assertEqual(previous_exchanges(exchanges, None, generation), "")
         self.assertEqual(previous_exchanges(exchanges, scope, None), "")

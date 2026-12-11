@@ -343,6 +343,9 @@ class InterfaceController:
             cancelled.set()
             self._production_voice_cancelled = None
         self.conversation.request_restart()
+        forget = getattr(self, "forget_exchanges", None)
+        if callable(forget):
+            forget()
         threading.Thread(target=self.conversation.apply_pending_restart, daemon=True).start()
         self.notify("Nouvelle conversation.", 4)
 

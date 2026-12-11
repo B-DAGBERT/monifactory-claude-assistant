@@ -158,6 +158,46 @@ class AIActionGuardTests(unittest.TestCase):
                         )
                         self.assertIn("n’ont pas été exécutées", self.app.history[-1]["texte"])
 
+    def test_model_keeps_and_drops_only_its_own_notes(self):
+        memory = self.app.ai_memory()
+        places, settings = copy.deepcopy(self.app.places), dict(self.app.settings)
+        self.answer([{"type": "retenir", "texte": "Ligne Gasoline : LCR en 232 76 147."}])
+        self.assertEqual(
+            [note["texte"] for note in memory.notes()], ["Ligne Gasoline : LCR en 232 76 147."]
+        )
+        self.assertEqual(
+            self.app.history[-1]["texte"], "Retenu : Ligne Gasoline : LCR en 232 76 147."
+        )
+        self.answer(
+            [
+                {"type": "retenir", "texte": "ligne gasoline : LCR en 232 76 147"},
+                {"type": "retenir", "texte": "Objectif : 2 000 mB/s de Gasoline."},
+            ]
+        )
+        self.assertEqual(len(memory.notes()), 2)
+        # Le numéro désigne la liste montrée avec la question.
+        self.assertIn("2. Objectif : 2 000 mB/s de Gasoline.", memory.notes_text())
+        self.answer([{"type": "oublier", "numero": 1}])
+        self.assertEqual(
+            [note["texte"] for note in memory.notes()], ["Objectif : 2 000 mB/s de Gasoline."]
+        )
+        self.assertEqual(
+            self.app.history[-1]["texte"], "Oublié : Ligne Gasoline : LCR en 232 76 147."
+        )
+        # Un numéro inconnu ou une note vide refusent tout le lot, sans effet.
+        for actions in (
+            [{"type": "retenir", "texte": "Autre"}, {"type": "oublier", "numero": 9}],
+            [{"type": "retenir", "texte": "  "}, {"type": "oublier", "numero": 1}],
+            [{"type": "oublier", "numero": True}],
+            [{"type": "retenir", "texte": "x" * 5000}],
+        ):
+            with self.subTest(actions=actions):
+                self.answer(actions)
+                self.assertEqual(len(memory.notes()), 1)
+                self.assertIn("n’ont pas été exécutées", self.app.history[-1]["texte"])
+        self.assertEqual(self.app.places, places)
+        self.assertEqual(self.app.settings, settings)
+
     def test_unknown_action_cannot_select_a_new_handler_by_name(self):
         self.app.action_supprimer_projet = Mock()
         before = self.files()

@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Seuls les canaux de relevé de l'assistant (monde, réseau, patterns) sont protégés ; aucun autre
+ * Seuls les canaux de relevé de l'assistant (monde, base, patterns) sont protégés ; aucun autre
  * événement KubeJS n'est changé.
  */
 @Pseudo
@@ -24,7 +24,7 @@ public abstract class OrigineMondeKubeJSMixin {
     @Inject(method = "handle", at = @At("HEAD"), cancellable = true, remap = false, require = 0)
     private void assistantia$origine(@Coerce Object contexte, CallbackInfo ci) {
         if (("assistant_ia_monde".equals(channel)
-                        || "assistant_ia_reseau".equals(channel)
+                        || "assistant_ia_base".equals(channel)
                         || "assistant_ia_patterns".equals(channel))
                 && IdentiteMonde.isolation()
                 && !IdentiteMonde.annoterPaquet(contexte, data)) ci.cancel();
