@@ -10,6 +10,9 @@
 - [TerminalMe](../../mod/src/main/java/fr/assistantia/compat/emi/TerminalMe.java) lit les
   entrées natives, affiche les quantités et déclenche les retraits. [StockFabricationEmi](../../mod/src/main/java/fr/assistantia/compat/emi/StockFabricationEmi.java)
   partage le stock utile avec l’arbre EMI et déduplique le chevauchement possible avec les tampons.
+- [PatternsMe](../../mod/src/main/java/fr/assistantia/PatternsMe.java) relève les patterns AE2
+  des réseaux ME proches pour Discussion, sans rien retirer ni commander.
+  [Vérification des patterns](discussion-ia.md#vérification-des-patterns-ae2)
 
 ## Règles à préserver
 

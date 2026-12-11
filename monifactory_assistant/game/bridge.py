@@ -20,6 +20,7 @@ SCOPED_FILES = {
     "stockage.txt",
     "inventaire_details.txt",
     "inventaire_details_contexte.json",
+    "patterns_me_memoire.json",
 }
 SCOPED_INPUTS = {
     "etat.json",
@@ -29,6 +30,7 @@ SCOPED_INPUTS = {
     "filons_mod.json",
     "inventaire_joueur.json",
     "reseau.json",
+    "patterns_me.json",
 }
 SCOPED_OUTPUTS = {"commande.json", "vue_mod.json"}
 SNAPSHOTS = {"vue_mod.json", "stockage.txt", "coffres_connus.json"}

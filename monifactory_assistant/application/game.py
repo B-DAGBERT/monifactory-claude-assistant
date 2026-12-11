@@ -11,6 +11,7 @@ from concurrent.futures import wait
 from datetime import datetime
 
 from monifactory_assistant.game.emi_search import RecipeChestSearch
+from monifactory_assistant.game.pattern_survey import PATTERNS_FILE, read_patterns
 from monifactory_assistant.game.recipes import RecipeIndex
 from monifactory_assistant.game.snapshots import file_stamp, frame_value
 from monifactory_assistant.game.storage import Storage, StorageMonitor, known_chests
@@ -236,6 +237,9 @@ class GameController:
                 self.veins, self.veins_stamp = find_veins(self.bridge), stamp
                 self.check_new_veins()
             self.veins_read = time.time()
+        if time.time() - getattr(self, "patterns_checked", 0) > 10:
+            self.patterns_checked = time.time()
+            self.remember_patterns_survey()
         if self.world.poll(self.bridge, state.get("dimension")):
             for error in self.world.errors:
                 if error not in self.logged_errors:
@@ -273,6 +277,21 @@ class GameController:
         ):
             self.notify(f"Tu es arrivé : {self.guide['label']}.", 8, speak=True)
             self.guide = None
+
+    def remember_patterns_survey(self):
+        """Copie par monde du relevé des patterns AE2, dès qu’un nouveau relevé est écrit."""
+        data_path = getattr(self.bridge, "data_path", None)
+        if not callable(data_path):
+            return
+        path = data_path(PATTERNS_FILE)
+        try:
+            stamp = path.stat().st_mtime_ns if path is not None else None
+        except OSError:
+            return
+        if stamp is None or stamp == getattr(self, "patterns_stamp", None):
+            return
+        self.patterns_stamp = stamp
+        read_patterns(self.bridge)
 
     def publish_known_chests(self, world):
         """Relevés du serveur pour l'onglet Recette du mod (coffres_connus.json), écrits s'ils changent.

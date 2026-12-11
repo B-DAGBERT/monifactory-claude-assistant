@@ -7,7 +7,7 @@
 // - les listes internes de Java refusent les appels : liste() les copie dans une ArrayList ;
 // - pas de let/const dans un bloc à l'intérieur d'une fonction fléchée : utiliser des fonctions normales.
 
-const VERSION_SERVEUR = 10
+const VERSION_SERVEUR = 11
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -1112,4 +1112,483 @@ function tickReseau(serveur) {
 
 ServerEvents.tick(function (event) {
   essayerServeur('réseau', function () { tickReseau(event.server) })
+})
+
+// ---------- Patterns AE2 des réseaux ME proches (demandés par le mod) ----------
+// Le joueur ouvre le menu de l'assistant (au plus toutes les 20 s) ou joue depuis 5 min : on relit
+// les Pattern Providers (AE2, ExtendedAE) et les ME Pattern Buffers des réseaux ME dont un bloc est
+// à moins de 4 chunks du joueur, leurs patterns encodés et le stock utile du réseau. Lecture seule,
+// mêmes droits que les autres relevés, quelques millisecondes de serveur par tick.
+
+const PATTERNS_RAYON_CHUNKS = 4
+const PATTERNS_RESEAUX_VUS = 16    // réseaux repérés au plus ; les plus grands sont lus
+const PATTERNS_RESEAUX_MAX = 4
+const PATTERNS_PROVIDERS_MAX = 400
+const PATTERNS_MAX = 2000
+const PATTERNS_VARIANTES = 6       // objets acceptés gardés par entrée
+const PATTERNS_ENTREES = 32
+const PATTERNS_SORTIES = 8
+const PATTERNS_CLES_MAX = 30000    // objets du stock relus au plus par réseau
+const PATTERNS_STOCK_MAX = 3000
+const PATTERNS_STOCK_UTILE = 64
+const PATTERNS_BUDGET_MS = 4
+const PATTERNS_ECART = 400         // ticks entre deux relevés d'un même joueur
+const PATTERNS_PAS = 64            // blocs ou objets du stock lus entre deux contrôles du budget
+const demandesPatterns = Object.create(null)  // nom du joueur -> dernière demande
+const derniersPatterns = Object.create(null)  // nom du joueur -> tick du dernier relevé
+let travailPatterns = null                    // un relevé à la fois
+
+function joueurNomme(serveur, nom) {
+  return liste(serveur.players).find(p => str(p.getName().getString()) === nom)
+}
+
+function texteNbt(d, cle) {
+  return str(premiere('NBT', [() => d.getString(cle), () => d.m_128461_(cle)]))
+}
+
+// Pattern Provider (bloc ou part, AE2 et ExtendedAE) ou ME Pattern Buffer de GregTech.
+function estConteneurPatterns(machine) {
+  return machine != null && typeof machine.getTerminalPatternInventory == 'function'
+    && typeof machine.getTerminalGroup == 'function'
+}
+
+function estFluide(cle) {
+  return typeof cle.getFluid == 'function'
+}
+
+function entitesDuChunk(source, cx, cz) {
+  let chunk = null
+  if (typeof source.getChunkNow == 'function') chunk = source.getChunkNow(cx, cz)
+  else if (typeof source.m_7131_ == 'function') chunk = source.m_7131_(cx, cz)
+  if (chunk == null) return null
+  const entites = premiere('blocs du chunk', [
+    () => chunk.getBlockEntities().values(),
+    () => chunk.m_62954_().values()
+  ])
+  return entites == null ? null : liste(entites)
+}
+
+function grilleDe(entite) {
+  if (entite == null || typeof entite.getGridNode != 'function') return null
+  try {
+    let noeud = entite.getGridNode(null)
+    return noeud == null ? null : noeud.getGrid()
+  } catch (e) {
+    return null
+  }
+}
+
+// Deux enveloppes Rhino d'un même réseau ne sont pas forcément identiques : equals() de Java.
+function indexGrille(travail, grille) {
+  for (let i = 0; i < travail.grilles.length; i++) {
+    if (travail.grilles[i].g.equals(grille)) return i
+  }
+  return -1
+}
+
+function commencerPatterns(joueur, demande, nom) {
+  const level = joueur.level
+  const ftb = autorisationScan(joueur, level)
+  if (ftb == null) return null
+  const autorise = function (pos) {
+    let monde = droitMonde(joueur, level, pos)
+    return monde === true ? ftb(pos) : monde
+  }
+  const source = premiere('source de chunks', [() => level.getChunkSource(), () => level.m_7726_()])
+  if (source == null) return null
+  const centre = [Math.floor(joueur.getX()), Math.floor(joueur.getY()), Math.floor(joueur.getZ())]
+  const cx = Math.floor(centre[0] / 16), cz = Math.floor(centre[2] / 16)
+  // Les chunks du plus proche au plus loin : les réseaux proches sont repérés d'abord.
+  const chunks = []
+  for (let r = 0; r <= PATTERNS_RAYON_CHUNKS; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) === r) chunks.push([cx + dx, cz + dz])
+      }
+    }
+  }
+  return {
+    nom: nom, n: demande.n, joueur: joueur, dimension: str(level.dimension), autorise: autorise,
+    source: source, centre: centre, etape: 'chunks', chunks: chunks, chunk: 0, entites: null,
+    entite: 0, grilles: [], grille: 0, classes: null, classe: 0, candidats: [], candidat: 0,
+    providers: [], patterns: [], signatures: Object.create(null), utilises: Object.create(null),
+    fluides: Object.create(null), masques: 0, tronque: false, stockPartiel: false
+  }
+}
+
+function etapeChunks(travail) {
+  if (travail.entites == null) {
+    if (travail.chunk >= travail.chunks.length || travail.grilles.length >= PATTERNS_RESEAUX_VUS) {
+      travail.grilles.sort(function (a, b) { return b.taille - a.taille })
+      travail.grilles = travail.grilles.slice(0, PATTERNS_RESEAUX_MAX)
+      travail.etape = 'classes'
+      return
+    }
+    let c = travail.chunks[travail.chunk++]
+    travail.entites = entitesDuChunk(travail.source, c[0], c[1]) || []
+    travail.entite = 0
+    return
+  }
+  let fin = Math.min(travail.entites.length, travail.entite + PATTERNS_PAS)
+  while (travail.entite < fin && travail.grilles.length < PATTERNS_RESEAUX_VUS) {
+    let grille = grilleDe(travail.entites[travail.entite++])
+    if (grille != null && indexGrille(travail, grille) < 0) {
+      travail.grilles.push({ g: grille, taille: Number(grille.size()), providers: 0, compteur: null })
+    }
+  }
+  if (travail.entite >= travail.entites.length || travail.grilles.length >= PATTERNS_RESEAUX_VUS) {
+    travail.entites = null
+  }
+}
+
+function etapeClasses(travail) {
+  if (travail.grille >= travail.grilles.length) {
+    travail.etape = 'providers'
+    return
+  }
+  let grille = travail.grilles[travail.grille]
+  if (travail.classes == null) {
+    travail.classes = liste(grille.g.getMachineClasses())
+    travail.classe = 0
+    let service = grille.g.getStorageService()
+    grille.compteur = service == null ? null : service.getCachedInventory()
+    return
+  }
+  if (travail.classe >= travail.classes.length) {
+    travail.classes = null
+    travail.grille++
+    return
+  }
+  let machines = liste(grille.g.getMachines(travail.classes[travail.classe++]))
+  if (machines.length === 0 || !estConteneurPatterns(machines[0])) return
+  for (let i = 0; i < machines.length; i++) {
+    if (travail.candidats.length >= PATTERNS_PROVIDERS_MAX) {
+      travail.tronque = true
+      return
+    }
+    travail.candidats.push([machines[i], travail.grille])
+  }
+}
+
+function positionEntite(entite) {
+  return premiere('position du provider', [() => entite.getBlockPos(), () => entite.m_58899_()])
+}
+
+function niveauEntite(entite) {
+  return premiere('monde du provider', [() => entite.getLevel(), () => entite.m_58904_()])
+}
+
+function lieuProvider(provider) {
+  let pos = null, level = null, gt = false
+  if (typeof provider.getLogic == 'function' && typeof provider.getBlockEntity == 'function') {
+    let entite = provider.getBlockEntity()
+    if (entite != null) {
+      pos = positionEntite(entite)
+      level = niveauEntite(entite)
+    }
+  } else if (typeof provider.getPos == 'function' && typeof provider.getLevel == 'function') {
+    pos = provider.getPos()
+    level = provider.getLevel()
+    gt = true
+  }
+  if (pos == null || level == null) return null
+  return { pos: pos, p: coordonnees(pos), dimension: str(level.dimension), level: level, gt: gt }
+}
+
+function patternsDuProvider(provider) {
+  if (typeof provider.getAvailablePatterns == 'function') return liste(provider.getAvailablePatterns())
+  if (typeof provider.getLogic == 'function') {
+    let logique = provider.getLogic()
+    if (logique != null) return liste(logique.getAvailablePatterns())
+  }
+  return []
+}
+
+function decrireProviderServeur(provider, lieu, g, nombre) {
+  const e = { p: lieu.p, g: g, n: nombre }
+  if (typeof provider.getTerminalIcon == 'function') {
+    let icone = provider.getTerminalIcon()
+    if (icone != null) e.b = str(icone.getId())
+    e.prio = Number(provider.getPriority())
+  }
+  if (e.b == null) e.b = str(lieu.level.getBlock(lieu.pos).id)
+  let groupe = provider.getTerminalGroup()
+  if (groupe != null) {
+    let symbole = groupe.icon()
+    if (symbole != null) e.m = str(symbole.getId())
+    let nom = groupe.name()
+    if (nom != null) e.nom = str(nom.getString())
+  }
+  return e
+}
+
+// Une entrée : objets acceptés (6 au plus), quantité par craft (mB pour un fluide), stock ME
+// de tous les objets acceptés.
+function entreePattern(travail, grille, entree) {
+  const possibles = entree.getPossibleInputs()
+  if (possibles == null || possibles.length === 0 || possibles[0] == null) return null
+  const variantes = []
+  const vues = Object.create(null)
+  let enStock = 0
+  for (let v = 0; v < possibles.length; v++) {
+    let cle = possibles[v] == null ? null : possibles[v].what()
+    if (cle == null) continue
+    let id = str(cle.getId())
+    if (vues[id]) continue
+    vues[id] = true
+    if (grille.compteur != null) enStock += Number(grille.compteur.get(cle))
+    if (variantes.length >= PATTERNS_VARIANTES) continue
+    variantes.push(id)
+    travail.utilises[id] = true
+    if (estFluide(cle)) travail.fluides[id] = true
+  }
+  if (variantes.length === 0) return null
+  return [variantes, Number(possibles[0].amount()) * Number(entree.getMultiplier()), enStock]
+}
+
+// Un pattern identique dans plusieurs providers n'est gardé qu'une fois, avec ses providers.
+function ajouterPattern(travail, details, g, index) {
+  const grille = travail.grilles[g]
+  const p = {}
+  const definition = details.getDefinition()
+  const type = definition == null ? '' : str(definition.getId())
+  if (type !== '') p.d = type
+  if (definition != null) {
+    let tag = definition.getTag()
+    if (tag != null && contientCle(tag, 'recipe')) p.r = texteNbt(tag, 'recipe')
+  }
+  const entrees = details.getInputs()
+  const lignes = []
+  let signature = type + '|' + (p.r || '') + '|'
+  for (let k = 0; k < entrees.length && lignes.length < PATTERNS_ENTREES; k++) {
+    let ligne = entreePattern(travail, grille, entrees[k])
+    if (ligne == null) continue
+    lignes.push(ligne)
+    signature += ligne[0].join(',') + 'x' + ligne[1] + ';'
+  }
+  const sorties = details.getOutputs()
+  const produits = []
+  for (let k = 0; k < sorties.length && produits.length < PATTERNS_SORTIES; k++) {
+    let cle = sorties[k] == null ? null : sorties[k].what()
+    if (cle == null) continue
+    let id = str(cle.getId())
+    produits.push([id, Number(sorties[k].amount())])
+    travail.utilises[id] = true
+    if (estFluide(cle)) travail.fluides[id] = true
+  }
+  if (produits.length === 0) return
+  p.i = lignes
+  p.o = produits
+  signature += '=>' + JSON.stringify(produits)
+  let deja = travail.signatures[signature]
+  if (deja == null) {
+    if (travail.patterns.length >= PATTERNS_MAX) {
+      travail.tronque = true
+      return
+    }
+    deja = travail.patterns.length
+    travail.signatures[signature] = deja
+    p.pv = []
+    travail.patterns.push(p)
+  }
+  const pv = travail.patterns[deja].pv
+  if (pv.length < 16 && pv.indexOf(index) < 0) pv.push(index)
+}
+
+function ajouterPatterns(travail, details, g, index) {
+  for (let i = 0; i < details.length; i++) {
+    try {
+      if (details[i] != null) ajouterPattern(travail, details[i], g, index)
+    } catch (e) {
+      noterErreurServeur('pattern', e)
+    }
+  }
+}
+
+// Un provider par pas : un provider d'une autre dimension ou sans droit reste masqué.
+function etapeProvider(travail) {
+  if (travail.candidat >= travail.candidats.length) {
+    travail.etape = 'stock'
+    travail.grille = 0
+    return
+  }
+  let candidat = travail.candidats[travail.candidat++]
+  let provider = candidat[0], g = candidat[1]
+  try {
+    let lieu = lieuProvider(provider)
+    if (lieu == null || lieu.dimension !== travail.dimension || travail.autorise(lieu.pos) !== true
+        || lieu.gt && droitMachine(travail.joueur, provider) !== true) {
+      travail.masques++
+      return
+    }
+    let details = patternsDuProvider(provider)
+    let index = travail.providers.length
+    travail.providers.push(decrireProviderServeur(provider, lieu, g, details.length))
+    travail.grilles[g].providers++
+    ajouterPatterns(travail, details, g, index)
+  } catch (e) {
+    noterErreurServeur('provider', e)
+  }
+}
+
+// Stock du réseau par identifiant, toutes données NBT confondues : la liste des objets est copiée
+// en une fois, leurs quantités sont lues par paquets.
+function etapeStock(travail) {
+  if (travail.grille >= travail.grilles.length) {
+    travail.etape = 'fin'
+    return
+  }
+  let grille = travail.grilles[travail.grille]
+  if (grille.total == null) {
+    grille.total = Object.create(null)
+    grille.cles = grille.compteur == null ? null : new ArrayList(grille.compteur.keySet())
+    grille.nbCles = grille.cles == null ? 0 : Number(grille.cles.size())
+    if (grille.nbCles > PATTERNS_CLES_MAX) {
+      grille.nbCles = PATTERNS_CLES_MAX
+      travail.stockPartiel = true
+    }
+    grille.cle = 0
+    return
+  }
+  let fin = Math.min(grille.nbCles, grille.cle + PATTERNS_PAS)
+  while (grille.cle < fin) {
+    let cle = grille.cles.get(grille.cle++)
+    let n = Number(grille.compteur.get(cle))
+    if (!(n > 0)) continue
+    let id = str(cle.getId())
+    grille.total[id] = (grille.total[id] || 0) + n
+  }
+  if (grille.cle >= grille.nbCles) {
+    grille.cles = null
+    travail.grille++
+  }
+}
+
+// Les objets des patterns d'abord, puis les plus gros stocks (64 et plus).
+function stockUtileServeur(grille, utilises, grosStocks) {
+  const resultat = {}
+  const total = grille.total || {}
+  const ids = Object.keys(utilises)
+  let nombre = 0
+  for (let i = 0; i < ids.length && nombre < PATTERNS_STOCK_MAX; i++) {
+    let n = total[ids[i]]
+    if (n > 0) {
+      resultat[ids[i]] = n
+      nombre++
+    }
+  }
+  if (!grosStocks) return resultat
+  const gros = []
+  const tous = Object.keys(total)
+  for (let i = 0; i < tous.length; i++) {
+    if (total[tous[i]] >= PATTERNS_STOCK_UTILE && !utilises[tous[i]]) gros.push(tous[i])
+  }
+  gros.sort(function (a, b) { return total[b] - total[a] })
+  for (let i = 0; i < gros.length && nombre < PATTERNS_STOCK_MAX; i++) {
+    resultat[gros[i]] = total[gros[i]]
+    nombre++
+  }
+  return resultat
+}
+
+function reseauxPatterns(travail, grosStocks) {
+  const reseaux = []
+  for (let i = 0; i < travail.grilles.length; i++) {
+    let grille = travail.grilles[i]
+    reseaux.push({
+      noeuds: grille.taille, providers: grille.providers,
+      stock: stockUtileServeur(grille, travail.utilises, grosStocks)
+    })
+  }
+  return reseaux
+}
+
+function envoyerPatterns(joueur, travail) {
+  let patterns = travail.patterns
+  let grosStocks = true
+  let json = ''
+  for (let essai = 0; essai < 8; essai++) {
+    json = JSON.stringify({
+      v: 1, n: travail.n, t: Date.now(), dimension: travail.dimension, joueur: travail.centre,
+      reseaux: reseauxPatterns(travail, grosStocks), providers: travail.providers,
+      patterns: patterns, fluides: Object.keys(travail.fluides), masques: travail.masques,
+      tronque: travail.tronque, stock_partiel: travail.stockPartiel, erreurs: erreursServeur
+    })
+    if (dansLimite(json)) break
+    if (grosStocks) {
+      grosStocks = false
+    } else {
+      patterns = patterns.slice(0, Math.floor(patterns.length / 2))
+      travail.tronque = true
+    }
+  }
+  if (!dansLimite(json)) return
+  const data = {}
+  let parties = 0
+  for (let i = 0; i < longueur(json); i += TAILLE_PARTIE) {
+    data['p' + parties] = json.substring(i, Math.min(i + TAILLE_PARTIE, longueur(json)))
+    parties++
+  }
+  data.n = parties
+  joueur.sendData('assistant_ia_patterns', data)
+}
+
+NetworkEvents.dataReceived('assistant_ia_patterns', function (event) {
+  essayerServeur('demande de patterns', function () {
+    const d = event.data
+    const nom = str(event.player.getName().getString())
+    demandesPatterns[nom] = { n: entierDe(d, 'n'), dimension: texteNbt(d, 'dimension') }
+  })
+})
+
+function avancerPatterns(travail) {
+  if (travail.etape === 'chunks') etapeChunks(travail)
+  else if (travail.etape === 'classes') etapeClasses(travail)
+  else if (travail.etape === 'providers') etapeProvider(travail)
+  else if (travail.etape === 'stock') etapeStock(travail)
+}
+
+function tickPatterns(serveur) {
+  if (travailPatterns == null) {
+    let noms = Object.keys(demandesPatterns)
+    let nom = null
+    for (let i = 0; i < noms.length; i++) {
+      if (ticksServeur - (derniersPatterns[noms[i]] || -PATTERNS_ECART) >= PATTERNS_ECART) {
+        nom = noms[i]
+        break
+      }
+    }
+    if (nom == null) return
+    let demande = demandesPatterns[nom]
+    delete demandesPatterns[nom]
+    derniersPatterns[nom] = ticksServeur
+    let joueur = joueurNomme(serveur, nom)
+    if (joueur == null || str(joueur.level.dimension) !== demande.dimension) return
+    travailPatterns = commencerPatterns(joueur, demande, nom)
+    if (travailPatterns == null) return
+  }
+  const travail = travailPatterns
+  const joueur = joueurNomme(serveur, travail.nom)
+  if (joueur == null || str(joueur.level.dimension) !== travail.dimension) {
+    travailPatterns = null
+    return
+  }
+  const debut = Date.now()
+  while (travail.etape !== 'fin') {
+    if (Date.now() - debut >= PATTERNS_BUDGET_MS) return
+    try {
+      avancerPatterns(travail)
+    } catch (e) {
+      noterErreurServeur('patterns', e)
+      travailPatterns = null
+      return
+    }
+  }
+  travailPatterns = null
+  // Sans réseau ME autour du joueur, rien n'est envoyé : l'assistant garde le relevé précédent.
+  if (travail.grilles.length > 0) envoyerPatterns(joueur, travail)
+}
+
+ServerEvents.tick(function (event) {
+  essayerServeur('patterns', function () { tickPatterns(event.server) })
 })

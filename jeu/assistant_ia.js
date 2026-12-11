@@ -9,7 +9,7 @@
 //   redéclaration à chaque appel. Mettre ce code dans une fonction normale.
 
 const DOSSIER = 'kubejs/assistant/'
-const VERSION_SCRIPT = 20  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
+const VERSION_SCRIPT = 21  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
 const VERSION_RECETTES = 3 // parties liées au manifeste publié après leur écriture
 const RECETTES_PAR_TICK = 400
 const RECETTES_PAR_FICHIER = 15000
@@ -45,6 +45,9 @@ let Visuels = null
 try { Visuels = Java.loadClass('fr.assistantia.IndicateursBlocs') } catch (e) { /* Ancien mod. */ }
 let Reseau = null
 try { Reseau = Java.loadClass('fr.assistantia.ReseauVise') } catch (e) { /* Mod plus ancien. */ }
+// Patterns AE2 des réseaux ME proches : lus par le mod en solo, demandés au serveur sinon.
+let Patterns = null
+try { Patterns = Java.loadClass('fr.assistantia.PatternsMe') } catch (e) { /* Mod plus ancien. */ }
 const ECHANGES = Echanges != null && typeof Echanges.publier == 'function'
 const CONFIRMATION_ETAT = 2000    // etat.json inchangé : réécrit pour rester récent (Python : 5 s)
 const PROGRES_QUETES = 30000      // progression de tâche seule : quetes.json réécrit au plus toutes les 30 s
@@ -859,6 +862,32 @@ function recevoirReseau(event) {
 
 NetworkEvents.dataReceived('assistant_ia_reseau', event => essayer('réseau du serveur', () => recevoirReseau(event)))
 
+// Demande du mod (menu ouvert, toutes les 5 min) : sur un serveur dédié, le script serveur relit les
+// patterns AE2 des réseaux ME autour du joueur. En solo, le mod les lit lui-même.
+function envoyerDemandePatterns() {
+  if (typeof Patterns.demande != 'function') return
+  let demande = Patterns.demande()
+  if (demande != null) Client.player.sendData('assistant_ia_patterns', demande)
+  let erreurPatterns = str(Patterns.erreur())
+  if (erreurPatterns !== '') noterErreur('patterns AE2', erreurPatterns)
+}
+
+function recevoirPatterns(event) {
+  if (Patterns == null || typeof Patterns.transmettre != 'function') return
+  const d = event.data
+  const n = nombre([() => d.getInt('n'), () => d.get('n').getAsInt()])
+  const courant = contexteCourant()
+  if (courant == null || !memeContexte(courant, contexte)) return
+  if (!Number.isSafeInteger(n) || n < 1 || n > 40) return
+  if (courant.monde && (
+    lirePartie(d, 'assistant_monde') !== courant.monde
+    || lirePartie(d, 'assistant_session') !== courant.session
+  )) return
+  Patterns.transmettre(d, n, courant.monde, courant.session, courant.dimension)
+}
+
+NetworkEvents.dataReceived('assistant_ia_patterns', event => essayer('patterns du serveur', () => recevoirPatterns(event)))
+
 // ---------- Boucle ----------
 
 // Chaque tâche a son propre try : une erreur dans l'une ne bloque pas les autres
@@ -881,6 +910,7 @@ ClientEvents.tick(function (event) {
   if (exportRecettes != null) essayer('export des recettes', avancerExportRecettes)
   if (ticks % 5 == 0) essayer('coffres', suivreConteneur)
   if (Reseau != null) essayer('réseau demandé', envoyerDemandeReseau)
+  if (Patterns != null) essayer('patterns demandés', envoyerDemandePatterns)
   if (ticks % 4 == 2) essayer('minerais', suivreMinerais)
   if (ticks % 100 == 20) essayer('écriture des minerais', ecrireMinerais)
   if (ticks % 20 == 0) {

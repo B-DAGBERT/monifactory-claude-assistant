@@ -13,6 +13,7 @@ from monifactory_assistant.application.question_context import (
     build_question_context,
 )
 from monifactory_assistant.game.inventory import recent_state
+from monifactory_assistant.game.pattern_survey import read_patterns
 from monifactory_assistant.game.world_scope import WorldScope
 from monifactory_assistant.persistence import atomic_json
 from monifactory_assistant.platform.hooks import keyboard
@@ -255,6 +256,7 @@ class ConversationController:
             read_guide=lambda: self.guide,
             read_removed_chests=lambda: self.removed_chests,
             read_network=lambda: read_game_file(getattr(self, "bridge", None), "reseau.json"),
+            read_patterns=lambda: read_patterns(getattr(self, "bridge", None)),
         )
         return build_question_context(sources, shot, with_storage=with_storage, question=question)
 

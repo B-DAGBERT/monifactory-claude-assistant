@@ -7,6 +7,7 @@
 - [Construction du contexte](../../monifactory_assistant/application/question_context.py) assemble le texte des observations à partir de lecteurs explicites fournis par le contrôleur.
 - [Index des recettes](../../monifactory_assistant/game/recipes.py) relie les noms cités aux objets du pack et joint leurs recettes à la question. Le [contrôleur de jeu](../../monifactory_assistant/application/game.py) le recharge après chaque export.
 - [Arbre de fabrication](../../monifactory_assistant/game/craft_tree.py) descend l’arbre complet d’un objet cité dans une question de fabrication ou de faisabilité. [Réseau du bloc visé](../../monifactory_assistant/game/network.py) décrit ce que le script serveur a relevé autour du bloc regardé. Le [préprompt](../../monifactory_assistant/prompts.py) en fait des sources prioritaires.
+- [Vérification des patterns](../../monifactory_assistant/game/patterns.py) compare les patterns AE2 relevés par [PatternsMe](../../mod/src/main/java/fr/assistantia/PatternsMe.java) aux recettes faisables à la progression du joueur. [Relevé des patterns](../../monifactory_assistant/game/pattern_survey.py) garde le dernier relevé de chaque monde.
 - [Session](../../monifactory_assistant/providers/session.py) délègue à [Codex](../../monifactory_assistant/providers/codex.py) ou [Claude](../../monifactory_assistant/providers/claude.py) et décide du renouvellement de leur session. [Session enregistrée](../../monifactory_assistant/providers/saved_session.py) tient l’identifiant, sa portée, la génération manuelle, le nombre de questions et l’heure de la dernière question dans `session.json` ou `session_claude.json`. [Discussion en lecture seule](../../monifactory_assistant/ui/discussion.py) sert le suivi local.
 
 ## Règles à préserver
@@ -84,6 +85,26 @@ L’ouverture du menu de l’assistant, ou un bloc à interface regardé en jeu 
 
 `test_server_network` exécute le relevé serveur sous Node sur une chaîne simulée. Le script serveur doit être redéployé sur le serveur (`kubejs/server_scripts`, puis `/reload`) pour activer le relevé.
 
+## Vérification des patterns AE2
+
+Une question qui parle de patterns (« vérifie mes patterns », « mon pattern de steel plate est-il bon ? ») reçoit la vérification calculée par l’assistant.
+
+- **Relevé :** [PatternsMe](../../mod/src/main/java/fr/assistantia/PatternsMe.java) lit les Pattern Providers (AE2 et ExtendedAE, blocs et parts) et les ME Pattern Buffers des réseaux ME dont un bloc est à moins de 4 chunks du joueur. Il garde les 4 plus grands réseaux, 400 providers et 2 000 patterns au plus.
+  - En solo, le mod lit sur le serveur intégré.
+  - Sur un serveur dédié, le script client envoie la demande sur le canal `assistant_ia_patterns`. Le [script serveur](../../serveur/assistant_ia_serveur.js) version 11 répond, avec 4 ms de serveur par tick au plus.
+  - L’ouverture du menu relance le relevé au plus toutes les 20 s. En jeu, écran fermé, il se refait toutes les 5 min.
+  - Droits : protection du monde, claims FTB Chunks et propriétaire GregTech. Un provider refusé ou situé dans une autre dimension est seulement compté.
+- **Contenu :** le type de chaque pattern, la recette encodée d’un pattern de craft, ses entrées et ses sorties. Chaque entrée garde 6 objets acceptés au plus, sa quantité par craft et le stock ME de tous les objets acceptés. Un pattern encodé dans plusieurs providers est gardé une fois, avec ses providers. Le stock ME garde les objets des patterns et les stocks d’au moins 64.
+- **Écriture :** le mod ajoute les noms affichés, puis écrit `patterns_me.json`, vérifié par portée comme les autres relevés. Sans réseau ME autour du joueur, rien n’est écrit. L’assistant garde le dernier relevé de chaque monde dans `patterns_me_memoire.json`. Ce relevé sert encore loin de la base, dans une autre dimension ou dans une nouvelle session.
+- **Analyse :** chaque pattern est rattaché à sa recette du catalogue : identifiant de recette d’abord, puis entrées, sorties et machine du provider. Les autres recettes du même objet sont comparées, chacune avec sa chaîne suivie jusqu’aux stocks du joueur (64 et plus en ME ou sur lui), par ses patterns d’abord.
+  - Seules les recettes faisables à la progression sont proposées : tension atteinte, machine présente ou fabricable, chaîne sans blocage.
+  - Raisons chiffrées : entrées moins chères (matériaux GregTech comptés en lingots), maillons sans pattern ni stock évités, chaîne plus courte, machine plus rapide (overclock), voie actuelle bloquée.
+  - Les contreparties sont listées : autre consommation, lenteur, maillons à automatiser, machines à obtenir.
+  - S’y ajoutent les doublons, les outils et moules à garder dans le réseau, et les moules ou circuits qu’un pattern processing pousse à chaque craft.
+- **Dans la question :** 400 patterns comparés au plus, 40 lignes par rubrique et 10 000 caractères en tout. Un objet cité est vérifié avec sa chaîne de patterns, 80 au plus sur 8 niveaux. Son arbre complet n’est alors pas joint en plus.
+
+`test_patterns` couvre la comparaison, la progression, la chaîne et les entrées illisibles. `test_server_patterns` exécute le relevé serveur sous Node. Sur le catalogue réel du pack, la vérification de 200 patterns prend 1 à 1,5 s. Le script serveur version 11 doit être déployé sur le serveur, avec l’accord du joueur, pour le relevé distant.
+
 ## Recettes jointes à une question
 
 L’index joint les recettes de trois objets cités au plus. Il traite d’abord les identifiants explicites dans leur ordre d’apparition, puis les noms longs. Il essaie l’identifiant entier avant de retirer les points finaux un par un, jusqu’au premier identifiant connu. Cette règle s’applique aussi à la sélection du contexte. Un nom d’objet exact garde la priorité sur le matériau. Par exemple, « glass » désigne `minecraft:glass` et « chromium » désigne le lingot, puis la poudre s’il reste une place. Quand le lingot manque, l’index choisit la poudre ou, à défaut, la gemme. Le fluide homonyme `gtceu:chromium` est choisi sur citation explicite. Les recettes de recyclage passent après les autres.
@@ -106,6 +127,7 @@ La durée de la réponse sous la minimap se règle dans **Réglages → Bulle**.
 python -m unittest tests.test_discussion_menu tests.test_discussion_viewer tests.test_discussion_session tests.test_transport -v
 python -m unittest tests.test_question_context tests.test_question_lifecycle tests.test_production_conversation tests.test_production_service -v
 python -m unittest tests.test_recipe_loading tests.test_upstream_parity tests.test_craft_tree tests.test_server_network -v
+python -m unittest tests.test_patterns tests.test_server_patterns -v
 python -m unittest tests.test_providers tests.test_integration tests.test_ai_settings -v
 python -m unittest tests.test_stats_publication tests.test_bridge_world_scope -v
 ```
