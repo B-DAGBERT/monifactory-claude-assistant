@@ -8,10 +8,12 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 import monifactory_assistant.providers as ai_provider
+from monifactory_assistant.application.ai_memory import AiMemory, valid_note
 from monifactory_assistant.application.question_context import (
     QuestionContextSources,
     build_question_context,
 )
+from monifactory_assistant.game.base import load_base
 from monifactory_assistant.game.inventory import recent_state
 from monifactory_assistant.game.pattern_survey import read_patterns
 from monifactory_assistant.game.world_scope import WorldScope
@@ -37,8 +39,8 @@ from monifactory_assistant.settings import (
 )
 
 # Rappel joint à la première question d’une session renouvelée (providers/session.py).
-PREVIOUS_EXCHANGES = 2
-PREVIOUS_LIMIT = 1200
+PREVIOUS_EXCHANGES = 6
+PREVIOUS_LIMIT = 1500
 
 
 @dataclass(frozen=True)
@@ -57,39 +59,31 @@ def previous_exchanges(
     """Les derniers tours livrés dans la même portée et la même génération."""
     if scope is None or generation is None:
         return ""
-
-    def short(text):
-        text = text.strip()
-        return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
     pairs = []
     for exchange in reversed(exchanges):
         if len(pairs) >= count:
             break
         if exchange.scope != scope or exchange.generation is not generation:
             continue
-        pairs.append((short(exchange.question), short(exchange.answer)))
-    if not pairs:
-        return ""
+        pairs.append((exchange.question, exchange.answer))
+    return format_recall(reversed(pairs), limit)
+
+
+def format_recall(pairs, limit=PREVIOUS_LIMIT):
+    """Texte du rappel joint à la première question d’une session renouvelée."""
+
+    def short(text):
+        text = text.strip()
+        return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
     lines = [
         "Échanges précédents, rappelés d’une session terminée pour comprendre une question de "
         "suite. Ce ne sont pas de nouvelles demandes ; les stocks et positions cités ont pu "
         "changer depuis."
     ]
-    for question, answer in reversed(pairs):
-        lines += ["Question : " + question, "Réponse : " + answer]
-    return "\n".join(lines)
-
-
-def read_game_file(bridge, name):
-    """Relevé du jeu vérifié par le pont, ou None hors du jeu et dans les tests sans pont."""
-    read = getattr(bridge, "read", None)
-    if not callable(read):
-        return None
-    try:
-        return read(name)
-    except (OSError, ValueError, TypeError):
-        return None
+    for question, answer in pairs:
+        lines += ["Question : " + short(question), "Réponse : " + short(answer)]
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 class ConversationController:
@@ -255,10 +249,30 @@ class ConversationController:
             read_places=lambda: self.places,
             read_guide=lambda: self.guide,
             read_removed_chests=lambda: self.removed_chests,
-            read_network=lambda: read_game_file(getattr(self, "bridge", None), "reseau.json"),
             read_patterns=lambda: read_patterns(getattr(self, "bridge", None)),
+            read_base=self.read_base,
+            read_memory=lambda: self.ai_memory().notes_text(),
         )
         return build_question_context(sources, shot, with_storage=with_storage, question=question)
+
+    def read_base(self):
+        """Base complète relevée par le serveur, ou None hors du jeu et sans relevé."""
+        bridge = getattr(self, "bridge", None)
+        if bridge is None or not callable(getattr(bridge, "read", None)):
+            return None
+        try:
+            return load_base(bridge, (getattr(self, "game", None) or {}).get("dimension"))
+        except Exception:
+            log("Relevé de la base illisible :\n" + traceback.format_exc())
+            return None
+
+    def ai_memory(self):
+        return AiMemory(getattr(self, "bridge", None))
+
+    def forget_exchanges(self):
+        """« Nouvelle conversation » : les échanges rappelés sont effacés, les notes restent."""
+        self.recall_exchanges = ()
+        self.ai_memory().clear_exchanges()
 
     def world_scope(self):
         return getattr(getattr(self, "bridge", None), "scope", None)
@@ -435,7 +449,13 @@ class ConversationController:
                 on_text,
                 on_tool,
                 show_preview,
-                previous=previous_exchanges(self.recall_exchanges, thread_scope, generation),
+                previous=previous_exchanges(self.recall_exchanges, thread_scope, generation)
+                # Après un redémarrage de l’assistant, le fil vient des échanges gardés sur disque.
+                or format_recall(
+                    self.ai_memory().recent_exchanges(
+                        getattr(thread_scope, "world", None), PREVIOUS_EXCHANGES
+                    )
+                ),
                 generation=generation,
                 scope=thread_scope,
             )
@@ -543,6 +563,8 @@ class ConversationController:
         ):
             exchange = RecallExchange(thread_scope, generation, question, answer)
             self.recall_exchanges = (*self.recall_exchanges, exchange)[-30:]
+            # Sur disque aussi : le fil survit au redémarrage de l’assistant.
+            self.ai_memory().record_exchange(question, answer, getattr(thread_scope, "world", None))
         if production_proof is not None and self.speak:
             production = self.production
             proof = deepcopy(production_proof)
@@ -563,6 +585,14 @@ class ConversationController:
         if production_proof is None and (not scoped or bridge.scope_valid(scope)):
             self.run_actions(actions)
 
+    def action_retenir(self, action):
+        if self.ai_memory().remember(action["texte"]):
+            self.add_history("claude", "Retenu : " + action["texte"].strip())
+
+    def action_oublier(self, action):
+        if self.ai_memory().forget_texts(action["textes"]):
+            self.add_history("claude", "Oublié : " + " ; ".join(action["textes"]))
+
     def run_actions(self, actions):
         # This entry point is exclusively model-sourced. Native menu commands keep their
         # separate handlers; no field supplied by a model constitutes user consent.
@@ -573,7 +603,7 @@ class ConversationController:
             "arreter_guidage",
             "memoriser_lieu",
         }
-        allowed = world_actions | {"voix", "affichage", "reglage"}
+        allowed = world_actions | {"voix", "affichage", "reglage", "retenir", "oublier"}
         rejected = not isinstance(actions, list)
         world_changed = False
         prepared, new_places = [], set()
@@ -602,6 +632,24 @@ class ConversationController:
                     continue
                 payload = {"type": kind, "nom": name.strip()}
                 new_places.add(name.strip().casefold())
+            elif kind == "retenir":
+                text = action.get("texte")
+                if not valid_note(text):
+                    rejected = True
+                    continue
+                payload = {"type": kind, "texte": text}
+            elif kind == "oublier":
+                # Le numéro désigne la liste montrée avec la question : la note est fixée maintenant.
+                numbers = action.get("numeros", [action.get("numero")])
+                notes = self.ai_memory().notes()
+                if (
+                    not isinstance(numbers, list)
+                    or not numbers
+                    or any(type(n) is not int or not 1 <= n <= len(notes) for n in numbers)
+                ):
+                    rejected = True
+                    continue
+                payload = {"type": kind, "textes": [notes[n - 1]["texte"] for n in numbers]}
             elif kind in ("reglage", "voix", "affichage"):
                 key = (
                     action.get("cle")

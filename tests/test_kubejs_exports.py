@@ -194,7 +194,133 @@ public class MemoireMondeKubeJSTest {
 """
 
 
+BASE_STUBS = {
+    **LOGGER,
+    "net.minecraftforge.fml.loading.FMLPaths": EXCHANGE_STUBS[
+        "net.minecraftforge.fml.loading.FMLPaths"
+    ],
+    "net.minecraft.client.Minecraft": """
+public class Minecraft {private static final Minecraft INSTANCE = new Minecraft();
+ public final Options options = new Options();
+ public net.minecraft.client.player.LocalPlayer player; public Niveau level;
+ public net.minecraft.world.phys.HitResult hitResult; public Object connection;
+ public boolean memeThread = true; public final java.util.List<Runnable> taches = new java.util.ArrayList<>();
+ public static Minecraft getInstance() {return INSTANCE;}
+ public boolean isSameThread() {return memeThread;} public void execute(Runnable tache) {taches.add(tache);}
+ public Object getConnection() {return connection;}
+ public static class Options {public String languageCode = "fr_fr";}
+ public record Niveau(String id) {public Niveau dimension() {return this;} public Niveau location() {return this;}
+  public String toString() {return id;}}}
+""",
+    "net.minecraft.client.player.LocalPlayer": """
+public class LocalPlayer {public net.minecraft.world.phys.HitResult loin;
+ public net.minecraft.world.phys.HitResult pick(double portee, float partiel, boolean fluides) {return loin;}}
+""",
+    "net.minecraft.world.phys.HitResult": """
+public class HitResult {public enum Type {MISS, BLOCK, ENTITY} public Type getType() {return Type.MISS;}}
+""",
+    "net.minecraft.world.phys.BlockHitResult": """
+public class BlockHitResult extends HitResult {private final net.minecraft.core.BlockPos pos;
+ public BlockHitResult(net.minecraft.core.BlockPos pos) {this.pos = pos;}
+ public Type getType() {return Type.BLOCK;} public net.minecraft.core.BlockPos getBlockPos() {return pos;}}
+""",
+    "net.minecraft.core.BlockPos": "public record BlockPos(int getX, int getY, int getZ) {}",
+    "net.minecraft.nbt.CompoundTag": """
+public class CompoundTag {private final java.util.Map<String, Object> data = new java.util.HashMap<>();
+ public void putInt(String k, int v) {data.put(k, v);} public void putString(String k, String v) {data.put(k, v);}
+ public int getInt(String k) {return data.get(k) instanceof Integer v ? v : 0;}
+ public String getString(String k) {return data.get(k) instanceof String v ? v : "";}
+ public boolean contains(String k) {return data.containsKey(k);}}
+""",
+    "net.minecraft.resources.ResourceLocation": """
+public class ResourceLocation {private final String id; private ResourceLocation(String id) {this.id = id;}
+ public static ResourceLocation tryParse(String id) {
+  return id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") ? new ResourceLocation(id) : null;}
+ public String toString() {return id;}}
+""",
+    "net.minecraft.network.chat.Component": """
+public interface Component {String getString(); static Component literal(String texte) {return () -> texte;}}
+""",
+    "net.minecraft.world.item.Item": """
+public class Item {public final String nom; public final java.util.List<String> lignes;
+ public long lentMs; public boolean casse;
+ public Item(String nom, String... lignes) {this.nom = nom; this.lignes = java.util.List.of(lignes);}}
+""",
+    "net.minecraft.world.item.Items": """
+public class Items {public static final Item AIR = new Item("Air");}
+""",
+    "net.minecraft.world.item.TooltipFlag": """
+public interface TooltipFlag {TooltipFlag NORMAL = new TooltipFlag() {};}
+""",
+    "net.minecraft.world.item.ItemStack": """
+public class ItemStack {public static int noms, bulles; private final Item item;
+ public ItemStack(Item item) {this.item = item;}
+ public net.minecraft.network.chat.Component getHoverName() {
+  noms++; return net.minecraft.network.chat.Component.literal(item.nom);}
+ public java.util.List<net.minecraft.network.chat.Component> getTooltipLines(Object joueur, TooltipFlag drapeau) {
+  bulles++;
+  if (item.casse) throw new IllegalStateException("infobulle de mod");
+  if (item.lentMs > 0) {try {Thread.sleep(item.lentMs);} catch (InterruptedException e) {throw new RuntimeException(e);}}
+  var bulle = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+  bulle.add(net.minecraft.network.chat.Component.literal(item.nom));
+  for (String ligne : item.lignes) bulle.add(net.minecraft.network.chat.Component.literal(ligne));
+  return bulle;}}
+""",
+    "net.minecraft.world.level.block.Block": """
+public class Block {private final String nom; public Block(String nom) {this.nom = nom;}
+ public net.minecraft.network.chat.Component getName() {return net.minecraft.network.chat.Component.literal(nom);}}
+""",
+    "net.minecraft.world.level.block.Blocks": """
+public class Blocks {public static final Block AIR = new Block("Air");}
+""",
+    "net.minecraft.world.level.material.Fluid": """
+public class Fluid {public final String nom; public Fluid(String nom) {this.nom = nom;}}
+""",
+    "net.minecraft.world.level.material.Fluids": """
+public class Fluids {public static final Fluid EMPTY = new Fluid("");}
+""",
+    "net.minecraftforge.fluids.FluidStack": """
+public class FluidStack {private final net.minecraft.world.level.material.Fluid fluide;
+ public FluidStack(net.minecraft.world.level.material.Fluid fluide, int quantite) {this.fluide = fluide;}
+ public net.minecraft.network.chat.Component getDisplayName() {
+  return net.minecraft.network.chat.Component.literal(fluide.nom);}}
+""",
+    "net.minecraft.core.registries.BuiltInRegistries": """
+public class BuiltInRegistries {public static int lectures;
+ public static final Registre<net.minecraft.world.item.Item> ITEM = new Registre<>(net.minecraft.world.item.Items.AIR);
+ public static final Registre<net.minecraft.world.level.material.Fluid> FLUID =
+  new Registre<>(net.minecraft.world.level.material.Fluids.EMPTY);
+ public static final Registre<net.minecraft.world.level.block.Block> BLOCK =
+  new Registre<>(net.minecraft.world.level.block.Blocks.AIR);
+ public static class Registre<T> {private final java.util.Map<String, T> valeurs = new java.util.HashMap<>();
+  private final T defaut; Registre(T defaut) {this.defaut = defaut;}
+  public T get(net.minecraft.resources.ResourceLocation cle) {lectures++; return valeurs.getOrDefault(cle.toString(), defaut);}
+  public void put(String id, T valeur) {valeurs.put(id, valeur);}}}
+""",
+    "fr.assistantia.Pont": """
+public final class Pont {public static boolean actif = true; public static boolean assistantActif() {return actif;}}
+""",
+    "fr.assistantia.IdentiteMonde": """
+public final class IdentiteMonde {public static boolean isole; public static String mondeActif = "", sessionActive = "";
+ public static boolean isolation() {return isole;}
+ public static String monde() {return mondeActif;} public static String session() {return sessionActive;}}
+""",
+}
+
+
 class KubeJSExchangeTests(JavaContract):
+    def test_base_survey_pages_are_assembled_named_and_written_off_thread(self):
+        output = self.compile_and_run(
+            BASE_STUBS,
+            [
+                str(JAVA / "Ecritures.java"),
+                str(JAVA / "ReleveBase.java"),
+                str(ROOT / "tests/java/fr/assistantia/ReleveBaseTest.java"),
+            ],
+            "fr.assistantia.ReleveBaseTest",
+        )
+        self.assertIn("ReleveBase OK", output)
+
     def test_kubejs_exchanges_fingerprint_quests_and_relay_server_frames_off_thread(self):
         output = self.compile_and_run(
             EXCHANGE_STUBS,
@@ -225,17 +351,17 @@ var perduQuetes = false, erreurMemoire = '';
 var identiteForge = {isolation: () => false, monde: () => '', session: () => ''};
 var appels = {chapitres: 0}, termine = {A: true}, progres = 3;
 var runTick = null, recevoir = null, recevoirs = {}, memoires = [];
-var envoyes = [], reseauDemandes = [], reseauTransmis = [];
+var envoyes = [], baseDemandes = [], baseTransmis = [], baseErreurs = [];
 var patternsDemandes = [], patternsTransmis = [], patternsErreurs = [];
 var PatternsStub = {
   demande: () => patternsDemandes.shift() || null,
   transmettre: (d, n, m, s, dim) => { patternsTransmis.push([n, m, s, dim]); return true; },
   erreur: () => patternsErreurs.shift() || ''
 };
-var ReseauStub = {
-  demande: () => reseauDemandes.shift() || null,
-  transmettre: (d, n, m, s, dim) => { reseauTransmis.push([n, m, s, dim]); return true; },
-  erreur: () => ''
+var BaseStub = {
+  demande: () => baseDemandes.shift() || null,
+  transmettre: (d, n, m, s, dim) => { baseTransmis.push([n, m, s, dim]); return true; },
+  erreur: () => baseErreurs.shift() || ''
 };
 var memoireStub = {lire: () => null, ecrire: () => {}};
 if (MEMOIRE_DIFFEREE) {
@@ -265,7 +391,7 @@ var fichierQuetes = {selfTeamData: equipe, getVisibleChapters: e => { appels.cha
 var QuestFileStub = {exists: () => true, INSTANCE: fichierQuetes};
 var Java = {loadClass: function (name) {
   if (name === 'fr.assistantia.EchangesKubeJS') { if (sansMod) throw Error('absent'); return EchangesStub; }
-  if (name === 'fr.assistantia.ReseauVise') { if (sansMod) throw Error('absent'); return ReseauStub; }
+  if (name === 'fr.assistantia.ReleveBase') { if (sansMod) throw Error('absent'); return BaseStub; }
   if (name === 'fr.assistantia.PatternsMe') { if (sansMod) throw Error('absent'); return PatternsStub; }
   if (name === 'dev.ftb.mods.ftbquests.client.ClientQuestFile') return QuestFileStub;
   if (name === 'fr.assistantia.IdentiteMonde') return identiteForge;
@@ -640,23 +766,58 @@ class KubeJSChangeOnlyTests(unittest.TestCase):
         self.assertEqual(r["erreurs"], ["données du serveur : relevé illisible"])
         self.assertEqual(r["monde"], 0, "the game thread neither parses nor writes monde.json")
 
-    def test_network_request_and_server_reply_go_through_the_mod(self):
+    def test_base_survey_request_and_server_pages_go_through_the_mod(self):
         r = run_script(
             self,
             r"""
         tick(20);
-        reseauDemandes.push({n: 3});
+        baseDemandes.push({n: 3, dimension: 'minecraft:overworld'});
+        baseErreurs.push('relevé de la base illisible : test');
         tick(6);
-        r.demandes = envoyes.filter(e => e[0] === 'assistant_ia_reseau').map(e => e[1]);
-        recevoirs['assistant_ia_reseau']({data: {getInt: k => 2, getString: k => ''}});
-        r.reseau = reseauTransmis;
+        r.demandes = envoyes.filter(e => e[0] === 'assistant_ia_base').map(e => e[1]);
+        r.ancienCanal = envoyes.filter(e => e[0] === 'assistant_ia_reseau').length
+          + (recevoirs['assistant_ia_reseau'] === undefined ? 0 : 1);
+        recevoirs['assistant_ia_base']({data: {getInt: k => 1, getString: k => ''}});
+        recevoirs['assistant_ia_base']({data: {getInt: k => 30, getString: k => ''}});
+        recevoirs['assistant_ia_base']({data: {getInt: k => 31, getString: k => ''}});
+        recevoirs['assistant_ia_base']({data: {getInt: k => 0, getString: k => ''}});
+        r.base = baseTransmis;
+        r.patterns = patternsTransmis.length;
         r.monde = transmis.length;
+        tick(20);
+        r.erreurs = dernier(publies, 'etat.json').erreurs;
+        """,
+            console_errors=["Assistant IA, relevé de la base : relevé de la base illisible : test"],
+        )
+        # La demande du mod part une fois ; chaque page de 1 à 30 morceaux va au mod, telle quelle.
+        self.assertEqual(r["demandes"], [{"n": 3, "dimension": "minecraft:overworld"}])
+        self.assertEqual(r["ancienCanal"], 0, "the network-around-the-target channel is gone")
+        self.assertEqual(r["base"], [[1, "", "", ""], [30, "", "", ""]])
+        self.assertEqual(r["patterns"], 0)
+        self.assertEqual(r["monde"], 0)
+        self.assertEqual(r["erreurs"], ["relevé de la base : relevé de la base illisible : test"])
+
+    def test_base_survey_pages_need_the_forge_proof_of_the_world_in_isolation(self):
+        r = run_script(
+            self,
+            r"""
+        var W = 'm1_' + 'a'.repeat(64), S = '1'.repeat(32);
+        identiteForge.isolation = () => true;
+        identiteForge.monde = () => W;
+        identiteForge.session = () => S;
+        tick(20);
+        function page(monde, session, n) {
+          let valeurs = {assistant_monde: monde, assistant_session: session, p0: '{}'};
+          return {data: {getInt: k => n, getString: k => valeurs[k] || ''}};
+        }
+        recevoirs['assistant_ia_base'](page(W, S, 2));
+        recevoirs['assistant_ia_base'](page(W, '2'.repeat(32), 2));
+        recevoirs['assistant_ia_base'](page('', '', 2));
+        r.base = baseTransmis;
         """,
         )
-        # Une demande du mod part une seule fois ; la réponse va au mod, pas au relevé du monde.
-        self.assertEqual(r["demandes"], [{"n": 3}])
-        self.assertEqual([entry[0] for entry in r["reseau"]], [2])
-        self.assertEqual(r["monde"], 0)
+        # Seules les pages annotées par le mixin pour cette connexion passent, avec leur portée.
+        self.assertEqual(r["base"], [[2, "m1_" + "a" * 64, "1" * 32, "minecraft:overworld"]])
 
     def test_pattern_request_and_server_reply_go_through_the_mod(self):
         r = run_script(
@@ -670,7 +831,7 @@ class KubeJSChangeOnlyTests(unittest.TestCase):
         recevoirs['assistant_ia_patterns']({data: {getInt: k => 3, getString: k => ''}});
         recevoirs['assistant_ia_patterns']({data: {getInt: k => 41, getString: k => ''}});
         r.patterns = patternsTransmis;
-        r.reseau = reseauTransmis.length;
+        r.base = baseTransmis.length;
         r.monde = transmis.length;
         """,
             console_errors=["Assistant IA, patterns AE2 : patterns AE2 non relus : test"],
@@ -678,7 +839,7 @@ class KubeJSChangeOnlyTests(unittest.TestCase):
         # La demande part une fois ; une réponse en 3 parties va au mod, une de 41 parties est refusée.
         self.assertEqual(r["demandes"], [{"n": 4}])
         self.assertEqual(r["patterns"], [[3, "", "", ""]])
-        self.assertEqual(r["reseau"], 0)
+        self.assertEqual(r["base"], 0)
         self.assertEqual(r["monde"], 0)
 
     def test_old_mod_without_pattern_survey_keeps_the_script_running(self):

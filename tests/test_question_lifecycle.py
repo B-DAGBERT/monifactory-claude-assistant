@@ -36,16 +36,13 @@ from tests.test_world_routing import (
     tags,
 )
 
-EMPTY_OBSERVATIONS = (
-    "Coffres : aucun mémorisé pour l'instant.\n"
-    "Machines posées : aucune repérée.\n"
-    "Filons repérés : aucun pour l'instant."
-)
+EMPTY_OBSERVATIONS = "Coffres : aucun mémorisé pour l'instant.\nMachines posées : aucune repérée."
 ISOLATED_HINT = (
     "Les stocks et détails d'inventaire à la racine sont historiques. "
     "Pour cette réponse, utilise les relevés de partie inclus ci-dessous."
 )
 QUESTION = "Que vois-tu ?"
+ORE_QUESTION = "Quels filons vois-tu ?"
 REPLY = 'Voici le lieu.<actions>[{"type":"memoriser_lieu","nom":"Mine"}]</actions>'
 
 
@@ -254,13 +251,16 @@ class QuestionLifecycleTests(TestCase):
         self.app.poll()
         self.assertEqual(sent[3][0], "thread-3")
         recall = sent[3][1].split("\n\n", 1)[0]
+        self.assertIn("Question : Comment faire le Micro Miner ?", recall)
         self.assertIn("Question : Donc je suis bloqué ?", recall)
         self.assertIn("Question : Et pour le Vacuum Freezer ?", recall)
-        self.assertNotIn("Micro Miner", recall)
         self.legacy_click("Question de la nouvelle connexion", 4, session=SESSION_B)
         self.app.poll()
         self.assertEqual(sent[4][0], "thread-4")
-        self.assertNotIn("Échanges précédents", sent[4][1])
+        # Une nouvelle connexion au même monde reprend le fil gardé sur disque.
+        recall = sent[4][1].split("\n\n", 1)[0]
+        self.assertTrue(recall.startswith("Échanges précédents"))
+        self.assertIn("Question : Quelle suite ?", recall)
 
     def test_legacy_mode_keeps_the_claude_session_between_questions(self):
         self.use_legacy_bridge()
@@ -312,27 +312,30 @@ class QuestionLifecycleTests(TestCase):
         self.assertNotIn("Question sans réponse", sent[-1][1])
         self.assertNotIn("Conseil automatique hors échange", sent[-1][1])
 
-    def test_same_scope_renewal_sends_two_clean_bounded_exchanges_once(self):
+    def test_same_scope_renewal_sends_six_clean_bounded_exchanges_once(self):
         sent = self.use_codex()
         self.enter_world()
         self.exchange("Premier échange")
+        for index in range(4):
+            self.exchange(f"Échange {index}")
         action = '<actions>[{"type":"memoriser_lieu","nom":"Mine"}]</actions>'
         long_answer = "Il faut " + "du bronze " * 300
         self.reply = long_answer + action
-        self.exchange("Q" * 1400)
+        self.exchange("Q" * 1700)
         self.reply = "Dans gtceu:bronze_crate." + action
         self.exchange("Où est le coffre ?")
         self.after_idle("Quelle suite ?")
-        self.assertEqual(len(sent), 4)
-        self.assertNotEqual(sent[2][0], sent[3][0])
-        prompt = sent[3][1]
+        self.assertEqual(len(sent), 8)
+        self.assertNotEqual(sent[6][0], sent[7][0])
+        prompt = sent[7][1]
         recall = prompt.split("\n\n", 1)[0]
         lines = recall.splitlines()
-        self.assertEqual(len(lines), 5)
-        self.assertEqual(lines[1], "Question : " + "Q" * 1199 + "…")
-        self.assertEqual(lines[2], "Réponse : " + long_answer[:1199].rstrip() + "…")
+        self.assertEqual(len(lines), 13)
+        self.assertEqual(lines[1], "Question : Échange 0")
+        self.assertEqual(lines[9], "Question : " + "Q" * 1499 + "…")
+        self.assertEqual(lines[10], "Réponse : " + long_answer[:1499].rstrip() + "…")
         self.assertEqual(
-            lines[3:], ["Question : Où est le coffre ?", "Réponse : Dans Bronze Crate."]
+            lines[11:], ["Question : Où est le coffre ?", "Réponse : Dans Bronze Crate."]
         )
         self.assertEqual(prompt.count("Ma question : Quelle suite ?"), 1)
         self.assertNotIn("Premier échange", recall)
@@ -943,12 +946,14 @@ class QuestionLifecycleTests(TestCase):
         )
         player = f"Alex en 5 64 6 ({OVERWORLD})"
         self.assertEqual(
-            app.context(None, with_storage=True, question=QUESTION),
+            app.context(None, with_storage=True, question=ORE_QUESTION),
             prefix + f"Autres joueurs connectés : {player}",
         )
+        # Hors question de minerai, les filons ne sont pas joints.
+        self.assertNotIn("Filons", app.context(None, with_storage=True, question=QUESTION))
         self.clock.return_value += OBSERVATION_MAX_AGE_MS / 1000
         self.assertEqual(
-            app.context(None, with_storage=True, question=QUESTION),
+            app.context(None, with_storage=True, question=ORE_QUESTION),
             prefix
             + f"Dernières positions connues des autres joueurs ({observation_date(START)}) : {player}",
         )
@@ -982,6 +987,5 @@ class QuestionLifecycleTests(TestCase):
             "Inventaire : 1x test:plate\n"
             "Coffres : aucun mémorisé pour l'instant.\n"
             "Machines repérées en partie (derniers emplacements observés) : "
-            f"Bender reçu [gtceu:lv_bender] en 3 64 2 ({OVERWORLD}, date inconnue)\n"
-            "Filons repérés : aucun pour l'instant.",
+            f"Bender reçu [gtceu:lv_bender] en 3 64 2 ({OVERWORLD}, date inconnue)",
         )

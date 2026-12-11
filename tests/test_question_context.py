@@ -46,6 +46,94 @@ MATERIALS = [
 ]
 
 
+def base_survey():
+    """Une base relevée : ligne de Gasoline incomplète et 70 réacteurs simples."""
+
+    def recipe(name, du, eu, **content):
+        return {"id": f"gtceu:{name}", "du": du, "eu": eu, **content}
+
+    machines = [
+        {
+            "p": [238, 76, 151],
+            "b": "gtceu:pyrolyse_oven",
+            "f": 1,
+            "ot": 4,
+            "ev": 2048,
+            "parts": [[238, 75, 151], [239, 75, 151]],
+            "rc": recipe(
+                "pyrolyse_oven/wood_tar",
+                53,
+                384,
+                ii=[["minecraft:oak_log", 16], ["gtceu:programmed_circuit", 1, 0]],
+                of=[["gtceu:wood_tar", 1500]],
+            ),
+        },
+        {"p": [238, 75, 151], "b": "gtceu:hv_energy_input_hatch", "t": 3, "ctrl": [[238, 76, 151]]},
+        {"p": [239, 75, 151], "b": "gtceu:hv_energy_input_hatch", "t": 3, "ctrl": [[238, 76, 151]]},
+        {
+            "p": [231, 75, 158],
+            "b": "gtceu:distillation_tower",
+            "f": 1,
+            "ot": 4,
+            "s": "IDLE",
+            "rc": recipe(
+                "distillation_tower/wood_tar",
+                20,
+                256,
+                **{"if": [["gtceu:wood_tar", 1000]], "of": [["gtceu:toluene", 75]]},
+            ),
+        },
+        {
+            "p": [232, 76, 147],
+            "b": "gtceu:large_chemical_reactor",
+            "f": 1,
+            "ot": 4,
+            "rc": recipe(
+                "large_chemical_reactor/raw_gasoline",
+                50,
+                1920,
+                **{"if": [["gtceu:naphtha", 16000]], "of": [["gtceu:raw_gasoline", 20000]]},
+            ),
+        },
+    ]
+    for index in range(70):
+        machines.append(
+            {
+                "p": [200 + index, 70, 150],
+                "b": "gtceu:hv_chemical_reactor",
+                "t": 3,
+                "rc": recipe(
+                    "chemical_reactor/gasoline",
+                    10,
+                    480,
+                    **{
+                        "if": [["gtceu:raw_gasoline", 10000], ["gtceu:toluene", 1000]],
+                        "of": [["gtceu:gasoline", 11000]],
+                    },
+                ),
+            }
+        )
+    return {
+        "v": 1,
+        "t": START,
+        "recu": START,
+        "dimension": "javd:void",
+        "zone": "claims",
+        "chunks": [[14, 9]],
+        "machines": machines,
+        "noms": {
+            "gtceu:hv_chemical_reactor": "Advanced Chemical Reactor II",
+            "gtceu:large_chemical_reactor": "Large Chemical Reactor",
+            "gtceu:distillation_tower": "Distillation Tower",
+            "gtceu:pyrolyse_oven": "Pyrolyse Oven",
+            "gtceu:gasoline": "Gasoline",
+            "gtceu:raw_gasoline": "Raw Gasoline",
+            "gtceu:toluene": "Toluene",
+            "gtceu:wood_tar": "Wood Tar",
+        },
+    }
+
+
 def published(folder, lines, *, group="a", generation="g"):
     """Un catalogue publié en version 3, d'une seule partie."""
     (folder / f"recettes_{group}_0.json").write_text(
@@ -64,6 +152,19 @@ def published(folder, lines, *, group="a", generation="g"):
         encoding="utf-8",
     )
     return RecipeIndex(folder)
+
+
+# Sections jointes seulement aux diagnostics, aux questions de minerai et au contexte complet.
+OPTIONAL_SECTIONS = (
+    "Journal complet",
+    "Machines vues par le serveur",
+    "Machines du serveur (historique",
+    "Filons repérés",
+)
+
+
+def stable(text):
+    return "\n".join(line for line in text.splitlines() if not line.startswith(OPTIONAL_SECTIONS))
 
 
 def without_trees(text):
@@ -105,7 +206,7 @@ class QuestionContextTests(TestCase):
         ):
             self.assertIn(needed, context)
         self.assertIn("stock actuel à vérifier", context)
-        self.assertIn("LV Bender en 5 64 7", context)
+        self.assertIn("LV Bender x1 (minecraft:overworld) en 5 64 7", context)
         self.assertNotIn("test:unrelated_0", context)
         self.assertNotIn("événement ancien", context)
         self.assertNotIn("objectif", context.casefold())
@@ -148,13 +249,18 @@ class QuestionContextTests(TestCase):
 
     def test_ambiguous_diagnostics_projects_and_explicit_expansion_keep_full_context(self):
         full = self.app.context(None, with_storage=True)
-        for question in (
+        for section in ("Journal complet", "Machines vues par le serveur", "Filons repérés"):
+            self.assertIn(section, full)
+        diagnostics = (
             None,
             "Ça ne marche pas",
             "Pourquoi mon LV Bender est arrêté ?",
+            "Contexte complet : comment faire Bronze Plate ?",
+        )
+        for question in (
+            *diagnostics,
             "Mon objectif Bronze Plate",
             "Quelle est la prochaine étape ?",
-            "Contexte complet : comment faire Bronze Plate ?",
             "Où sont mes plaques de bronze ?",
             "Bronze Plate",
             "Comment faire Bronze Plate et réparer la machine ?",
@@ -162,46 +268,92 @@ class QuestionContextTests(TestCase):
             "Comment faire other:bronze_plate ?",
         ):
             # L’arbre complet s’ajoute aux questions de fabrication sans réduire le contexte.
+            context = without_trees(self.app.context(None, with_storage=True, question=question))
+            self.assertEqual(stable(context), stable(full), question)
+            # L’état des machines et le journal ne s’ajoutent qu’au diagnostic demandé.
+            self.assertEqual("Journal complet" in context, question in diagnostics, question)
             self.assertEqual(
-                without_trees(self.app.context(None, with_storage=True, question=question)),
-                full,
-                question,
+                "Machines vues par le serveur" in context, question in diagnostics, question
             )
+        self.assertEqual(
+            without_trees(
+                self.app.context(
+                    None,
+                    with_storage=True,
+                    question="Contexte complet : comment faire Bronze Plate ?",
+                )
+            ),
+            full,
+        )
         self.assertIn(
             "Arbre de fabrication complet calculé par l’assistant pour 1x gtceu:bronze_plate",
             self.app.context(None, with_storage=True, question="Comment faire Bronze Plate ?"),
         )
         self.app.recipe_index.by_name["bronze_plate"].add("other:bronze_plate")
         self.assertEqual(
-            without_trees(
-                self.app.context(None, with_storage=True, question="Comment faire Bronze Plate ?")
+            stable(
+                without_trees(
+                    self.app.context(
+                        None, with_storage=True, question="Comment faire Bronze Plate ?"
+                    )
+                )
             ),
-            full,
+            stable(full),
         )
         self.assertTrue(
             question_context("Comment faire gtceu:bronze_plate ?", self.app.recipe_index).focused
         )
 
-    def test_network_relayed_by_the_mod_is_described_for_every_question(self):
-        frame = {
-            "v": 1,
-            "dimension": "minecraft:overworld",
-            "recu": START,
-            "cible": [1, 64, 0],
-            "joueur": [0, 64, 0],
-            "noeuds": [
-                {"p": [1, 64, 0], "b": "gtceu:lv_bender", "k": "m", "m": {"s": "IDLE"}},
-                {"p": [2, 64, 0], "b": "gtceu:tin_small_item_pipe", "k": "i", "c": ["west"]},
-            ],
-            "props": {"gtceu:tin_small_item_pipe": {"k": "i", "r": 0.25, "pr": 4096}},
-        }
-        self.app.bridge = SimpleNamespace(read=lambda name: frame if name == "reseau.json" else None)
-        with patch("monifactory_assistant.game.network.time.time", return_value=START / 1000 + 5):
-            context = self.app.context(
-                None, with_storage=True, question="Pourquoi mon LV Bender est arrêté ?"
+    def test_base_survey_lists_every_machine_and_computes_the_chain_of_a_cited_product(self):
+        survey = base_survey()
+        written = {}
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        def write_text(name, text):
+            written[name] = text
+            (folder / name).write_text(text, encoding="utf-8")
+
+        self.app.bridge = SimpleNamespace(
+            read=lambda name: survey if name == "base.json" else None,
+            write_text=write_text,
+            data_path=lambda name: folder / name,
+        )
+        question = "Combien de Gasoline je peux faire ?"
+        context = self.app.context(None, with_storage=True, question=question)
+        # Les 70 machines simples sont toutes là, au-delà de l’ancienne limite de 60.
+        self.assertIn("Advanced Chemical Reactor II (HV) x70", context)
+        self.assertIn("Large Chemical Reactor (EV) en 232 76 147", context)
+        self.assertIn("Chaîne de Gasoline à plein régime", context)
+        self.assertIn("Facteur limitant : Toluene ← Wood Tar", context)
+        self.assertIn(str(folder / "base.txt"), context)
+        # Une question de production n’emporte pas l’état du moment.
+        self.assertNotIn("État des machines au relevé", context)
+        self.assertNotIn("en 231 75 158 : à l’arrêt", context)
+        base = written["base.txt"]
+        self.assertIn("232 76 147 | Large Chemical Reactor (EV)", base)
+        self.assertIn("Raw Gasoline (gtceu:raw_gasoline) |", base)
+        memory = json.loads(written["base_memoire.json"])
+        self.assertEqual(list(memory["dimensions"]), ["javd:void"])
+        diagnostic = self.app.context(
+            None, with_storage=True, question="Pourquoi ma Gasoline est bloquée ?"
+        )
+        self.assertIn("État des machines au relevé", diagnostic)
+        self.assertIn("Distillation Tower (EV) en 231 75 158 : à l’arrêt", diagnostic)
+        # Le bloc regardé à l’ouverture du menu vaut 5 min, dans la dimension du joueur.
+        survey["cible"] = [231, 75, 158]
+        self.app.game["dimension"] = "javd:void"
+        question = "Que fait cette machine ?"
+        for age, shown in ((60_000, True), (6 * 60_000, False)):
+            with patch(
+                "monifactory_assistant.game.base.time.time", return_value=(START + age) / 1000
+            ):
+                context = self.app.context(None, with_storage=True, question=question)
+            self.assertEqual(
+                "Bloc regardé à l’ouverture du menu : Distillation Tower (EV) en 231 75 158"
+                in context,
+                shown,
+                age,
             )
-        self.assertIn("Réseau relevé par le serveur il y a 5 s autour du bloc visé", context)
-        self.assertIn("0.25 stack/s = 16 objets/s", context)
 
     def test_pattern_questions_attach_the_check_and_skip_the_tree_of_automated_items(self):
         survey = {
@@ -303,7 +455,7 @@ class QuestionContextTests(TestCase):
             self.assertEqual(context.count(path), 1)
             self.assertNotIn("recettes_b_0.json", context)
         self.assertIn(
-            "(stockage.txt, inventaire_joueur.json)",
+            "(base.txt, stockage.txt, inventaire_joueur.json)",
             self.app.context(None, with_storage=True, question=focused),
         )
         settings = self.app.context(

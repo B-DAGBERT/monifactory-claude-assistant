@@ -9,7 +9,7 @@
 //   redéclaration à chaque appel. Mettre ce code dans une fonction normale.
 
 const DOSSIER = 'kubejs/assistant/'
-const VERSION_SCRIPT = 21  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
+const VERSION_SCRIPT = 22  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
 const VERSION_RECETTES = 3 // parties liées au manifeste publié après leur écriture
 const RECETTES_PAR_TICK = 400
 const RECETTES_PAR_FICHIER = 15000
@@ -40,11 +40,11 @@ try {
 // Avec le mod : relevés écrits sur son fil d'écriture (le jeu n'attend pas le disque) et
 // progression des quêtes comparée par empreinte. Sans lui, écriture directe comme avant.
 try { Echanges = Java.loadClass('fr.assistantia.EchangesKubeJS') } catch (e) { /* Mod plus ancien. */ }
-// Réseau du bloc regardé (pipes, covers, machines reliées) : demandé et écrit par le mod.
 let Visuels = null
 try { Visuels = Java.loadClass('fr.assistantia.IndicateursBlocs') } catch (e) { /* Ancien mod. */ }
-let Reseau = null
-try { Reseau = Java.loadClass('fr.assistantia.ReseauVise') } catch (e) { /* Mod plus ancien. */ }
+// Relevé complet de la base (machines, pipes, AE2, autres blocs) : demandé et écrit par le mod.
+let Base = null
+try { Base = Java.loadClass('fr.assistantia.ReleveBase') } catch (e) { /* Mod plus ancien. */ }
 // Patterns AE2 des réseaux ME proches : lus par le mod en solo, demandés au serveur sinon.
 let Patterns = null
 try { Patterns = Java.loadClass('fr.assistantia.PatternsMe') } catch (e) { /* Mod plus ancien. */ }
@@ -837,30 +837,32 @@ function recevoirMonde(event) {
 
 NetworkEvents.dataReceived('assistant_ia_monde', event => essayer('données du serveur', () => recevoirMonde(event)))
 
-// Demande du mod (menu ouvert, bloc regardé) : le serveur relit le réseau autour du bloc visé
-function envoyerDemandeReseau() {
-  if (Reseau == null || typeof Reseau.demande != 'function') return
-  let demande = Reseau.demande()
-  if (demande != null) Client.player.sendData('assistant_ia_reseau', demande)
+// Demande du mod (menu ouvert, toutes les 3 min) : le script serveur relève toute la base du joueur.
+// Les erreurs du mod (page invalide, relevé illisible) arrivent après coup : lues à chaque tick.
+function envoyerDemandeBase() {
+  if (typeof Base.demande != 'function') return
+  let demande = Base.demande()
+  if (demande != null) Client.player.sendData('assistant_ia_base', demande)
+  let erreurBase = str(Base.erreur())
+  if (erreurBase !== '') noterErreur('relevé de la base', erreurBase)
 }
 
-function recevoirReseau(event) {
-  if (Reseau == null || typeof Reseau.transmettre != 'function') return
+// Réponse en pages (8 au plus, 30 morceaux par page) : le mod les rassemble, les nomme et écrit base.json
+function recevoirBase(event) {
+  if (Base == null || typeof Base.transmettre != 'function') return
   const d = event.data
   const n = nombre([() => d.getInt('n'), () => d.get('n').getAsInt()])
   const courant = contexteCourant()
   if (courant == null || !memeContexte(courant, contexte)) return
-  if (!Number.isSafeInteger(n) || n < 1 || n > 40) return
+  if (!Number.isSafeInteger(n) || n < 1 || n > 30) return
   if (courant.monde && (
     lirePartie(d, 'assistant_monde') !== courant.monde
     || lirePartie(d, 'assistant_session') !== courant.session
   )) return
-  let erreurReseau = str(Reseau.erreur())
-  if (erreurReseau !== '') noterErreur('réseau du serveur', erreurReseau)
-  Reseau.transmettre(d, n, courant.monde, courant.session, courant.dimension)
+  Base.transmettre(d, n, courant.monde, courant.session, courant.dimension)
 }
 
-NetworkEvents.dataReceived('assistant_ia_reseau', event => essayer('réseau du serveur', () => recevoirReseau(event)))
+NetworkEvents.dataReceived('assistant_ia_base', event => essayer('relevé de la base', () => recevoirBase(event)))
 
 // Demande du mod (menu ouvert, toutes les 5 min) : sur un serveur dédié, le script serveur relit les
 // patterns AE2 des réseaux ME autour du joueur. En solo, le mod les lit lui-même.
@@ -909,7 +911,7 @@ ClientEvents.tick(function (event) {
   ticks++
   if (exportRecettes != null) essayer('export des recettes', avancerExportRecettes)
   if (ticks % 5 == 0) essayer('coffres', suivreConteneur)
-  if (Reseau != null) essayer('réseau demandé', envoyerDemandeReseau)
+  if (Base != null) essayer('relevé de la base demandé', envoyerDemandeBase)
   if (Patterns != null) essayer('patterns demandés', envoyerDemandePatterns)
   if (ticks % 4 == 2) essayer('minerais', suivreMinerais)
   if (ticks % 100 == 20) essayer('écriture des minerais', ecrireMinerais)

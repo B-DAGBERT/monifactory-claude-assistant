@@ -589,7 +589,24 @@ def observation_date(stamp):
     return "date inconnue"
 
 
-def describe_world(world, limit=60, *, machine_ids=None):
+def describe_players(world):
+    if not world.players:
+        return ""
+    heading = (
+        "Autres joueurs connectés"
+        if world.active
+        else f"Dernières positions connues des autres joueurs ({observation_date(world.last_t)})"
+    )
+    return (
+        heading
+        + " : "
+        + " ; ".join(
+            f"{p['nom']} en {p['x']} {p['y']} {p['z']} ({p['dimension']})" for p in world.players
+        )
+    )
+
+
+def describe_world(world, limit=60, *, machine_ids=None, players=True):
     live, historical = [], []
     machines = [
         m
@@ -610,20 +627,8 @@ def describe_world(world, limit=60, *, machine_ids=None):
         lines.append(
             "Machines du serveur (historique, état actuel inconnu) : " + " ; ".join(historical)
         )
-    if world.players:
-        heading = (
-            "Autres joueurs connectés"
-            if world.active
-            else f"Dernières positions connues des autres joueurs ({observation_date(world.last_t)})"
-        )
-        lines.append(
-            heading
-            + " : "
-            + " ; ".join(
-                f"{p['nom']} en {p['x']} {p['y']} {p['z']} ({p['dimension']})"
-                for p in world.players
-            )
-        )
+    if players and world.players:
+        lines.append(describe_players(world))
     return "\n".join(lines)
 
 
