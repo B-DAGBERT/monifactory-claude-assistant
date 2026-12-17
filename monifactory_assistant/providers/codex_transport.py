@@ -79,13 +79,13 @@ class PersistentCodex:
                 if not isinstance(message, dict):
                     continue
                 if "id" in message and "method" in message:
-                    # This integration grants neither approvals nor external interactive tools.
+                    # The game cannot answer approvals or interactive MCP requests for the player.
                     self._send(
                         {
                             "id": message["id"],
                             "error": {
                                 "code": -32601,
-                                "message": "Interaction non disponible ; lecture seule sans approbation.",
+                                "message": "Confirmation interactive indisponible dans le jeu.",
                             },
                         }
                     )
@@ -140,13 +140,11 @@ class PersistentCodex:
                 "-c",
                 "notify=[]",
             ]
+            # Keep Codex's configured tools and their individual permissions.
             for feature in (
-                "apps",
-                "plugins",
                 "hooks",
                 "memories",
                 "multi_agent",
-                "remote_plugin",
                 "skill_mcp_dependency_install",
             ):
                 cmd += ["-c", f"features.{feature}=false"]
@@ -215,13 +213,6 @@ class PersistentCodex:
             self.ensure_started()
             if session_id and self.loaded.get(session_id) == key:
                 return session_id
-            # Effective project settings are read without disclosing any configured credentials.
-            config = self.request("config/read", {"includeLayers": False, "cwd": key[0]}).get(
-                "config", {}
-            )
-            overrides = {"project_doc_max_bytes": 0, "notify": [], "web_search": "live"}
-            for name in config.get("mcp_servers") or {}:
-                overrides[f"mcp_servers.{name}.enabled"] = False
             params = {
                 "cwd": key[0],
                 "model": model or None,
@@ -229,7 +220,7 @@ class PersistentCodex:
                 "sandbox": "read-only",
                 "baseInstructions": instructions,
                 "developerInstructions": "Consulte les données locales du jeu en priorité. Le web peut compléter les informations absentes. Réponds à la demande sans travail autonome après la réponse.",
-                "config": overrides,
+                "config": {"project_doc_max_bytes": 0, "notify": [], "web_search": "live"},
             }
             if not session_id:
                 params["ephemeral"] = ephemeral

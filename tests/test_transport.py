@@ -18,9 +18,9 @@ FAKE = r"""
 import json,sys,os,time
 assert 'sandbox_mode="read-only"' in sys.argv
 assert 'approval_policy="never"' in sys.argv
-assert 'features.apps=false' in sys.argv
 assert 'OPENAI_API_KEY' not in os.environ
 root=os.path.dirname(__file__)
+with open(root+'/startup.json','w') as f:json.dump(sys.argv[1:],f)
 count=0
 held=None
 
@@ -31,10 +31,8 @@ for raw in sys.stdin:
  method=m.get('method');p=m.get('params',{});ident=m.get('id')
  if method=='initialized':continue
  if method=='initialize':result={}
- elif method=='config/read':result={'config':{'mcp_servers':{'example':{'enabled':True}}}}
  elif method in ('thread/start','thread/resume'):
   assert p['sandbox']=='read-only' and p['approvalPolicy']=='never'
-  assert p['config']['mcp_servers.example.enabled']==False
   assert p['baseInstructions']=='rules'
   if p.get('threadId')=='missing':
    emit({'id':ident,'error':{'code':-1,'message':'session introuvable'}});continue
@@ -46,6 +44,10 @@ for raw in sys.stdin:
   assert p['sandboxPolicy']['type']=='readOnly' and p['approvalPolicy']=='never'
   text=p['input'][0]['text'];tid=p['threadId'];turn='turn-'+str(ident)
   emit({'id':ident,'result':{'turn':{'id':turn}}})
+  if text=='mcp-confirmation':
+   emit({'id':'confirm','method':'mcpServer/elicitation/request','params':{'threadId':tid}})
+   reply=json.loads(sys.stdin.readline())
+   assert reply['id']=='confirm' and 'error' in reply and 'result' not in reply
   if text=='timeout':time.sleep(10);continue
   if text=='card-timeout':continue
   if text=='discussion-held':
@@ -117,6 +119,35 @@ class PersistentTests(unittest.TestCase):
         self.assertEqual(self.call(session=session), ("hello", session))
         self.assertEqual(self.client.starts, 2)
         self.assertEqual(sum(r.get("method") == "thread/resume" for r in self.requests()), 1)
+
+    def test_codex_keeps_user_tool_settings_on_start_resume_and_card(self):
+        _, session = self.call()
+        self.client.close()
+        self.call(session=session)
+        self.call(ephemeral=True)
+        args = json.loads((self.root / "startup.json").read_text())
+        tool_settings = (
+            "mcp_servers",
+            "features.apps",
+            "features.plugins",
+            "features.remote_plugin",
+        )
+        self.assertFalse(any(arg.startswith(tool_settings) for arg in args))
+        rows = self.requests()
+        self.assertNotIn("config/read", [row["method"] for row in rows])
+        threads = [row for row in rows if row["method"] in ("thread/start", "thread/resume")]
+        self.assertEqual(
+            [row["method"] for row in threads], ["thread/start", "thread/resume", "thread/start"]
+        )
+        for row in threads:
+            config = row["params"]["config"]
+            self.assertFalse(any(key.startswith(tool_settings) for key in config))
+            self.assertNotIn("features", config)
+            self.assertEqual(config["project_doc_max_bytes"], 0)
+            self.assertEqual(config["notify"], [])
+
+    def test_mcp_confirmation_is_not_granted_by_the_game(self):
+        self.assertEqual(self.call("mcp-confirmation", timeout=5)[0], "hello")
 
     def test_failure_preview_is_not_spoken_or_reported_as_success(self):
         preview = []

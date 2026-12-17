@@ -23,6 +23,10 @@
 
 ## Session du fournisseur
 
+À la création et à la reprise d’une discussion, comme pour les fiches éphémères, le [transport Codex](../../monifactory_assistant/providers/codex_transport.py) conserve les serveurs MCP, applications et plugins autorisés par la configuration Codex du joueur. Il respecte les exclusions et les restrictions propres à chaque outil. Si le serveur `global-memory` est configuré, la lecture et les écritures autorisées dans GAM passent par ce serveur. La mémoire du monde reste distincte.
+
+Les commandes locales restent en lecture seule. Les outils MCP peuvent agir sur leurs services en dehors de ce bac à sable. Le jeu refuse les demandes de confirmation interactive et ne valide rien à la place du joueur. Les actions en jeu passent toujours par le contrôle des actions JSON. Les tests de `tests.test_transport` vérifient ces réglages au démarrage et à la reprise.
+
 Chaque question joint environ 40 Ko de contexte du monde, dont la liste complète de la base. Comme l’assistant d’origine, une session garde au plus 10 questions. Avant une question, la façade [Session](../../monifactory_assistant/providers/session.py) ouvre une session neuve quand la session enregistrée :
 
 - compte déjà 10 questions ;
