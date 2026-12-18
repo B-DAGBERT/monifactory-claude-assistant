@@ -83,3 +83,9 @@ Dans une copie du pack, comparer un retrait direct et un retrait par hopper. Ref
 retrait avec Échap dans le même tick et vérifier le nombre reçu une fois dans Suivi. Voir
 [la recette GregTech en jeu](../recette-fabrication.md#gregtech--envoyer-fabriquer-et-récupérer)
 et [Suivi et reprise](../emi-transferts.md#suivi-et-reprise).
+
+## Diagnostic MCP
+
+Les outils `machines`, `power` et `multiblocks` interprètent les états et les mesures de la [collecte](../mcp/collecte.md). Une dernière recette ne prouve aucun lancement actuel. [Calculs et limites](../mcp/energie.md) · `tests.test_mcp_power`.
+
+Les [motifs GT](../../monifactory_assistant/mcp_server/reasons.py) distinguent entrées et sorties. Le [calcul de recharge](../../monifactory_assistant/mcp_server/power_charging.py) vérifie séparément les chemins communs. Contrôler avec `tests.test_mcp_electricity` et `tests.test_mcp_v2.Diagnosis`.

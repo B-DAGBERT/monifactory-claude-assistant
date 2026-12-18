@@ -87,3 +87,9 @@ moule en coffre ou dans le dernier relevé ME. Avec des moules vierges dans ME, 
 le mauvais moule laisse un seul vierge à prendre et que le bon moule en coffre supprime ce
 retrait. Repérage conserve le retrait du moule formé. Le contrat vérifie aussi sa prise directe
 si ME en possède un et la perte du relevé ME lors d’une nouvelle connexion.
+
+## Diagnostic MCP
+
+Le script client 23 ajoute des informations facultatives aux parties du catalogue local. [L’index en lecture seule](../../monifactory_assistant/mcp_server/recipes.py) sert aux diagnostics de recettes, patterns et production. [Champs et limites](../mcp/recettes.md) · `tests.test_mcp_export` et `tests.test_mcp_recipes`.
+
+Le client 24 publie également les versions chargées. Les marqueurs de dimension du Gas Collector restent des conditions. Vérifier les stocks indicatifs et la projection des recettes avec `tests.test_mcp_stock_v2` et `tests.test_mcp_v2.InstalledLines`.

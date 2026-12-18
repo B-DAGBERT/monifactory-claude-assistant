@@ -9,7 +9,7 @@
 //   redéclaration à chaque appel. Mettre ce code dans une fonction normale.
 
 const DOSSIER = 'kubejs/assistant/'
-const VERSION_SCRIPT = 22  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
+const VERSION_SCRIPT = 24  // à augmenter à chaque modification : l'assistant demande F3 + T si le jeu a une autre version
 const VERSION_RECETTES = 3 // parties liées au manifeste publié après leur écriture
 const RECETTES_PAR_TICK = 400
 const RECETTES_PAR_FICHIER = 15000
@@ -49,6 +49,25 @@ try { Base = Java.loadClass('fr.assistantia.ReleveBase') } catch (e) { /* Mod pl
 let Patterns = null
 try { Patterns = Java.loadClass('fr.assistantia.PatternsMe') } catch (e) { /* Mod plus ancien. */ }
 const ECHANGES = Echanges != null && typeof Echanges.publier == 'function'
+
+// Interroger le registre chargé une seule fois. Un fichier présent sur disque peut être plus récent.
+function versionChargee(id) {
+  try {
+    let version = id === 'minecraft' ? Platform.getMcVersion()
+      : Platform.isLoaded(id) ? Platform.getInfo(id).getVersion() : null
+    let valeur = str(version)
+    if (/^[0-9][a-zA-Z0-9._+-]{0,79}$/.test(valeur)) return valeur
+  } catch (e) { /* API absente ou composant non chargé. */ }
+  return null
+}
+
+const VERSION_MOD = versionChargee('assistantia')
+const VERSIONS_CHARGEES = {}
+for (let id of ['minecraft', 'forge', 'gtceu', 'ae2', 'emi', 'kubejs']) {
+  let version = versionChargee(id)
+  if (version != null) VERSIONS_CHARGEES[id] = version
+}
+
 const CONFIRMATION_ETAT = 2000    // etat.json inchangé : réécrit pour rester récent (Python : 5 s)
 const PROGRES_QUETES = 30000      // progression de tâche seule : quetes.json réécrit au plus toutes les 30 s
 const ATTENTE_STOCKAGE = 2000     // coffre qu'on range : stockage.json écrit au plus toutes les 2 s
@@ -350,18 +369,38 @@ function resumeQuetes() {
   return resume
 }
 
+// Uniquement le bloc sous le viseur de Minecraft. Pas de rayon prolongé ni de lecture d'inventaire.
+function cibleActuelle() {
+  if (Client.screen != null || Base == null || typeof Base.viseeActuelle != 'function') return null
+  try {
+    let visee = Base.viseeActuelle()
+    if (visee == null || visee.length !== 4) return null
+    let p = [Number(visee[0]), Number(visee[1]), Number(visee[2])]
+    let face = ['down', 'up', 'north', 'south', 'west', 'east'][Number(visee[3])]
+    if (!face || !p.every(Number.isSafeInteger)) return null
+    let bloc = Client.level.getBlock(p[0], p[1], p[2])
+    return bloc == null ? null : { p: p, b: str(bloc.id), face: face }
+  } catch (e) { return null }
+}
+
 function ecrireEtat() {
   const p = Client.player
   const quetes = resumeQuetes()
+  const origine = contexte && contexte.monde ? contexte : identiteForgeCourante()
+  const reception = origine || contexte
   const etat = annoterTrame({
     t: 0,   // daté à l'écriture
     version_script: VERSION_SCRIPT,
-    serveur_recu: ECHANGES && contexte != null
-      ? Number(Echanges.recu(contexte.monde, contexte.session, contexte.dimension)) : mondeRecu,
+    version_mod: VERSION_MOD,
+    versions_chargees: VERSIONS_CHARGEES,
+    serveur_recu: ECHANGES && reception != null
+      ? Number(Echanges.recu(reception.monde, reception.session, reception.dimension)) : mondeRecu,
     joueur: texte(p.getName()),
     dimension: str(Client.level.dimension),   // KubeJS en fait une propriété (ResourceLocation)
     x: Math.floor(p.getX()), y: Math.floor(p.getY()), z: Math.floor(p.getZ()),
     yaw: lireYaw(p),
+    pitch: nombre([() => p.getXRot(), () => p.xRot]),
+    cible: cibleActuelle(),
     ecran: Client.screen == null ? null : texte(Client.screen.getTitle()),
     coffre_ouvert: conteneur == null || !conteneur.stockage ? null : conteneur.cle,
     machine_ouverte: conteneur == null || conteneur.stockage ? null : conteneur.cle,
@@ -379,7 +418,7 @@ function ecrireEtat() {
     quetes_total: quetes == null ? -1 : quetes.total,
     recettes: etatRecettes,
     erreurs: erreurs
-  }, contexte && contexte.monde ? contexte : identiteForgeCourante())
+  }, origine)
   // Rien de changé : seulement confirmé toutes les 2 s
   const signature = JSON.stringify(etat)
   const maintenant = Date.now()
@@ -687,12 +726,71 @@ function decrireIngredient(ing) {
 }
 
 let gestionRecettes = null   // les recettes du jeu : pour retrouver la durée et l'EU/t d'une recette GregTech
+let circuitEmi = null
+let fluideEmi = null
+let conditionsEmi = null
+try { conditionsEmi = Java.loadClass('com.gregtechceu.gtceu.api.registry.GTRegistries').RECIPE_CONDITIONS } catch (e) {}
+try { circuitEmi = Java.loadClass('com.gregtechceu.gtceu.common.item.IntCircuitBehaviour') } catch (e) {}
+try { fluideEmi = Java.loadClass('net.minecraft.world.level.material.Fluid') } catch (e) {}
+
+// Métadonnées facultatives de la même génération. Ne jamais sérialiser le NBT libre.
+function detailsRecette(r, gt) {
+  const d = {}
+  try {
+    let catalysts = liste(r.getCatalysts()).map(decrireIngredient).filter(s => s != null)
+    if (catalysts.length) d.catalysts = catalysts
+  } catch (e) { d.partial = true }
+  try {
+    let a = Number(gt.getInputEUt().amperage())
+    if (a > 1) d.amps = a
+    let conditions = liste(gt.conditions)
+    if (conditions.length) {
+      d.conditions = []
+      for (let i = 0; i < conditions.length; i++) {
+        let c = conditions[i]
+        let propre = typeof c.getCleanroom == 'function' && c.getCleanroom() != null
+        if (propre && !c.isReverse()) d.cleanroom = true
+        let nom = propre ? 'cleanroom' : ''
+        if (conditionsEmi != null) {
+          try { nom = str(conditionsEmi.getKey(c.getType())) || nom } catch (e) { d.partial = true }
+        }
+        if (nom) d.conditions.push((c.isReverse() ? '!' : '') + nom)
+        else d.partial = true
+      }
+    }
+    if (gt.data != null) {
+      let temp = Number(premiereValeur([() => gt.data.getInt('ebf_temp'), () => gt.data.m_128451_('ebf_temp')]))
+      if (temp > 0) d.temperature = temp
+    }
+  } catch (e) { d.partial = true }
+  try {
+    let stacks = liste(r.getInputs()).concat(liste(r.getCatalysts()), liste(r.getOutputs()))
+    for (let j = 0; j < stacks.length; j++) {
+      // L'implémentation privée des listes EMI ne permet pas toujours get(0) dans Rhino.
+      let variants = liste(stacks[j].getEmiStacks())
+      if (variants.length != 1) continue
+      let stack = variants[0]
+      if (fluideEmi != null && stack.getKey() instanceof fluideEmi) {
+        if (!d.fluids) d.fluids = []
+        d.fluids.push(str(stack.getId()))
+      }
+      if (circuitEmi != null && str(stack.getId()) == 'gtceu:programmed_circuit' && circuitEmi.isIntegratedCircuit(stack.getItemStack())) {
+        d.circuit = Number(circuitEmi.getCircuitConfiguration(stack.getItemStack()))
+      }
+    }
+  } catch (e) { d.partial = true }
+  return d
+}
 
 // « | 200t 16EU/t » pour une recette GregTech (20 ticks = 1 seconde), rien pour les autres
-function infosGregTech(categorie, id) {
+function infosGregTech(categorie, id, r) {
   if (gestionRecettes == null || id == null || categorie.indexOf('gtceu:') != 0) return ''
   const gt = gestionRecettes.byKey(id).orElse(null)
   if (gt == null || gt.duration == null) return ''
+  if (exportRecettes != null) {
+    let d = detailsRecette(r, gt)
+    if (Object.keys(d).length) exportRecettes.details[str(id)] = d
+  }
   return ' | ' + Number(gt.duration) + 't ' + Number(gt.getInputEUt().voltage()) + 'EU/t'
 }
 
@@ -702,7 +800,7 @@ function decrireRecette(r) {
   const id = r.getId()
   const categorie = str(r.getCategory().getId())
   let gt = ''
-  try { gt = infosGregTech(categorie, id) } catch (e) { /* recette sans durée */ }
+  try { gt = infosGregTech(categorie, id, r) } catch (e) { /* recette sans durée */ }
   return categorie + ' | ' + entrees.join(' + ') + ' => ' + sorties.join(' + ') + (id == null ? '' : ' | ' + str(id)) + gt
 }
 
@@ -717,7 +815,7 @@ function lancerExportRecettes() {
   const info = JsonIO.read(DOSSIER + 'recettes_info.json')
   const groupe = info != null && str(info.get('groupe')) === 'a' ? 'b' : 'a'
   const generation = Date.now() + '-' + Math.floor(Math.random() * 2147483648)
-  exportRecettes = { liste: copie, total: copie.size(), i: 0, partie: 0, lignes: [], ok: 0, ratees: 0, groupe: groupe, generation: generation }
+  exportRecettes = { liste: copie, total: copie.size(), i: 0, partie: 0, lignes: [], details: {}, ok: 0, ratees: 0, groupe: groupe, generation: generation }
   etatRecettes = { etat: 'export', progression: 0 }
 }
 
@@ -735,10 +833,11 @@ function avancerExportRecettes() {
   }
   if (ex.lignes.length >= RECETTES_PAR_FICHIER || ex.i >= ex.total) {
     JsonIO.write(DOSSIER + 'recettes_' + ex.groupe + '_' + ex.partie + '.json', {
-      generation: ex.generation, recettes: ex.lignes
+      generation: ex.generation, recettes: ex.lignes, details: ex.details
     })
     ex.partie++
     ex.lignes = []
+    ex.details = {}
   }
   etatRecettes = { etat: 'export', progression: Math.floor(ex.i * 100 / ex.total) }
   if (ex.i >= ex.total) {
@@ -746,7 +845,7 @@ function avancerExportRecettes() {
       // Le groupe indiqué dans le manifeste précédent reste lisible pendant le nouvel export.
       JsonIO.write(DOSSIER + 'recettes_info.json', {
         t: Date.now(), version: VERSION_RECETTES, nombre: ex.ok, ratees: ex.ratees, parties: ex.partie,
-        groupe: ex.groupe, generation: ex.generation
+        groupe: ex.groupe, generation: ex.generation, details: 1
       })
       etatRecettes = { etat: 'pret', nombre: ex.ok }
     } else {
@@ -761,7 +860,7 @@ function verifierRecettes() {
   // Premier lancement : exporte toutes les recettes une fois EMI chargé
   if (exportRecettes != null || etatRecettes.etat != 'attente') return
   const info = JsonIO.read(DOSSIER + 'recettes_info.json')
-  if (info == null || (Number(info.get('version')) || 1) < VERSION_RECETTES) lancerExportRecettes()
+  if (info == null || (Number(info.get('version')) || 1) < VERSION_RECETTES || Number(info.get('details')) != 1) lancerExportRecettes()
   else etatRecettes = { etat: 'pret' }
 }
 
@@ -799,17 +898,30 @@ function lirePartie(d, cle) {
   return str(premiereValeur([() => d.getString(cle), () => d.get(cle).getAsString()]))
 }
 
+// Conserver les chemins historiques tout en portant la preuve locale de cette connexion.
+// Les anciens couples script/mod restent compatibles, sans inventer une identité pour eux.
+function origineReleve(d) {
+  const courant = contexteCourant()
+  if (courant == null || !memeContexte(courant, contexte)) return null
+  let origine = courant
+  if (typeof IdentiteMonde != 'undefined' && IdentiteMonde != null && typeof IdentiteMonde.releveCourant == 'function') {
+    origine = identiteForgeCourante()
+    if (origine == null || !IdentiteMonde.releveCourant(d)) return null
+  }
+  if (origine.monde && (
+    lirePartie(d, 'assistant_monde') !== origine.monde
+    || lirePartie(d, 'assistant_session') !== origine.session
+  )) return null
+  return origine
+}
+
 // Le serveur envoie ce qu'il voit en plusieurs morceaux de texte JSON (un texte réseau est limité à 64 Ko)
 function recevoirMonde(event) {
   const d = event.data
   const n = nombre([() => d.getInt('n'), () => d.get('n').getAsInt()])
-  const courant = contexteCourant()
-  if (courant == null || !memeContexte(courant, contexte)) return
   if (!Number.isSafeInteger(n) || n < 1 || n > 30) return
-  if (courant.monde && (
-    lirePartie(d, 'assistant_monde') !== courant.monde
-    || lirePartie(d, 'assistant_session') !== courant.session
-  )) return
+  const courant = origineReleve(d)
+  if (courant == null) return
   if (typeof Visuels != 'undefined' && Visuels != null && typeof Visuels.receptionDistante == 'function')
     Visuels.receptionDistante(lirePartie(d, 'visuels'), lirePartie(d, 'visuels_dimension'), lirePartie(d, 'visuels_lignes'))
   // Avec le mod : assemblage, contrôle de la dimension, annotation et écriture hors du thread du jeu
@@ -852,13 +964,9 @@ function recevoirBase(event) {
   if (Base == null || typeof Base.transmettre != 'function') return
   const d = event.data
   const n = nombre([() => d.getInt('n'), () => d.get('n').getAsInt()])
-  const courant = contexteCourant()
-  if (courant == null || !memeContexte(courant, contexte)) return
   if (!Number.isSafeInteger(n) || n < 1 || n > 30) return
-  if (courant.monde && (
-    lirePartie(d, 'assistant_monde') !== courant.monde
-    || lirePartie(d, 'assistant_session') !== courant.session
-  )) return
+  const courant = origineReleve(d)
+  if (courant == null) return
   Base.transmettre(d, n, courant.monde, courant.session, courant.dimension)
 }
 
@@ -878,13 +986,9 @@ function recevoirPatterns(event) {
   if (Patterns == null || typeof Patterns.transmettre != 'function') return
   const d = event.data
   const n = nombre([() => d.getInt('n'), () => d.get('n').getAsInt()])
-  const courant = contexteCourant()
-  if (courant == null || !memeContexte(courant, contexte)) return
   if (!Number.isSafeInteger(n) || n < 1 || n > 40) return
-  if (courant.monde && (
-    lirePartie(d, 'assistant_monde') !== courant.monde
-    || lirePartie(d, 'assistant_session') !== courant.session
-  )) return
+  const courant = origineReleve(d)
+  if (courant == null) return
   Patterns.transmettre(d, n, courant.monde, courant.session, courant.dimension)
 }
 

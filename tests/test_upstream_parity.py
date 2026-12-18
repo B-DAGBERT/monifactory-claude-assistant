@@ -329,6 +329,10 @@ if who == "toi" and text.strip():
         allowed = {
             "lancerExportRecettes",
             "avancerExportRecettes",  # Manifest and generation isolation; test_recipe_loading.py.
+            # Optional metadata in the same generation, original EMI lines kept (test_mcp_export).
+            "infosGregTech",
+            "decrireRecette",
+            "verifierRecettes",
             "ecrireEtat",
             "ecrireQuetes",
             "chargerStockage",

@@ -51,6 +51,7 @@ HANDLER_STUBS = {
     "fr.assistantia.Hud": oubli("Hud"),
     "fr.assistantia.CoffreTampon": oubli("CoffreTampon"),
     "fr.assistantia.Filons": oubli("Filons"),
+    "fr.assistantia.PatternsMe": oubli("PatternsMe"),
     "fr.assistantia.Emi": """public class Emi {
  public static boolean present=true;public static boolean present(){return present;}}""",
     "fr.assistantia.compat.emi.EnvoiMachine": oubli("EnvoiMachine"),
@@ -68,10 +69,12 @@ public class DeconnexionTest {
  public static void main(String[] args){
   Deconnexion.deconnexion(new ClientPlayerNetworkEvent.LoggingOut());
   assert CoffreTampon.oublis==1&&Filons.oublis==1&&Hud.oublis==1;
+  assert PatternsMe.oublis==1;
   assert EnvoiMachine.oublis==1&&MachinesEmi.oublis==1&&SuiviEmiEcran.oublis==1;
   Emi.present=false;
   Deconnexion.deconnexion(new ClientPlayerNetworkEvent.LoggingOut());
   assert CoffreTampon.oublis==2&&Filons.oublis==2&&Hud.oublis==2:"world references are forgotten without EMI too";
+  assert PatternsMe.oublis==2:"ME references are forgotten without EMI too";
   assert EnvoiMachine.oublis==1&&MachinesEmi.oublis==1&&SuiviEmiEcran.oublis==1:"EMI classes untouched";
   System.out.println("PASS deconnexion");
  }
@@ -211,6 +214,64 @@ class LogoutWorldReferenceTests(unittest.TestCase):
             self.assertIn(
                 "PASS deconnexion", self.rejouer(dossier, "fr.assistantia.DeconnexionTest")
             )
+
+    def test_only_first_automatic_solo_survey_waits_for_loaded_chunks(self):
+        source = (JAVA / "PatternsMe.java").read_text(encoding="utf-8")
+        # Méthodes de production, horloge déterministe et compteur à la place du serveur intégré.
+        methods = source[
+            source.index("    public static void demander(") : source.index(
+                "    private static void lireEnSolo("
+            )
+        ]
+        fields = source[
+            source.index("    static final long PERIODE_MS") : source.index(
+                "    static final int PARTIES_MAX"
+            )
+        ]
+        with tempfile.TemporaryDirectory() as dossier:
+            harness = Path(dossier) / "PatternsMe.java"
+            harness.write_text(
+                """package fr.assistantia;
+public class PatternsMe {
+ static long clock=1_000_000L, premiereSolo, derniere;
+ static int numero, lectures;
+ static CompoundTag enAttente;
+ static String session="courante";
+ static String mondeCourant(){return "monde";}
+ static String sessionCourante(){return session;}
+ static String dimensionActuelle(Minecraft mc){return "dimension";}
+ static class MinecraftServer {}
+ static class Minecraft {
+  Object level=new Object(),player=new Object(),screen;
+  MinecraftServer serveur=new MinecraftServer();
+  MinecraftServer getSingleplayerServer(){return serveur;}
+ }
+ static class Pont {static boolean assistantActif(){return true;}}
+ static class CompoundTag {void putInt(String k,int n){} void putString(String k,String s){}}
+ static void lireEnSolo(Minecraft mc,MinecraftServer serveur,String dim){lectures++;}
+"""
+                + fields
+                + methods.replace("System.currentTimeMillis()", "clock")
+                + """
+ public static void main(String[] args) {
+  Minecraft mc=new Minecraft();
+  tick(mc);clock+=19_999;tick(mc);assert lectures==0;
+  clock++;tick(mc);assert lectures==1;
+  tick(mc);assert lectures==1;
+  oublierMonde();tick(mc);assert lectures==1;
+  demander(mc);assert lectures==2;demander(mc);assert lectures==2;
+  oublierMonde();mc.serveur=null;session="";
+  tick(mc);assert enAttente==null;
+  session="nouvelle";tick(mc);assert enAttente!=null;
+  oublierMonde();assert enAttente==null;
+  System.out.println("PASS cadence");
+ }
+}
+""",
+                encoding="utf-8",
+            )
+            compiler(dossier, {}, harness)
+            self.assertIn("PASS cadence", self.rejouer(dossier, "fr.assistantia.PatternsMe"))
 
     def test_vein_scanner_world_access_is_released_and_rebuilt_as_on_first_use(self):
         with tempfile.TemporaryDirectory() as dossier:

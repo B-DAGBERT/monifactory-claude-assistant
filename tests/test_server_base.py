@@ -79,7 +79,8 @@ class ServerBaseSurveyTests(unittest.TestCase):
         self.assertIn("assistant_ia_base", self.sent["canaux"])
         self.assertNotIn("assistant_ia_reseau", self.sent["canaux"])
         self.assertNotIn("assistant_ia_reseau", source)
-        self.assertRegex(source, r"(?m)^const VERSION_SERVEUR = 12$")
+        self.assertRegex(source, r"(?m)^const VERSION_SERVEUR = 15$")
+        self.assertEqual(self.frame["version_serveur"], 15)
         self.assertFalse((ROOT / "tests/js/serveur_reseau.js").exists())
 
     def test_packet_carries_the_survey_number_request_and_pages(self):
@@ -122,10 +123,13 @@ class ServerBaseSurveyTests(unittest.TestCase):
 
     def test_single_block_machine_reports_recipe_outputs_and_buffers(self):
         furnace = self.machines[(3, 64, 0)]
+        self.assertLessEqual(self.frame["debut"], furnace["sample_ms"])
+        self.assertLessEqual(furnace["sample_ms"], self.frame["t"])
         self.assertEqual(
             furnace,
             {
                 "p": [3, 64, 0],
+                "sample_ms": furnace["sample_ms"],
                 "b": "gtceu:lv_electric_furnace",
                 "t": 1,
                 "fa": "north",
@@ -144,7 +148,108 @@ class ServerBaseSurveyTests(unittest.TestCase):
                 "ci": 2,
                 "en": [1200, 16000, 32, 2, 0, 0],
                 "ei": [["gtceu:iron_dust", 3]],
+                "eo": [],
+                "fi": [],
+                "fo": [],
             },
+        )
+
+    def test_native_energy_faces_diode_and_authorized_cleanroom(self):
+        sent, survey = only_survey("energie")
+        self.assertEqual(sent["console"], [])
+        frame = survey["trame"]
+        machines = {tuple(m["p"]): m for m in frame["machines"]}
+        diode = machines[(4, 64, 1)]
+        self.assertEqual(diode["amps"], 2)
+        self.assertEqual((diode["in_faces"], diode["out_faces"]), (31, 32))
+        self.assertEqual((diode["in_per_sec"], diode["out_per_sec"]), (4096, 2048))
+        self.assertNotIn("amps", machines[(4, 64, 2)])
+        self.assertNotIn("in_per_sec", machines[(3, 64, 0)])
+        room = machines[(4, 64, 3)]["clean"]
+        self.assertEqual(
+            room,
+            {
+                "ready": False,
+                "amount": 94,
+                "tier": 3,
+                "progress": 20,
+                "duration": 80,
+                "receivers": [[3, 64, 0]],
+            },
+        )
+        self.assertEqual(machines[(4, 64, 4)]["maintenance"], 3)
+        hidden = machines[(8, 64, 12)]
+        self.assertTrue(hidden["parts_partial"])
+        self.assertTrue({"parts", "ev", "ot", "en"}.isdisjoint(hidden))
+        cable = next(row for row in frame["tuyaux"] if row[:3] == [8, 64, 14])
+        self.assertEqual(cable[4:9], [12, 8, 256, 1.25, 31.5])
+        self.assertLessEqual(frame["debut"], cable[9])
+        self.assertLessEqual(cable[9], frame["t"])
+
+    def test_multi_tick_survey_never_crosses_a_reconnection(self):
+        self.assertEqual(run("reconnexion")["envois"], [])
+
+    def test_native_reason_keys_survive_translation_and_omit_free_text(self):
+        _, survey = only_survey("diagnostics")
+        frame = survey["trame"]
+        rows = {tuple(m["p"]): m for m in frame["machines"]}
+        waiting = rows[(3, 64, 4)]
+        self.assertEqual(waiting["reason_key"], "gtceu.recipe_logic.insufficient_out")
+        self.assertEqual(waiting["reason_capability"], "recipe.capability.eu.name")
+        self.assertEqual(waiting["r"], "Übersetzung")
+        self.assertEqual(
+            rows[(3, 64, 0)]["idle_reasons"],
+            [
+                {
+                    "reason_key": "gtceu.recipe_logic.insufficient_in",
+                    "reason_capability": "recipe.capability.fluid.name",
+                }
+            ],
+        )
+        self.assertNotIn("reason_key", rows[(85, 64, 5)])
+        self.assertNotIn("idle_reasons", waiting)
+        self.assertNotIn("texte arbitraire", survey["json"])
+
+    def test_rhino_ingredient_fallback_and_partial_cycles(self):
+        sent, survey = only_survey("diagnostics")
+        self.assertEqual(sent["console"], [])
+        rows = {tuple(m["p"]): m for m in survey["trame"]["machines"]}
+        rc = rows[(3, 64, 4)]["rc"]
+        self.assertEqual(rc["ii"], [["minecraft:iron_ore", 4], ["minecraft:gold_ore", 2]])
+        self.assertEqual(rc["if"], [["minecraft:water", 120]])
+        self.assertEqual(
+            rc["conditions"],
+            [{"key": "gtceu.recipe.condition.cleanroom", "reverse": False, "or": True}],
+        )
+        self.assertEqual(rc["temperature"], 1700)
+        self.assertTrue(rc["partial"])
+        self.assertNotIn("oi", rc)
+        self.assertEqual(len(rows[(3, 64, 0)]["rc"]["oi"]), 32)
+        self.assertTrue(rows[(3, 64, 0)]["rc"]["partial"])
+        self.assertNotIn("partial", self.machines[(3, 64, 0)]["rc"])
+
+    def test_survey_errors_do_not_leak_into_the_next_frame(self):
+        first, second = [x["trame"] for x in run("erreurs")["releves"].values()]
+        self.assertEqual(second["erreurs"], [])
+        self.assertEqual(first["erreurs"], ["face de machine"])
+
+    def test_remote_proxies_are_not_local_stores(self):
+        _, survey = only_survey("diagnostics")
+        self.assertEqual(survey["trame"]["types_autres"], self.frame["types_autres"])
+
+    def test_simple_filters_read_a_copy_without_item_nbt(self):
+        _, survey = only_survey("energie")
+        covers = {tuple(c["p"]): c["cv"][0] for c in survey["trame"]["covers_tuyaux"]}
+        pump = covers[(10, 64, 12)]
+        self.assertEqual(pump["filter_mode"], "FILTER_INSERT")
+        self.assertEqual(pump["allow_flow"], "DISABLED")
+        self.assertEqual(
+            pump["rule"],
+            {"kind": "fluid", "ids": ["minecraft:water"], "blacklist": True, "ignore_nbt": False},
+        )
+        self.assertEqual(
+            covers[(1, 64, 0)]["rule"],
+            {"kind": "item", "ids": ["minecraft:diamond"], "blacklist": False, "ignore_nbt": True},
         )
 
     def test_generator_recipe_and_fluid_buffers(self):
@@ -360,7 +465,7 @@ class ServerBasePagingTests(unittest.TestCase):
         self.assertEqual({e["pages"] for e in sent["envois"]}, {4})
         self.assertEqual({e["releve"] for e in sent["envois"]}, {1})
         self.assertEqual({e["demande"] for e in sent["envois"]}, {7})
-        self.assertEqual([e["n"] for e in sent["envois"]], [3, 3, 3, 1])
+        self.assertEqual([e["n"] for e in sent["envois"]], [3, 3, 3, 2])
         ticks = [e["tick"] for e in sent["envois"]]
         self.assertEqual(ticks, list(range(ticks[0], ticks[0] + 4)))
         for packet in sent["envois"]:
@@ -388,7 +493,7 @@ class ServerBasePagingTests(unittest.TestCase):
         frame = survey["trame"]
         self.assertTrue(frame["tronque"])
         self.assertEqual(survey["pages"], 8)
-        self.assertLessEqual(len(survey["json"]), 150 * 3 * 8)
+        self.assertLessEqual(len(survey["json"]), 175 * 3 * 8)
         self.assertEqual(len(frame["machines"]), 9)
         for machine in frame["machines"]:
             self.assertFalse(STATE_KEYS & set(machine), machine["b"])

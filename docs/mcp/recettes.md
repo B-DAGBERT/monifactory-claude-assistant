@@ -1,0 +1,247 @@
+# Recettes, patterns AE2 et production
+
+Ces outils lisent les relevés déjà publiés par le jeu. Ils ne demandent aucune
+capture, n’attestent aucun retrait et ne modifient ni la sélection EMI ni les
+autocrafts. Le catalogue local peut servir hors connexion. Les stocks, les
+machines et les patterns nécessitent une portée reconnue par le lecteur MCP.
+
+## Trouver une recette
+
+Passer les arguments suivants à `recipes` pour rechercher un nom anglais,
+vérifier le contenu visible d’un tag ou comparer les voies pour 1 000 objets.
+
+```json
+{ "item": "Exquisite Diamond" }
+```
+
+```json
+{ "item": "#gtceu:circuits/hv" }
+```
+
+```json
+{ "item": "ae2:cell_component_16k", "quantity": 1000, "sort": "time", "detail": "detailed" }
+```
+
+`item` accepte aussi un ID de recette. Chaque résultat donne la catégorie, le
+tier nominal, les ticks, la puissance de recette, les entrées, les sorties et les
+postes observés. `quantity` est une cible finale. Si des unités sont déjà visibles
+dans le stock indicatif, seules les autres restent à fabriquer. `unconfirmed`
+indique la part des besoins que le relevé ne couvre pas. Aucun manque physique
+n’est déduit d’un conteneur inconnu.
+
+| `sort`     | Priorité                                                                     |
+| ---------- | ---------------------------------------------------------------------------- |
+| `stock`    | Sortie garantie, couverture des besoins et compatibilité des postes          |
+| `time`     | Durée nominale du lot, si connue                                             |
+| `energy`   | EU du lot, si connus                                                         |
+| `cost`     | Sortie garantie puis nombre d’objets consommés, puis mB identifiés           |
+| `machines` | Poste compatible, puis conditions inconnues, bloquantes ou poste à confirmer |
+| `yield`    | Quantité moyenne produite par opération                                      |
+
+Le coût ne pondère ni la rareté ni la valeur des objets. Les temps utilisent
+20 ticks par seconde, avant overclock. Les pourcentages de l’ancien export EMI
+sont arrondis. Une sortie à 5 % donne en moyenne 0,05 unité par opération pour
+une pile de taille 1. Elle ne contribue jamais à la quantité garantie, même si
+un affichage arrondi indique 100 %. Pour une cible uniquement probabiliste,
+`batches` est inconnu et les besoins décrivent un lot.
+
+## Comparer les routes en V2
+
+`readiness_counts` dénombre les résultats analysés avant pagination. Chaque
+`readiness` qualifie une route pour **la quantité demandée**.
+
+| Valeur                | Sens                                                                                                                                          |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `covered_target`      | Le stock indicatif couvre déjà la cible.                                                                                                      |
+| `probabilistic`       | Aucune quantité garantie par lot.                                                                                                             |
+| `machine_unconfirmed` | La couverture ne confirme aucun poste du type demandé.                                                                                        |
+| `conditions`          | Une condition du meilleur poste reste à confirmer ou bloque cette recette.                                                                    |
+| `missing_inputs`      | Le relevé ne couvre pas toutes les entrées.                                                                                                   |
+| `candidate`           | Entrées couvertes par ID et aucune incompatibilité détectée. Confirmer le transfert, les variantes, les conditions natives et l’alimentation. |
+
+Une entrée précise indique `stock_seen` avant affectation, `covered` pour sa
+part du lot et `unconfirmed` pour le solde. Une entrée par tag liste des
+alternatives. Une même quantité ne couvre pas deux entrées concurrentes.
+Les outils et catalyseurs réutilisables sont requis une fois. Le réglage du
+circuit relève de la machine quand EMI donne sa configuration. Le tri par
+stock place les recyclages sans poste confirmé ou bloqués après les voies
+de fabrication ordinaires. Pour privilégier les équipements, utiliser
+`sort=machines`.
+
+`best_machine` donne un poste du type compatible, ses coordonnées, son tier,
+ses obstacles constatés dans `blockers` et les vérifications manquantes dans
+`unknown`. Comparer ces informations à `missing_inputs` même si le premier
+obstacle concerne une machine. Une structure non formée ou un tier
+insuffisant sort du décompte `machines_seen`. Une désactivation, un mode
+incompatible et un circuit incorrect restent visibles sur le poste.
+
+Pour une Electric Blast Furnace, le calcul réutilise la règle de température
+des [multiblocs](energie.md) avec le voltage de recette du contrôleur.
+Une bobine à 2 800 K et un tier de recette EV donnent par exemple un
+`max_recipe_kelvin` estimé de 3 000 K. L’overclock seul ne suffit pas.
+La Cleanroom peut renseigner `room` sur un poste si la salle est formée et
+le receveur explicitement listé dans la trame. Une contradiction entre le
+pourcentage et le drapeau natif, ou plusieurs salles revendiquant ce même
+poste, rendent cette condition inconnue.
+
+Les [règles de stock](../fonctionnalites/stock-local.md#diagnostic-mcp)
+s’appliquent également à `production`. Vérifier ces comparaisons avec
+`python -m unittest -v tests.test_mcp_stock_v2 tests.test_mcp_recipes`.
+
+## Diagnostiquer une machine IDLE ou un pattern
+
+Pour le bloc visé et le groupe qui l’entoure, utiliser `machines`.
+
+```json
+{ "mode": "group", "item": "ae2:cell_component_16k", "radius": 8 }
+```
+
+Sans produit précisé, une machine IDLE est rapprochée des recettes utilisant les
+entrées visibles. Sans entrée visible ni produit, aucun candidat n’est imposé.
+Chaque ligne distingue les quantités trouvées, les variantes EMI, le type de
+machine, le tier et les conditions connues. Une condition Cleanroom requise
+n’indique pas à elle seule une Cleanroom défaillante.
+
+Utiliser ensuite `patterns` pour rechercher les fournisseurs et les dépendances
+du produit. Sans filtre, les types de machines suspects viennent en premier.
+
+```json
+{ "item": "ae2:cell_component_16k", "detail": "detailed" }
+```
+
+Le contrôle utilise `PatternCheck` et compare les entrées et les sorties
+observées avec les recettes candidates, indépendamment de la machine associée.
+`machine_mismatch` signale une incompatibilité avec l’icône du groupe du
+Pattern Provider. Vérifier la connexion physique à sa position avant toute
+intervention. Plusieurs patterns du même produit peuvent être volontaires.
+Les graphes de dépendances restent séparés par réseau, à huit niveaux et
+80 relations au maximum. Une boucle possible peut avoir une alternative.
+Les stocks de substitution ne sont pas cumulés entre réseaux.
+
+`crafting_cpus` indique les CPU accessibles et, si disponibles, les quantités
+et la progression de leurs jobs. En présence du filtre, seuls les jobs de ce
+produit sont listés. La liste présente au maximum 16 CPU, ceux qui travaillent
+en premier. `cpus_partial` signale une collecte incomplète ou indisponible.
+Un ancien relevé sans CPU donne `cpus_seen: null`. Les échantillons incohérents
+avec la période de capture sont écartés. Un seul relevé ne permet pas de dater
+un blocage. Les files d’attente internes et les livraisons restent inconnues.
+
+### Cas B reproduit sur données synthétiques
+
+Trois EV Circuit Assemblers reçoivent chacun deux 4k ME Storage Components,
+deux Glass, un Engineering Processor, un `gtceu:micro_processor_assembly` et
+144 mB de Polyethylene. Les IDs et quantités correspondent à la recette
+`kubejs:assembler/ae2/16k_storage_assembler`. Le microprocesseur figure dans
+`#gtceu:circuits/hv`. La recette demande un Assembler classique et une
+Cleanroom, avec 200 ticks à 240 EU/t. Augmenter l’alimentation ne rendrait pas
+le Circuit Assembler compatible. Seul un relevé AE2 peut associer le problème
+à un fournisseur particulier.
+
+## Examiner une chaîne
+
+```json
+{ "item": "gtceu:exquisite_diamond_gem", "quantity": 624, "detail": "normal" }
+```
+
+`production` réutilise le choix des branches de `CraftTree` et le calcul des
+allocations de `production.planner.plan`. Les observations distinguent le plan
+conditionnel (`conditional_plan`), la cible déjà vue (`stock_seen`) et les derniers
+cycles des machines (`last_machine_recipe`). Le champ `material_plan` décrit
+uniquement la résolution des quantités sous ces hypothèses. Le plan ne remplace
+pas un calcul Production attesté par le client. Les stocks sont des indices par
+ID. Les masques, la fraîcheur et les recouvrements ME sont contrôlés en amont.
+
+La projection utilise au plus 40 recettes candidates par produit, 600 produits
+dans l’estimation des coûts, 64 étapes et dix niveaux. Les cycles non résolus,
+les branches sans membres de tag et les produits uniquement probabilistes
+restent à vérifier. `chain_truncated`, `excluded`, `issues` et `unconfirmed`
+rendent ces limites visibles. Une recette ancienne avec des variantes NBT ou
+des conditions manquantes ne démontre jamais la faisabilité native.
+
+Pour un dernier cycle GT, la durée et les sorties du relevé comprennent déjà
+les parallèles et les overclocks. Un cycle IDLE n’atteste aucun débit actuel.
+Les postes compatibles et leurs catalyseurs visibles sont indiqués séparément.
+La charge dominante regroupe les étapes partageant les mêmes postes. Le gain
+d’un poste supplémentaire est théorique et local, sous alimentation constante.
+Il ne s’agit pas d’une mesure de cadence soutenue.
+
+### Cas E reproduit sur données synthétiques
+
+Avec 3 328 Diamond Dust et 832 Industrial TNT, 832 opérations d’Implosion
+Compressor donnent 2 496 Diamonds. Deux passages au Laser Engraver donnent
+1 248 Flawless Diamonds puis 624 Exquisite Diamonds, sous réserve d’une
+lentille blanche compatible et des autres conditions. Un seul exemplaire de la
+lentille suffit pour des étapes successives sur le même poste. Un Sifter peut
+également fournir des Exquisite Diamonds par tirage. `conditional_yields` décrit
+les rendements de branches isolées, toutes les autres entrées supposées
+fournies. Ne pas additionner ces résultats.
+
+## Sources et vérification
+
+Le serveur étend `game.recipes.RecipeIndex` sans publier de copie texte.
+Il vérifie le groupe actif, les générations et les effectifs du manifeste
+`recettes_info.json`. Les parties actives et `machines_recettes.txt` sont
+surveillées. Une modification invalide l’index. Un fichier lié ou anormalement
+volumineux est refusé. Les détails GT peuvent ajouter catalyseurs, conditions,
+fluides, circuit, température et ampérage. La capture n’expose aucun texte NBT,
+nom personnalisé de fournisseur ou commande du jeu.
+
+Sur les anciens exports sans détails, deux règles sont conditionnées à la fois
+par la signature de recette et par l’empreinte SHA-256 exacte du fichier du
+pack. Les Storage Assemblers utilisent la condition du script KubeJS
+`server_scripts/mods/AE2.js`. Les gravures de gemmes utilisent la lentille
+`#forge:lenses/white` de `MaterialRecipeHandler` dans GTCEu 7.5.3. Ce sont des
+indices locaux signalés par `inferred_from`. Un pack distant peut avoir été
+modifié. Si l’empreinte diffère, ces compléments sont désactivés.
+
+Exécuter les contrôles ciblés depuis la racine du dépôt.
+
+```sh
+python -m unittest tests.test_mcp_recipes
+```
+
+Voir aussi [EMI](../fonctionnalites/emi.md),
+[Production](../fonctionnalites/production-projets.md) et
+[Réseau ME](../fonctionnalites/reseau-me.md).
+
+## Mesures des lots 3, 5 et 8
+
+Mesures locales sur Mac, sous charge, avant pagination, validation du protocole
+et sérialisation MCP. L’essai a rejoué 502 machines et 814 patterns en mémoire
+avec 3 328 Diamond Dust synthétiques et une cible de 1 000 objets. Ces chiffres
+ne décrivent pas une partie en direct. Le catalogue EMI local comportait
+134 540 lignes dans neuf parties, sans complément natif. Le test de diagnostic
+B utilisait le contenu synthétique d’une machine sans préciser le produit.
+
+| Opération                                                    | Répétitions | p50 en ms | p95 en ms |
+| ------------------------------------------------------------ | ----------: | --------: | --------: |
+| Construction de l’index historique, sans écriture de fichier |          10 |    854,93 |  2 014,57 |
+| Construction de l’index MCP, y compris les entrées inversées |          10 |  1 479,64 |  4 792,82 |
+| Recettes du 16k ME Storage Component                         |          20 |      5,25 |     23,14 |
+| Diagnostic de la machine du cas B                            |          20 |     10,19 |     32,67 |
+| Patterns du 16k ME Storage Component                         |          20 |     20,20 |     56,02 |
+| Contrôle des 814 patterns                                    |          20 |    119,41 |    293,13 |
+| Plan Exquisite Diamond                                       |          20 |     96,39 |    245,12 |
+| Plan 16k ME Storage Component                                |          20 |     88,74 |    168,12 |
+| Plan Titanium Ingot                                          |          20 |    101,95 |    548,36 |
+
+Chaque construction a utilisé un index neuf sans purge du cache disque du
+système. Les autres lignes ont réutilisé l’index après un premier appel
+d’échauffement avec contrôle de révision à chaque appel. Les plans sont
+partiels, celui du 16k a atteint la limite de 64 étapes. La construction initiale
+est plus lente que la lecture historique. Les résultats à chaud ne comprennent
+pas ce délai.
+
+## Chaîne installée et diagnostics IV en V2
+
+`installed_line` décrit les postes en marche pour la cible, même si les réserves couvrent la demande du plan. `audit` détaillé recherche plusieurs chaînes. Les quantités natives complètes prennent la priorité. Un complément EMI exige l’identifiant exact, des données concordantes et une multiplicité compatible. Les marqueurs de dimension des Gas Collectors ne sont jamais traités comme des ingrédients à fournir. La projection ne fabrique pas d’air dans une dimension non vérifiée.
+
+Les postes de même recette et durée s’additionnent. Chaque débit se convertit en unités finales par minute à 20 TPS. Le minimum des étapes et des fournisseurs identifiés fixe le plafond conditionnel. `extra_station_gain_per_min` teste le gain isolé. L’égalité de plusieurs goulots explique un gain nul. La présence d’un fournisseur ne prouve aucun transfert.
+
+Pour le démarrage IV, l’audit privilégie le Mixer puis le refroidissement du lingot chaud quand les récupérations et remises en forme ne sont pas alimentées. Une alternative déjà couverte garde sa priorité. Les circuits sont des alternatives du tag. Le choix n’effectue aucune réservation entre étapes. Rejouer `tests.test_mcp_v2.InstalledLines` et `tests.test_mcp_v2.Diagnosis`.
+
+## Recyclage et disponibilité des postes
+
+Dans GTCEu 7.5.3, `RecyclingRecipes` utilise le type de machine ordinaire et une catégorie EMI distincte pour Macerator, Extractor et Arc Furnace. La compatibilité avec un type natif différent de la catégorie exige à la fois la catégorie connue, le préfixe de recette du bon type, un bloc listé dans le catalogue et le mode natif correspondant. Un mode actif différent reste un obstacle. Une simple terminaison `_recycling` ne suffit pas.
+
+Pour une poussière, le tri par stock préfère, à couverture et compatibilité égales, une forme simple du matériau à la destruction d’un autre objet. `recycling_input=material_form` signale cette correspondance. `review` exige d’examiner l’objet sacrifié. Le classement ne décide jamais de consommer un moule ou une pièce. La projection Production continue d’écarter le recyclage automatique. À obstacles et conditions inconnues égaux, un poste IDLE ou déjà sur la recette demandée est préféré à un poste occupé par une autre recette. Voir `tests.test_mcp_stock_v2.InstalledRoutes`.

@@ -32,10 +32,15 @@ _SESSION = re.compile(r"[0-9a-f]{32}")
 _LIVE_FOR = {"etat.json": 5000, "inventaire_joueur.json": 2500, "monde.json": 15000}
 _HISTORIES = {"stockage.json", "monde_memoire.json", "filons_mod.json"}
 _WOODS = "oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|crimson|warped|framed"
+# Rubber Drawers et Thermal Drawers utilisent le namespace Functional Storage.
+# Une capacité d'inventaire seule peut être un proxy de plusieurs conteneurs.
+_DRAWER_WOODS = _WOODS + "|rubber|treated|rubberwood"
+_TIER = r"(?:(?:copper|iron|gold|diamond|netherite)_)?"
 _PHYSICAL_STORAGE = re.compile(
     r"minecraft:(?:chest|trapped_chest|barrel|(?:(?:white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|cyan|purple|blue|brown|green|red|black)_)?shulker_box)"
-    r"|sophisticatedstorage:(?:(?:copper|iron|gold|diamond|netherite)_)?(?:chest|barrel|limited_[1-4]_barrel)"
-    rf"|functionalstorage:(?:(?:{_WOODS})_[124]|(?:framed_)?(?:simple_)?compacting_drawer|compacting_framed_drawer)"
+    rf"|sophisticatedstorage:(?:{_TIER}(?:chest|barrel|shulker_box|limited_[1-4]_barrel)|limited_{_TIER}barrel_[1-4])"
+    rf"|sophisticatedbackpacks:{_TIER}backpack"
+    rf"|functionalstorage:(?:(?:{_DRAWER_WOODS})_[124]|(?:framed_)?(?:simple_)?compacting_drawer|compacting_framed_drawer)"
     rf"|storagedrawers:(?:(?:{_WOODS})_(?:full|half)_drawers_[124]|comp_drawers_3)"
 )
 
@@ -205,8 +210,11 @@ class KnowledgeSnapshot:
         """No existing producer proves that every storage in a world has been observed."""
         return False
 
-    def availability_observations(self):
-        """The exact canonical sources counted by availability(), with inspectable proofs."""
+    def stock_observations(self):
+        """Current physical observations before choosing a coherent transfer revision.
+
+        Alternatives across inventory and server frames must never be added here.
+        """
         if self.scope is None:
             return ()
         result = []
@@ -216,6 +224,7 @@ class KnowledgeSnapshot:
                 observation.kind not in {"inventory", "storage"}
                 or "items" not in observation.value
                 or observation.value.get("identity_ambiguous") is True
+                or observation.value.get("ineligible")
             ):
                 continue
             if not any(
@@ -232,6 +241,11 @@ class KnowledgeSnapshot:
                 continue
             seen.add(key)
             result.append(observation)
+        return tuple(result)
+
+    def availability_observations(self):
+        """The exact canonical sources counted by availability(), with inspectable proofs."""
+        result = self.stock_observations()
         if not self.stock_frame_coherent:
             personal = [row for row in result if row.kind == "inventory"]
             if personal:
@@ -562,7 +576,11 @@ class _Builder:
             if normalized is None or normalized["cle"] in seen:
                 raise ValueError("Bloc serveur invalide ou répété.")
             seen.add(normalized["cle"])
-            if normalized["cle"] in hidden:
+            if hidden and (twin := chest_twin(normalized)):
+                other = "|".join(map(str, twin))
+                if normalized["cle"] in hidden or other in hidden:
+                    hidden.update((normalized["cle"], other))
+            if all_hidden or normalized["cle"] in hidden:
                 continue
             coords = tuple(normalized[key] for key in ("x", "y", "z"))
             value = {"block": normalized["bloc"]}
@@ -579,9 +597,21 @@ class _Builder:
                 if _PHYSICAL_STORAGE.fullmatch(normalized["bloc"])
                 else "block"
             )
+            if kind == "storage":
+                # Plusieurs formes d'un compactant partagent une réserve physique.
+                # Aucun ratio de conversion ni NBT ne figure dans cette trame.
+                name = normalized["bloc"]
+                if block.get("exclu"):
+                    value["ineligible"] = "excluded"
+                elif data.get("tronque") or block.get("items_partial"):
+                    value["ineligible"] = "partial"
+                elif len(value.get("items", {})) > 1 and (
+                    "compacting" in name or name == "storagedrawers:comp_drawers_3"
+                ):
+                    value["ineligible"] = "shared_forms"
             completeness = (
                 Completeness.COMPLETE
-                if kind == "storage" and "o" in block
+                if kind == "storage" and "o" in block and value.get("ineligible") != "partial"
                 else Completeness.PARTIAL
             )
             self.rows.append(
@@ -615,9 +645,9 @@ class _Builder:
                 "coverage",
                 "server",
                 {
-                    "complete_chunks": coverage,
+                    "complete_chunks": () if all_hidden or data.get("tronque") else coverage,
                     "zone": zone,
-                    "seen": tuple(sorted(seen - hidden)),
+                    "seen": () if all_hidden else tuple(sorted(seen - hidden)),
                     "hidden": tuple(sorted(hidden)),
                     "all_hidden": all_hidden,
                 },
@@ -951,10 +981,28 @@ def _deduplicate_storage(rows):
     # A chain/grid of identical neighboring chests has several possible pairings. The
     # legacy greedy grouping depends on scan order there, so V2 makes no stock allocation.
     located = {(chest["dimension"], chest["x"], chest["y"], chest["z"]): chest for chest in raw}
-    native = {here for here, chest in located.items() if chest_twin(chest) is not None}
-    native.update(
-        other for here in tuple(native) if (other := chest_twin(located[here])) in located
-    )
+    hints = {here: chest_twin(chest) for here, chest in located.items()}
+    native = {here for here in hints if hints[here] is not None}
+    claims = defaultdict(list)
+    ambiguous = set()
+    for here, other in hints.items():
+        if other not in located:
+            continue
+        native.add(other)
+        a = by_key[located[here]["key"]]
+        b = by_key[located[other]["key"]]
+        # Des moitiés contradictoires dans un même paquet ne constituent pas
+        # deux stocks indépendants, même si le second bloc se dit simple.
+        if a.evidence[0].freshness == Freshness.LIVE and _generation(a.evidence[0]) == _generation(
+            b.evidence[0]
+        ):
+            claims[other].append(here)
+            if hints[other] not in (None, here) or a.value["block"] != b.value["block"]:
+                ambiguous.update((here, other))
+    for other, owners in claims.items():
+        if len(owners) > 1:
+            ambiguous.add(other)
+            ambiguous.update(owners)
     neighbors = defaultdict(set)
     for here, chest in located.items():
         if here in native or chest["bloc"] not in SHARED_CHESTS:
@@ -970,7 +1018,6 @@ def _deduplicate_storage(rows):
                 and inventory_key(candidate) == inventory_key(chest)
             ):
                 neighbors[here].add(other)
-    ambiguous = set()
     pending = [here for here, adjacent in neighbors.items() if len(adjacent) > 1]
     while pending:
         here = pending.pop()
@@ -986,10 +1033,10 @@ def _deduplicate_storage(rows):
         row = by_key[located[here]["key"]]
         result.append(replace(row, value={**row.value, "identity_ambiguous": True}))
     for key, group in groups.items():
-        first = max(
-            group,
-            key=lambda row: row.evidence[0].observed_at_ms or row.evidence[0].received_at_ms or 0,
-        )
+        # Une horloge historique en avance ne remplace jamais le contenu
+        # d'une moitié actuelle, et sa preuve ne peut pas devenir LIVE.
+        group.sort(key=_priority, reverse=True)
+        first = group[0]
         if len(group) == 1:
             result.append(first)
             continue
@@ -999,6 +1046,15 @@ def _deduplicate_storage(rows):
             first.evidence[0], status=KnowledgeStatus.DERIVED, reference="grouped_containers:" + key
         )
         identity = hashlib.sha256("|".join(row.id for row in group).encode("ascii")).hexdigest()
+        flags = {row.value.get("ineligible") for row in group}
+        restriction = next((f for f in ("excluded", "partial") if f in flags), None)
+        if not restriction and any(
+            row.value["items"] != first.value["items"]
+            and _generation(row.evidence[0]) == _generation(first.evidence[0])
+            and first.evidence[0].freshness == Freshness.LIVE
+            for row in group
+        ):
+            restriction = "conflicting_halves"
         result.append(
             Observation(
                 identity,
@@ -1006,6 +1062,7 @@ def _deduplicate_storage(rows):
                 key,
                 {
                     **first.value,
+                    **({"ineligible": restriction} if restriction else {}),
                     "positions": tuple(row.position for row in group),
                     "shared_identity_inferred": True,
                 },

@@ -26,7 +26,8 @@ public abstract class OrigineMondeKubeJSMixin {
         if (("assistant_ia_monde".equals(channel)
                         || "assistant_ia_base".equals(channel)
                         || "assistant_ia_patterns".equals(channel))
-                && IdentiteMonde.isolation()
-                && !IdentiteMonde.annoterPaquet(contexte, data)) ci.cancel();
+                && !IdentiteMonde.annoterPaquet(contexte, data)
+                && (IdentiteMonde.isolation() || contexte instanceof IdentiteMonde.OrigineForge))
+            ci.cancel();
     }
 }

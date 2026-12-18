@@ -512,9 +512,7 @@ class CraftTree:
                 lines.append(f"{pad}- {item_id} x{need} : ressource naturelle (pompe, collecte)")
                 return
             have = self.owned.stock.get(item_id, 0)
-            label = (
-                f"{pad}- {item_id} x{need}{via}" + (" (outil, non consommé)" if tool else "")
-            )
+            label = f"{pad}- {item_id} x{need}{via}" + (" (outil, non consommé)" if tool else "")
             if have >= need:
                 lines.append(f"{label} : en stock ({have})")
                 return
@@ -636,9 +634,7 @@ class TreeResult:
                 )
             )
         if self.blockers:
-            parts.append(
-                "Blocages trouvés : " + " ; ".join(list(self.blockers.values())[:12])
-            )
+            parts.append("Blocages trouvés : " + " ; ".join(list(self.blockers.values())[:12]))
         else:
             parts.append("Blocages trouvés : aucun dans le catalogue (vérifie les stocks anciens).")
         text = "\n".join(parts)

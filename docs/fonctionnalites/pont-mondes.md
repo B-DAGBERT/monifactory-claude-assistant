@@ -3,7 +3,7 @@
 ## Points d’entrée
 
 - [Pont](../../mod/src/main/java/fr/assistantia/Pont.java), [Ecritures](../../mod/src/main/java/fr/assistantia/Ecritures.java) et [IdentiteMonde](../../mod/src/main/java/fr/assistantia/IdentiteMonde.java) portent les échanges Forge et leur contexte.
-- [Script client](../../jeu/assistant_ia.js) et [EchangesKubeJS](../../mod/src/main/java/fr/assistantia/EchangesKubeJS.java) exportent les observations. Le [script serveur](../../serveur/assistant_ia_serveur.js) est une source facultative. Depuis sa version 11, il relève à la demande les patterns AE2 des réseaux ME proches (canal `assistant_ia_patterns`, protégé comme `assistant_ia_monde` par l’identité Forge). Depuis sa version 12, il relève à la demande la base complète du joueur (canal `assistant_ia_base`, protégé de la même façon), qui remplace le relevé du réseau du bloc visé (`assistant_ia_reseau`, versions 6 à 11). Le script client 22 relaie ces deux canaux vers le mod, qui écrit `base.json` et `patterns_me.json`. [Base complète](discussion-ia.md#base-complète) · [Vérification des patterns](discussion-ia.md#vérification-des-patterns-ae2)
+- [Script client](../../jeu/assistant_ia.js) et [EchangesKubeJS](../../mod/src/main/java/fr/assistantia/EchangesKubeJS.java) exportent les observations. Le [script serveur](../../serveur/assistant_ia_serveur.js) est une source facultative. Depuis sa version 11, il relève à la demande les patterns AE2 des réseaux ME proches (canal `assistant_ia_patterns`, protégé comme `assistant_ia_monde` par l’identité Forge). Depuis sa version 12, il relève à la demande la base complète du joueur (canal `assistant_ia_base`, protégé de la même façon), qui remplace le relevé du réseau du bloc visé (`assistant_ia_reseau`, versions 6 à 11). Le script client 23 relaie ces deux canaux vers le mod, qui écrit `base.json` et `patterns_me.json`. [Base complète](discussion-ia.md#base-complète) · [Vérification des patterns](discussion-ia.md#vérification-des-patterns-ae2)
 - [Bridge](../../monifactory_assistant/game/bridge.py), [CommandQueue](../../monifactory_assistant/game/requests.py) et [WorldRouting](../../monifactory_assistant/game/world_scope.py) lisent, publient et valident les demandes.
 - [Deconnexion](../../mod/src/main/java/fr/assistantia/Deconnexion.java) oublie à la déconnexion les références à la partie quittée que certains parcours ne remplaçaient qu’à leur prochain usage.
 
@@ -35,3 +35,7 @@ python -m unittest tests.test_bridge_resilience tests.test_world_routing tests.t
 ```
 
 Rejouer une déconnexion et une reconnexion dans une copie pour vérifier le rejet d’un résultat ancien. [Contrat d’isolation](../isolation-mondes.md#identité-et-contexte)
+
+## Diagnostic MCP
+
+Le client 24 conserve le marquage de connexion du client 23 avec le JAR `shared.90` et déclare les versions chargées. Le script serveur 15 isole les erreurs par joueur et canal. Le MCP distingue les sources périmées, masquées et contradictoires. Rejouer aussi `tests.test_mcp_v2.Telemetry`. [Collecte et tests](../mcp/collecte.md) et [lecture des preuves](../../monifactory_assistant/mcp_server/snapshots.py). Tester aussi `tests.test_mcp_server.ScopeTests`.

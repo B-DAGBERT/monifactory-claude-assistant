@@ -160,6 +160,18 @@ public final class ReleveBase {
         derniere = maintenant;
     }
 
+    /** Visée de Minecraft pour etat.json. Un MISS ne déclenche aucun rayon supplémentaire. */
+    public static int[] viseeActuelle() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null
+                || mc.player == null
+                || mc.screen != null
+                || !(mc.hitResult instanceof BlockHitResult bloc)
+                || bloc.getType() != HitResult.Type.BLOCK) return null;
+        var pos = bloc.getBlockPos();
+        return new int[] {pos.getX(), pos.getY(), pos.getZ(), bloc.getDirection().ordinal()};
+    }
+
     /** Le bloc regardé : à portée de main, sinon jusqu'à 24 blocs dans la ligne de visée. */
     static BlockPos cible(Minecraft mc) {
         if (mc.hitResult instanceof BlockHitResult bloc && bloc.getType() == HitResult.Type.BLOCK) {
@@ -324,6 +336,9 @@ public final class ReleveBase {
             trame.add("cible", position);
         }
         trame.addProperty("recu", System.currentTimeMillis());
+        trame.remove("monde_actif");
+        trame.remove("session_monde");
+        trame.remove("dimension_monde");
         if (!t.monde.isEmpty()) {
             trame.addProperty("monde_actif", t.monde);
             trame.addProperty("session_monde", t.session);
@@ -333,11 +348,11 @@ public final class ReleveBase {
     }
 
     private static String mondeCourant() {
-        return IdentiteMonde.isolation() ? IdentiteMonde.monde() : "";
+        return IdentiteMonde.monde();
     }
 
     private static String sessionCourante() {
-        return IdentiteMonde.isolation() ? IdentiteMonde.session() : "";
+        return IdentiteMonde.session();
     }
 
     private static String dimensionActuelle(Minecraft mc) {

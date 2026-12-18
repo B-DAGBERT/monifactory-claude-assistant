@@ -16,7 +16,7 @@
 // - pas de const dans un bloc d'une fonction qui contient une fermeture ou un try/catch : let ;
 // - les méthodes d'une chaîne Java masquent celles de JavaScript : str() la convertit.
 
-const VERSION_SERVEUR = 12
+const VERSION_SERVEUR = 15
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -26,23 +26,36 @@ const CASES_MAX = 200             // cases lues au plus par inventaire
 const IGNORES = /pipe|cable|wire(?!mill(?:_|$))|conduit|(?:^|[:_])frame(?:_|$)|_sign|banner|bed$|skull|head$/
 
 // Ces capacités exposent un stock personnel ou le stock d'autres blocs à distance.
-const STOCKS_LIES = /^(?:lootr:|enderchests:|minecraft:ender_chest$|sophisticatedstorage:(?:controller$|.*storage_connector$)|functionalstorage:(?:framed_)?(?:storage_controller|controller_extension)$)/
+const STOCKS_LIES = /^(?:lootr:|enderchests:|minecraft:ender_chest$|sophisticatedstorage:(?:controller|.*storage_connector|storage_(?:io|input|output|link))$|functionalstorage:(?:framed_)?(?:storage_controller|controller_extension|ender_drawer)$)/
 const COFFRES_DOUBLES = /^(?:minecraft:(?:trapped_)?chest|sophisticatedstorage:(?:.*_)?chest)$/
 const ArrayList = Java.loadClass('java.util.ArrayList')
 let ticksServeur = 0
 let prochainEnvoi = 0
 const presents = Object.create(null) // nom du joueur -> dernier signal et échéance de scan
-const erreursServeur = []
+let erreursServeur = []
+const erreursJournal = []
 let ftbChunks = null
 let proprietaireGregTech = null
 
-function noterErreurServeur(ou, e) {
-  const msg = (ou + ' : ' + e).slice(0, 256)
-  if (erreursServeur.indexOf(msg) < 0) {
-    erreursServeur.push(msg)
+function noterErreurServeur(etape, e, detail) {
+  // Les exceptions Java restent dans le journal de l'administrateur. Une trame ne publie
+  // que l'étape en cause, jamais l'exception, l'objet, sa position ou l'erreur d'un autre joueur.
+  if (erreursServeur.indexOf(etape) < 0) {
+    erreursServeur.push(etape)
     if (erreursServeur.length > 8) erreursServeur.shift()
-    console.error('Assistant IA serveur, ' + msg)
   }
+  if (erreursJournal.indexOf(etape) < 0) {
+    erreursJournal.push(etape)
+    if (erreursJournal.length > 32) erreursJournal.shift()
+    console.error('Assistant IA serveur, ' + (etape + (detail ? ' ' + detail : '') + ' : ' + e).slice(0, 256))
+  }
+}
+
+// Le scan, la base et ME s'entrelacent sur le fil serveur. Chaque tâche garde sa propre liste.
+function releveServeur(travail, nom, tache) {
+  const precedentes = erreursServeur
+  erreursServeur = travail == null ? [] : travail.erreurs
+  try { essayerServeur(nom, tache) } finally { erreursServeur = precedentes }
 }
 
 function essayerServeur(nom, tache) {
@@ -269,6 +282,68 @@ function quantite(reservoir) {
   return [Number(reservoir.getFluidInTank(0).getAmount()), Number(reservoir.getTankCapacity(0))]
 }
 
+// Les raisons translatables GT portent la capacité dans un composant frère. Le texte localisé
+// seul ne permet pas de trancher entre manque d'alimentation et attente d'une sortie libre.
+function cleTraduction(composant) {
+  if (composant == null) return ''
+  let contenu = typeof composant.getContents == 'function' ? composant.getContents()
+    : typeof composant.m_214077_ == 'function' ? composant.m_214077_() : composant.contents
+  if (contenu == null) return ''
+  return str(typeof contenu.getKey == 'function' ? contenu.getKey()
+    : typeof contenu.m_237508_ == 'function' ? contenu.m_237508_() : null)
+}
+
+function motifNatif(raison, m) {
+  try {
+    let cle = cleTraduction(raison)
+    if (!/^gtceu\.[a-z0-9._-]{1,112}$/.test(cle)) return
+    m.reason_key = cle
+    let freres = typeof raison.getSiblings == 'function' ? raison.getSiblings()
+      : typeof raison.m_7532_ == 'function' ? raison.m_7532_() : raison.siblings
+    if (freres == null || typeof freres.size == 'function' && Number(freres.size()) > 8) return
+    let elements = liste(freres)
+    for (let i = 0; i < elements.length; i++) {
+      let cap = cleTraduction(elements[i])
+      if (!/^recipe\.capability\.[a-z0-9_]{1,48}\.name$/.test(cap)) continue
+      if (m.reason_capability != null && m.reason_capability !== cap) {
+        delete m.reason_capability
+        return
+      }
+      m.reason_capability = cap
+    }
+  } catch (e) { /* API facultative, la chaîne native reste disponible. */ }
+}
+
+function motifsMachine(logique, m, limite) {
+  const raison = logique.getWaitingReason()
+  if (raison != null) {
+    let texte = str(raison.getString()).slice(0, limite)
+    if (texte !== '') m.r = texte
+    if (m.s === 'WAITING') motifNatif(raison, m)
+  }
+  if (m.s !== 'IDLE' || typeof logique.getFailureReasons != 'function') return
+  let echecs = logique.getFailureReasons()
+  if (echecs == null) return
+  // Les échecs de recettes candidates ne sont ni une demande de travail ni une recette active.
+  if (typeof echecs.size == 'function' && Number(echecs.size()) > 64) {
+    m.idle_partial = true
+    return
+  }
+  let lignes = liste(echecs)
+  let motifs = []
+  for (let i = 0; i < lignes.length; i++) {
+    if (motifs.length >= 6) {
+      m.idle_partial = true
+      break
+    }
+    let raisonCourte = {}
+    motifNatif(lignes[i], raisonCourte)
+    if (raisonCourte.reason_key) motifs.push(raisonCourte)
+    else m.idle_partial = true
+  }
+  if (motifs.length) m.idle_reasons = motifs
+}
+
 // État d'une machine GregTech : recette en cours, attente (et pourquoi), boiler, multibloc formé
 function etatMachine(mm) {
   const m = {}
@@ -277,8 +352,7 @@ function etatMachine(mm) {
     m.s = str(rl.getStatus())
     m.pr = Number(rl.getProgress())
     m.du = Number(rl.getDuration())
-    let raison = rl.getWaitingReason()
-    if (raison != null) m.r = str(raison.getString()).slice(0, 256)
+    essayerServeur('motifs de machine', function () { motifsMachine(rl, m, 256) })
   }
   if (typeof mm.isFormed == 'function') m.f = mm.isFormed() == true
   if (mm.waterTank != null && typeof mm.getCurrentTemperature == 'function') {
@@ -501,7 +575,7 @@ function decrireBloc(level, pos, couverture, autorise, joueur, visuels) {
     if (entite != null) mm = entite.metaMachine
   } catch (e) {
     masquerBloc(pos, couverture, null)
-    noterErreurServeur('identité GregTech ' + id, e)
+    noterErreurServeur('identité GregTech', e, id)
     return null
   }
   if (mm != null) {
@@ -512,17 +586,17 @@ function decrireBloc(level, pos, couverture, autorise, joueur, visuels) {
     }
     try { info.m = etatMachine(mm) } catch (e) {
       couverture.complet = false
-      noterErreurServeur('machine ' + id, e)
+      noterErreurServeur('machine', e, id)
     }
   }
   if (visuels != null) try { visuelsBloc(visuels, bloc, info, mm, autorise, joueur) }
-  catch (e) { noterErreurServeur('indicateurs ' + id, e) }
+  catch (e) { noterErreurServeur('indicateurs', e, id) }
   try {
     let objets = lireInventaireBloc(bloc, couverture)
     if (objets != null) info.o = objets // Un inventaire vide est une observation positive.
   } catch (e) {
     couverture.complet = false
-    noterErreurServeur('inventaire ' + id, e)
+    noterErreurServeur('inventaire', e, id)
   }
   if (info.m == null && info.o == null) return null
   return info
@@ -668,7 +742,7 @@ ServerEvents.tick(function (event) {
   }
   if (suivant == null) return
 
-  essayerServeur('scan', function () {
+  releveServeur(null, 'scan', function () {
     const joueurs = liste(event.server.players)
     const joueur = joueurs.find(p => str(p.getName().getString()) === suivant)
     if (joueur == null) {
@@ -714,7 +788,9 @@ const FACES = ['down', 'up', 'north', 'south', 'west', 'east']
 // Blocs d'AE2 et de ses addons. Un câble AE2 sans part n'est pas envoyé.
 const ESPACES_AE2 = /^(?:ae2[a-z0-9_]*|expatternprovider|megacells|merequester|mae2|fulleng|appflux|advanced_ae):/
 // Clés d'état d'une machine, retirées d'abord quand le relevé dépasse les pages permises.
-const CLES_ETAT = ['ei', 'eo', 'fi', 'fo', 'o', 'fl', 'en', 'pr', 'du', 'r']
+const CLES_ETAT = ['ei', 'eo', 'fi', 'fo', 'o', 'fl', 'en', 'pr', 'du', 'r',
+  'reason_key', 'reason_capability', 'idle_reasons', 'idle_partial',
+  'in_per_sec', 'out_per_sec', 'bank', 'clean', 'maintenance']
 let directionsJava = null
 let CapacitesForge = null
 let registreFluides = null
@@ -776,6 +852,28 @@ function proprietesTuyau(entite) {
   return { k: 'x' }
 }
 
+// Lire une copie du filtre. getFilter() sur la cover elle-même peut déclencher son chargement
+// et ses callbacks. Ne jamais rendre le NBT ou interpréter une expression de filtre.
+function regleSimple(c, pile) {
+  if (pile == null || pile.isEmpty() || typeof pile.copy != 'function') return
+  const id = str(pile.id)
+  let filtre, fluide = id === 'gtceu:fluid_filter'
+  if (fluide) filtre = classesDeBase().filtreFluide.loadFilter(pile.copy())
+  else if (id === 'gtceu:item_filter') filtre = classesDeBase().filtreObjet.loadFilter(pile.copy())
+  else return
+  if (filtre == null || typeof filtre.getMatches != 'function') return
+  const exemples = filtre.getMatches()
+  if (exemples == null || exemples.length > 64) return
+  const ids = []
+  for (let i = 0; i < exemples.length; i++) {
+    let objet = exemples[i]
+    if (objet == null || objet.isEmpty()) continue
+    ids.push(fluide ? idFluide(objet) : str(objet.id))
+  }
+  c.rule = { kind: fluide ? 'fluid' : 'item', ids: ids,
+    blacklist: filtre.isBlackList() == true, ignore_nbt: filtre.isIgnoreNbt() == true }
+}
+
 // Covers posées : objet, sens, débit réglé (conveyor : objets/s ; pump : mB/s), modes et filtre
 function lireCovers(conteneur, dirs) {
   if (conteneur == null || typeof conteneur.getCoverAtSide != 'function') return null
@@ -796,11 +894,19 @@ function lireCovers(conteneur, dirs) {
     if (typeof cover.getBucketMode == 'function') c.unite = str(cover.getBucketMode())
     if (typeof cover.getManualIOMode == 'function') c.man = str(cover.getManualIOMode())
     if (typeof cover.isWorkingEnabled == 'function') c.on = cover.isWorkingEnabled() == true
-    if (typeof cover.getFilterHandler == 'function') {
+    if (typeof cover.getFilterMode == 'function') {
+      c.filter_mode = str(cover.getFilterMode())
+      if (typeof cover.getAllowFlow == 'function') c.allow_flow = str(cover.getAllowFlow())
+      c.filtre = c.i || '?'
+      try { regleSimple(c, cover.getAttachItem()) } catch (e) { /* Règle inconnue. */ }
+    } else if (typeof cover.getFilterHandler == 'function') {
       try {
         let filtre = cover.getFilterHandler().getFilterItem()
-        if (filtre != null && !filtre.isEmpty()) c.filtre = str(filtre.id)
-      } catch (e) { /* Pas de filtre lisible. */ }
+        if (filtre != null && !filtre.isEmpty()) {
+          c.filtre = str(filtre.id)
+          regleSimple(c, filtre)
+        }
+      } catch (e) { if (!c.filtre) c.filtre = '?' }
     }
     out.push(c)
   }
@@ -868,18 +974,23 @@ function fluidesEntite(entite) {
   return gestion == null ? null : fluidesDe(gestion)
 }
 
-function positionMachine(machine) {
-  const m = typeof machine.getPos == 'function' ? machine : machine.self()
-  return coordonnees(m.getPos())
-}
-
-function positionsMachines(machines, max) {
+// Une référence depuis un Controller ne donne aucun droit sur sa pièce, ni l'inverse.
+// En cas de doute, omettre l'ensemble et les mesures agrégées qui en dépendent.
+function positionsMachines(travail, machines, max) {
+  if (machines.length > max) return null
   const out = []
-  for (let i = 0; i < machines.length && out.length < max; i++) {
+  for (let i = 0; i < machines.length; i++) {
     try {
-      out.push(positionMachine(machines[i]))
+      let part = machines[i]
+      if (typeof part.getPos != 'function') part = part.self()
+      let pos = part.getPos()
+      let p = coordonnees(pos)
+      if (!chunkCharge(travail.source, [Math.floor(p[0] / 16), Math.floor(p[2] / 16)])
+        || travail.autorise(pos) !== true || droitMachine(travail.joueur, part) !== true) return null
+      out.push(p)
     } catch (e) {
       noterErreurServeur('position de pièce', e)
+      return null
     }
   }
   return out
@@ -901,6 +1012,10 @@ function classesDeBase() {
       objets: 'com.gregtechceu.gtceu.api.capability.recipe.ItemRecipeCapability',
       fluides: 'com.gregtechceu.gtceu.api.capability.recipe.FluidRecipeCapability',
       circuit: 'com.gregtechceu.gtceu.common.item.IntCircuitBehaviour',
+      energie: 'com.gregtechceu.gtceu.api.capability.GTCapabilityHelper',
+      compteur: 'com.gregtechceu.gtceu.api.machine.trait.NotifiableEnergyContainer',
+      filtreObjet: 'com.gregtechceu.gtceu.api.cover.filter.ItemFilter',
+      filtreFluide: 'com.gregtechceu.gtceu.api.cover.filter.FluidFilter',
       bus: 'appeng.blockentity.networking.CableBusBlockEntity',
       cable: 'appeng.parts.networking.CablePart'
     }
@@ -910,7 +1025,7 @@ function classesDeBase() {
         classes[cle] = Java.loadClass(noms[cle])
       } catch (e) {
         classes[cle] = null
-        noterErreurServeur('classe ' + noms[cle], e)
+        noterErreurServeur('classe', e, noms[cle])
       }
     })
     classesBase = classes
@@ -1060,7 +1175,12 @@ function objetDuContenu(contenu) {
     n = Number(ingredient.getAmount())
     interieur = ingredient.getInner()
   }
-  const piles = premiere('objets de recette', [() => interieur.getItems(), () => interieur.m_43908_()])
+  // Rhino expose l'adaptateur IngredientKJS. Sur Forge 47.4.13 getItems et son nom SRG
+  // peuvent tous deux être masqués, y compris pour un IntCircuitIngredient.
+  const piles = premiere('objets de recette', [
+    () => interieur.getItems(), () => interieur.m_43908_(), () => [interieur.getFirst()],
+    () => [interieur.first]
+  ])
   if (piles == null || piles.length == 0 || piles[0] == null) return null
   const id = str(piles[0].id)
   if (id === '' || id === 'minecraft:air') return null
@@ -1085,7 +1205,7 @@ function fluideDuContenu(contenu) {
 // Entrées ou sorties d'une recette par cycle. Une entrée non consommée (chance 0 : circuit, moule,
 // catalyseur) porte 0 en troisième valeur ; une sortie à chance, sa probabilité entre 0 et 1. Un
 // contenu par tick compte pour toute la durée du cycle.
-function contenusRecette(recette, cap, entree, fluide) {
+function contenusRecette(recette, cap, entree, fluide, rc) {
   const out = []
   const parCycle = liste(entree ? recette.getInputContents(cap) : recette.getOutputContents(cap))
   let parTick = []
@@ -1094,7 +1214,8 @@ function contenusRecette(recette, cap, entree, fluide) {
   }
   const contenus = parCycle.concat(parTick)
   const duree = Math.max(1, Number(recette.duration))
-  for (let i = 0; i < contenus.length && out.length < BASE_CONTENUS_MAX; i++) {
+  if (contenus.length > BASE_CONTENUS_MAX) rc.partial = true
+  for (let i = 0; i < contenus.length && i < BASE_CONTENUS_MAX; i++) {
     let contenu = contenus[i]
     let ligne = null
     try {
@@ -1102,7 +1223,10 @@ function contenusRecette(recette, cap, entree, fluide) {
     } catch (e) {
       noterErreurServeur('contenu de recette', e)
     }
-    if (ligne == null) continue
+    if (ligne == null || !ligne[0] || !(ligne[1] > 0) || !Number.isFinite(ligne[1])) {
+      rc.partial = true
+      continue
+    }
     if (i >= parCycle.length) ligne[1] = ligne[1] * duree
     let chance = Number(contenu.chance)
     let chanceMax = Number(contenu.maxChance)
@@ -1117,6 +1241,7 @@ function contenusRecette(recette, cap, entree, fluide) {
 function lireRecetteBase(recette) {
   const classes = classesDeBase()
   const rc = { id: str(recette.id), du: Number(recette.duration) }
+  if (classes.objets == null || classes.fluides == null || classes.aide == null) rc.partial = true
   if (classes.aide != null) {
     try {
       let energie = classes.aide.getRealEUtWithIO(recette)
@@ -1125,6 +1250,7 @@ function lireRecetteBase(recette) {
         if (energie.isOutput() == true) rc.gen = 1
       }
     } catch (e) {
+      rc.partial = true
       noterErreurServeur('EU/t de recette', e)
     }
   }
@@ -1137,24 +1263,105 @@ function lireRecetteBase(recette) {
   const overclocks = Number(recette.ocLevel)
   if (overclocks > 0) rc.oc = overclocks
   if (classes.objets != null) {
-    let entrees = contenusRecette(recette, classes.objets.CAP, true, false)
+    let entrees = contenusRecette(recette, classes.objets.CAP, true, false, rc)
     if (entrees.length > 0) rc.ii = entrees
-    let sorties = contenusRecette(recette, classes.objets.CAP, false, false)
+    let sorties = contenusRecette(recette, classes.objets.CAP, false, false, rc)
     if (sorties.length > 0) rc.oi = sorties
   }
   if (classes.fluides != null) {
-    let entrees = contenusRecette(recette, classes.fluides.CAP, true, true)
+    let entrees = contenusRecette(recette, classes.fluides.CAP, true, true, rc)
     if (entrees.length > 0) rc['if'] = entrees
-    let sorties = contenusRecette(recette, classes.fluides.CAP, false, true)
+    let sorties = contenusRecette(recette, classes.fluides.CAP, false, true, rc)
     if (sorties.length > 0) rc.of = sorties
   }
+  // Ne pas réexécuter la condition ni la recette pour les diagnostiquer.
+  try {
+    if (recette.data != null) {
+      let temp = premiere('température de recette', [
+        () => recette.data.getInt('ebf_temp'), () => recette.data.m_128451_('ebf_temp')
+      ])
+      if (temp > 0) rc.temperature = temp
+    }
+    let conditions = liste(recette.conditions)
+    if (conditions.length > 16) rc.partial = true
+    for (let i = 0; i < conditions.length && i < 16; i++) {
+      let c = conditions[i]
+      let cle = str(c.getTranslationKey())
+      if (!/^[a-z0-9._-]{1,120}$/.test(cle)) {
+        rc.partial = true
+        continue
+      }
+      if (rc.conditions == null) rc.conditions = []
+      rc.conditions.push({ key: cle, reverse: c.isReverse() == true, or: c.isOr() == true })
+    }
+  } catch (e) { rc.partial = true }
   return rc
+}
+
+// Les masques décrivent les faces qui acceptent ou émettent de l'énergie. Une connexion
+// effective demande aussi une face correspondante chez le voisin. Pas d'essai d'insertion.
+function releverEnergie(mm, m, classes, controleur) {
+  let energie = mm.energyContainer
+  if (energie == null && typeof mm.getEnergyContainer == 'function') energie = mm.getEnergyContainer()
+  if (energie == null && classes.energie != null && /_(diode|hull)$/.test(m.b)) {
+    // Le champ des diodes est protected. Interroger la capacité publique sur le bloc déjà chargé.
+    energie = classes.energie.getEnergyContainer(mm.getLevel(), mm.getPos(), null)
+  }
+  if (energie == null || typeof energie.getEnergyCapacity != 'function') return
+  const en = [Number(energie.getEnergyStored()), Number(energie.getEnergyCapacity()),
+    Number(energie.getInputVoltage()), Number(energie.getInputAmperage()),
+    Number(energie.getOutputVoltage()), Number(energie.getOutputAmperage())]
+  if ((en[0] > 0 || en[1] > 0) && en.every(Number.isSafeInteger)) m.en = en
+  // Un Controller agrège des hatches. Ses faces ne sont pas celles de ses hatches.
+  if (controleur) return
+  if (classes.compteur != null && energie instanceof classes.compteur) {
+    // Dernière fenêtre native de 20 ticks. Deux mouvements de réserve, pas une puissance instantanée.
+    m.in_per_sec = Number(energie.getInputPerSec())
+    m.out_per_sec = Number(energie.getOutputPerSec())
+  }
+  if (typeof energie.inputsEnergy != 'function' || typeof energie.outputsEnergy != 'function') return
+  const dirs = directions()
+  let entree = 0, sortie = 0
+  for (let i = 0; i < 6; i++) {
+    if (energie.inputsEnergy(dirs[i]) == true) entree |= 1 << i
+    if (energie.outputsEnergy(dirs[i]) == true) sortie |= 1 << i
+  }
+  m.in_faces = entree
+  m.out_faces = sortie
+}
+
+function releverSalle(travail, mm, m) {
+  if (typeof mm.isClean != 'function' || typeof mm.getCleanroomReceivers != 'function') return
+  const logique = mm.getRecipeLogic()
+  const salle = { ready: mm.isClean() == true, tier: Number(mm.getTier()),
+    progress: Number(logique.getProgress()), duration: Number(logique.getMaxProgress()) }
+  m.clean = salle
+  // Lire le même entier que l'écran natif, sans traduire le texte ni accéder au champ privé.
+  if (typeof mm.addDisplayText == 'function') {
+    try {
+      let lignes = new ArrayList()
+      mm.addDisplayText(lignes)
+      for (let i = 0; i < Number(lignes.size()); i++) {
+        let ligne = lignes.get(i)
+        let contenu = typeof ligne.getContents == 'function' ? ligne.getContents() : ligne.m_214077_()
+        let cle = typeof contenu.getKey == 'function' ? contenu.getKey()
+          : typeof contenu.m_237508_ == 'function' ? contenu.m_237508_() : null
+        if (str(cle) !== 'gtceu.multiblock.cleanroom.clean_amount') continue
+        let args = typeof contenu.getArgs == 'function' ? contenu.getArgs() : contenu.m_237523_()
+        let valeur = Number(args[0])
+        if (Number.isInteger(valeur) && valeur >= 0 && valeur <= 100) salle.amount = valeur
+        break
+      }
+    } catch (e) { /* Pourcentage facultatif si l'écran ne l'expose pas. */ }
+  }
+  const recepteurs = positionsMachines(travail, liste(mm.getCleanroomReceivers()), BASE_PIECES_MAX)
+  if (recepteurs != null) salle.receivers = recepteurs
 }
 
 // Ce qu'un joueur expert regarde sur une machine GregTech, avec les clés courtes de base.json. Chaque
 // lecture est isolée : une machine particulière ne coupe pas le relevé.
-function lireMachineBase(mm, bloc, entite, id, p) {
-  const m = { p: p, b: id }
+function lireMachineBase(travail, mm, bloc, entite, id, p) {
+  const m = { p: p, b: id, sample_ms: travail.observation }
   const classes = classesDeBase()
   const controleur = typeof mm.getParts == 'function' && typeof mm.isFormed == 'function'
   essayerServeur('tier de machine', function () {
@@ -1173,9 +1380,7 @@ function lireMachineBase(mm, bloc, entite, id, p) {
         m.pr = Number(logique.getProgress())
         m.du = Number(logique.getDuration())
       }
-      let raison = logique.getWaitingReason()
-      let texte = raison == null ? '' : str(raison.getString()).slice(0, BASE_RAISON_MAX)
-      if (texte !== '') m.r = texte
+      motifsMachine(logique, m, BASE_RAISON_MAX)
     })
     essayerServeur('dernière recette', function () {
       let logique = mm.getRecipeLogic()
@@ -1205,6 +1410,15 @@ function lireMachineBase(mm, bloc, entite, id, p) {
     })
   }
   if (m.f === 1) {
+    m.parts_partial = true
+    essayerServeur('pièces de multibloc', function () {
+      let pieces = positionsMachines(travail, liste(mm.getParts()), BASE_PIECES_MAX)
+      if (pieces == null) return
+      if (pieces.length > 0) m.parts = pieces
+      delete m.parts_partial
+    })
+  }
+  if (m.f === 1 && !m.parts_partial) {
     essayerServeur('contrôleur électrique', function () {
       if (typeof mm.getMaxVoltage == 'function') m.ev = Number(mm.getMaxVoltage())
       if (typeof mm.getOverclockTier == 'function') m.ot = Number(mm.getOverclockTier())
@@ -1216,15 +1430,18 @@ function lireMachineBase(mm, bloc, entite, id, p) {
         m.coil = [str(bobine.getName()), Number(bobine.getCoilTemperature()), Number(mm.getCoilTier())]
       }
     })
-    essayerServeur('pièces de multibloc', function () {
-      let pieces = positionsMachines(liste(mm.getParts()), BASE_PIECES_MAX)
-      if (pieces.length > 0) m.parts = pieces
+    essayerServeur('salle blanche', function () { releverSalle(travail, mm, m) })
+    essayerServeur('réserve électrique', function () {
+      if (typeof mm.getEnergyInfo != 'function') return
+      let info = mm.getEnergyInfo()
+      if (info != null) m.bank = [str(info.stored()), str(info.capacity())]
     })
   }
   if (typeof mm.getControllers == 'function') {
     essayerServeur('contrôleurs de pièce', function () {
-      let controleurs = positionsMachines(liste(mm.getControllers()), BASE_CONTROLEURS_MAX)
-      if (controleurs.length > 0) m.ctrl = controleurs
+      let controleurs = positionsMachines(travail, liste(mm.getControllers()), BASE_CONTROLEURS_MAX)
+      if (controleurs == null) m.ctrl_partial = true
+      else if (controleurs.length > 0) m.ctrl = controleurs
     })
   }
   essayerServeur('sorties automatiques', function () {
@@ -1258,25 +1475,25 @@ function lireMachineBase(mm, bloc, entite, id, p) {
   essayerServeur('bus distinct', function () {
     if (typeof mm.isDistinct == 'function' && mm.isDistinct() == true) m.ds = 1
   })
+  essayerServeur('réglage de diode', function () {
+    if (typeof mm.getAmps == 'function' && /_diode$/.test(id)) m.amps = Number(mm.getAmps())
+  })
+  essayerServeur('maintenance', function () {
+    if (typeof mm.getNumMaintenanceProblems == 'function') m.maintenance = Number(mm.getNumMaintenanceProblems())
+  })
   essayerServeur('énergie de machine', function () {
-    // Champ public d'une machine simple ou d'un hatch ; getEnergyContainer() d'un contrôleur.
-    let energie = mm.energyContainer
-    if (energie == null && typeof mm.getEnergyContainer == 'function') energie = mm.getEnergyContainer()
-    if (energie == null || typeof energie.getEnergyCapacity != 'function') return
-    let en = [Number(energie.getEnergyStored()), Number(energie.getEnergyCapacity()),
-      Number(energie.getInputVoltage()), Number(energie.getInputAmperage()),
-      Number(energie.getOutputVoltage()), Number(energie.getOutputAmperage())]
-    if (en[0] > 0 || en[1] > 0) m.en = en
+    if (!controleur || m.f === 1 && !m.parts_partial) releverEnergie(mm, m, classes, controleur)
   })
   essayerServeur('tampons de machine', function () {
     let ei = objetsDe(mm.importItems)
     let eo = objetsDe(mm.exportItems)
-    if (ei != null && ei.length > 0) m.ei = ei.slice(0, BASE_OBJETS_MAX)
-    if (eo != null && eo.length > 0) m.eo = eo.slice(0, BASE_OBJETS_MAX)
+    if (ei != null) m.ei = ei.slice(0, BASE_OBJETS_MAX)
+    if (eo != null) m.eo = eo.slice(0, BASE_OBJETS_MAX)
+    if (ei != null && ei.length > BASE_OBJETS_MAX || eo != null && eo.length > BASE_OBJETS_MAX) m.items_partial = true
     let fi = fluidesDe(mm.importFluids)
     let fo = fluidesDe(mm.exportFluids)
-    if (fi != null && fi.length > 0) m.fi = fi
-    if (fo != null && fo.length > 0) m.fo = fo
+    if (fi != null) m.fi = fi
+    if (fo != null) m.fo = fo
     if (ei == null && eo == null) {
       // Bus, hatch, drum ou super chest : son propre inventaire.
       let o = typeof mm.getInventory == 'function'
@@ -1420,7 +1637,7 @@ function commencerBase(joueur, demande, nom) {
     machines: listeRangee(), machinesLegeres: listeRangee(), tuyaux: listeRangee(),
     couvertures: listeRangee(), placesCouvertures: [], me: listeRangee(), autres: listeRangee(),
     typesTuyaux: [], indexTuyaux: Object.create(null), typesAutres: [], indexAutres: Object.create(null),
-    masques: 0, tronque: false, debut: Date.now(), etape: 'zone',
+    masques: 0, tronque: false, debut: Date.now(), etape: 'zone', erreurs: erreursServeur,
     segments: null, segment: 0, element: 0, tampon: '', parties: null, octets: null, pages: null, page: 0
   }
   entourerBase(travail)
@@ -1454,7 +1671,14 @@ function ajouterTuyauBase(travail, entite, id, p, rang) {
   }
   // Bit i : face FACES[i] reliée (ordre de Direction, comme PipeBlockEntity.isConnected).
   const masque = Number(entite.getConnections()) & 63
-  ranger(travail.tuyaux, rang, '[' + p[0] + ',' + p[1] + ',' + p[2] + ',' + type + ',' + masque + ']')
+  const ligne = [p[0], p[1], p[2], type, masque, null, null, null, null, travail.observation]
+  essayerServeur('état de tuyau', function () {
+    if (typeof entite.getBlockedConnections == 'function') ligne[5] = Number(entite.getBlockedConnections()) & 63
+    if (typeof entite.getPaintingColor == 'function') ligne[6] = Number(entite.getPaintingColor())
+    if (typeof entite.getAverageAmperage == 'function') ligne[7] = Number(entite.getAverageAmperage())
+    if (typeof entite.getAverageVoltage == 'function') ligne[8] = Number(entite.getAverageVoltage())
+  })
+  ranger(travail.tuyaux, rang, jsonAscii(ligne))
   const conteneur = entite.getCoverContainer()
   if (aDesCovers(conteneur)) {
     let covers = lireCovers(conteneur, directions())
@@ -1482,7 +1706,7 @@ function ajouterMachineBase(travail, mm, bloc, entite, id, p, rang) {
     limiteBase(travail)
     return
   }
-  const machine = lireMachineBase(mm, bloc, entite, id, p)
+  const machine = lireMachineBase(travail, mm, bloc, entite, id, p)
   const complet = jsonAscii(machine)
   ranger(travail.machines, rang, complet)
   ranger(travail.machinesLegeres, rang, machineLegere(machine, complet))
@@ -1552,7 +1776,7 @@ function lireBlocBase(travail, pos) {
     mm = entite.metaMachine
   } catch (e) {
     travail.chunkComplet = false
-    noterErreurServeur('identité GregTech ' + id, e)
+    noterErreurServeur('identité GregTech', e, id)
     return
   }
   if (mm != null) ajouterMachineBase(travail, mm, bloc, entite, id, p, rang)
@@ -1572,6 +1796,8 @@ function chunkCharge(source, c) {
 
 // Lit les chunks un à un et reprend au même bloc au tick suivant. Au moins un bloc par tick.
 function lireChunksBase(travail, debut) {
+  // Heure du tick serveur qui lit chaque bloc. Le relevé entier peut prendre plusieurs secondes.
+  travail.observation = debut
   let blocs = 0
   if (travail.positions != null && !chunkCharge(travail.source, travail.chunkCourant)) {
     // Déchargé depuis le tick précédent : la fin du chunk n'est pas lue.
@@ -1644,7 +1870,8 @@ function chunksJson(chunks) {
 // Le relevé en segments : textes fixes et listes d'éléments déjà écrits en JSON.
 function segmentsBase(travail, listes, tronque) {
   return [
-    '{"v":1,"n":' + jsonAscii(travail.n) + ',"t":' + jsonAscii(travail.t)
+    '{"v":1,"version_serveur":' + VERSION_SERVEUR + ',"n":' + jsonAscii(travail.n)
+      + ',"t":' + jsonAscii(travail.t) + ',"debut":' + jsonAscii(travail.debut)
       + ',"dimension":' + jsonAscii(travail.dimension) + ',"joueur":' + jsonAscii(travail.centre)
       + ',"zone":' + jsonAscii(travail.zone) + ',"chunks":' + chunksJson(travail.lus)
       + ',"non_charges":' + chunksJson(travail.nonCharges) + ',"incomplets":' + chunksJson(travail.incomplets)
@@ -1674,7 +1901,6 @@ function partiesParPage() {
 // leurs covers), puis sans les blocs AE2 et enfin les machines les plus loin.
 function assemblerBase(travail) {
   travail.t = Date.now()
-  travail.erreurs = erreursServeur.slice()
   const limite = partiesParPage() * TAILLE_PARTIE * BASE_PAGES_MAX
   const vide = { machines: [], tuyaux: [], couvertures: [], me: [], autres: [] }
   let fixe = 0
@@ -1840,7 +2066,7 @@ NetworkEvents.dataReceived('assistant_ia_base', function (event) {
     const joueur = event.player
     const dimension = texteNbt(d, 'dimension')
     if (str(joueur.level.dimension) !== dimension) return
-    demandesBase[str(joueur.getName().getString())] = { n: entierDe(d, 'n'), dimension: dimension }
+    demandesBase[str(joueur.getName().getString())] = { n: entierDe(d, 'n'), dimension: dimension, joueur: joueur }
   })
 })
 
@@ -1859,7 +2085,7 @@ function tickBase(serveur) {
     let demande = demandesBase[nom]
     delete demandesBase[nom]
     let demandeur = joueurNomme(serveur, nom)
-    if (demandeur == null || str(demandeur.level.dimension) !== demande.dimension) return
+    if (!memeJoueur(demandeur, demande.joueur) || str(demandeur.level.dimension) !== demande.dimension) return
     derniersBase[nom] = ticksServeur
     travailBase = commencerBase(demandeur, demande, nom)
     if (travailBase == null) return
@@ -1867,7 +2093,7 @@ function tickBase(serveur) {
   const travail = travailBase
   const joueur = joueurNomme(serveur, travail.nom)
   // Deux enveloppes Rhino d'un même monde ne sont pas forcément identiques : comparer les noms.
-  if (joueur == null || str(joueur.level.dimension) !== travail.dimension) {
+  if (!memeJoueur(joueur, travail.joueur) || str(joueur.level.dimension) !== travail.dimension) {
     travailBase = null
     return
   }
@@ -1886,7 +2112,7 @@ function tickBase(serveur) {
 }
 
 ServerEvents.tick(function (event) {
-  essayerServeur('base', function () { tickBase(event.server) })
+  releveServeur(travailBase, 'base', function () { tickBase(event.server) })
 })
 
 // ---------- Patterns AE2 des réseaux ME proches (demandés par le mod) ----------
@@ -1917,6 +2143,11 @@ function joueurNomme(serveur, nom) {
   return liste(serveur.players).find(p => str(p.getName().getString()) === nom)
 }
 
+// À la reconnexion, un nom et un UUID identiques ne valident pas un travail de la session précédente.
+function memeJoueur(a, b) {
+  return a != null && b != null && (a === b || typeof a.equals == 'function' && a.equals(b) == true)
+}
+
 function texteNbt(d, cle) {
   return str(premiere('NBT', [() => d.getString(cle), () => d.m_128461_(cle)]))
 }
@@ -1943,9 +2174,24 @@ function entitesDuChunk(source, cx, cz) {
   return entites == null ? null : liste(entites)
 }
 
-function grilleDe(entite) {
+function positionChargee(travail, pos) {
+  const p = coordonnees(pos)
+  return p.every(Number.isSafeInteger) && chunkCharge(travail.source, [Math.floor(p[0] / 16), Math.floor(p[2] / 16)])
+}
+
+// Le cache AE2 est celui du réseau. Le point d'accès qui permet de le découvrir
+// doit rester dans la dimension, chargé et accessible jusqu'à l'envoi.
+function grilleDe(travail, entite) {
   if (entite == null || typeof entite.getGridNode != 'function') return null
   try {
+    let pos = positionEntite(entite)
+    if (pos == null || str(niveauEntite(entite).dimension) !== travail.dimension
+        || !positionChargee(travail, pos) || travail.autorise(pos) !== true) return null
+    if (typeof entite.isRemoved == 'function' && entite.isRemoved()) return null
+    if (typeof entite.getMetaMachine == 'function') {
+      let machine = entite.getMetaMachine()
+      if (machine == null || droitMachine(travail.joueur, machine) !== true) return null
+    }
     let noeud = entite.getGridNode(null)
     return noeud == null ? null : noeud.getGrid()
   } catch (e) {
@@ -1983,11 +2229,11 @@ function commencerPatterns(joueur, demande, nom) {
     }
   }
   return {
-    nom: nom, n: demande.n, joueur: joueur, dimension: str(level.dimension), autorise: autorise,
+    nom: nom, n: demande.n, joueur: joueur, dimension: str(level.dimension), autorise: autorise, debut: Date.now(),
     source: source, centre: centre, etape: 'chunks', chunks: chunks, chunk: 0, entites: null,
     entite: 0, grilles: [], grille: 0, classes: null, classe: 0, candidats: [], candidat: 0,
     providers: [], patterns: [], signatures: Object.create(null), utilises: Object.create(null),
-    fluides: Object.create(null), masques: 0, tronque: false, stockPartiel: false
+    fluides: Object.create(null), masques: 0, tronque: false, stockPartiel: false, erreurs: erreursServeur
   }
 }
 
@@ -2006,14 +2252,47 @@ function etapeChunks(travail) {
   }
   let fin = Math.min(travail.entites.length, travail.entite + PATTERNS_PAS)
   while (travail.entite < fin && travail.grilles.length < PATTERNS_RESEAUX_VUS) {
-    let grille = grilleDe(travail.entites[travail.entite++])
+    let acces = travail.entites[travail.entite++]
+    let grille = grilleDe(travail, acces)
     if (grille != null && indexGrille(travail, grille) < 0) {
-      travail.grilles.push({ g: grille, taille: Number(grille.size()), providers: 0, compteur: null })
+      travail.grilles.push({ g: grille, acces: acces, taille: Number(grille.size()), providers: 0, compteur: null })
     }
   }
   if (travail.entite >= travail.entites.length || travail.grilles.length >= PATTERNS_RESEAUX_VUS) {
     travail.entites = null
   }
+}
+
+// Cluster AE2 seulement. Chaque position de son parallélépipède doit être chargée et autorisée.
+// Ni nom de CPU, ni auteur de la tâche, ni NBT, ni appel d'écriture sur la grille.
+function lireCpu(travail, cpu) {
+  if (typeof cpu.getBoundsMin != 'function' || cpu.isDestroyed() || str(cpu.getLevel().dimension) !== travail.dimension) return null
+  const min = coordonnees(cpu.getBoundsMin()), max = coordonnees(cpu.getBoundsMax())
+  let volume = 1
+  for (let i = 0; i < 3; i++) {
+    if (!Number.isSafeInteger(min[i]) || !Number.isSafeInteger(max[i]) || max[i] < min[i]) return null
+    volume *= max[i] - min[i] + 1
+  }
+  if (volume > 64) return null
+  const Position = Java.loadClass('net.minecraft.core.BlockPos')
+  for (let x = min[0]; x <= max[0]; x++) {
+    for (let z = min[2]; z <= max[2]; z++) {
+      if (!chunkCharge(travail.source, [Math.floor(x / 16), Math.floor(z / 16)])) return null
+      for (let y = min[1]; y <= max[1]; y++) {
+        if (travail.autorise(new Position(x, y, z)) !== true) return null
+      }
+    }
+  }
+  const resultat = { p: min, sample_ms: Date.now(), busy: cpu.isBusy() == true, active: cpu.isActive() == true,
+    bytes: Number(cpu.getAvailableStorage()), coprocessors: Number(cpu.getCoProcessors()) }
+  const tache = cpu.getJobStatus()
+  if (tache != null) {
+    let pile = tache.crafting()
+    resultat.job = { id: str(pile.what().getId()), amount: Number(pile.amount()),
+      total: Number(tache.totalItems()), progress: Number(tache.progress()),
+      elapsed_ms: Math.floor(Number(tache.elapsedTimeNanos()) / 1000000) }
+  }
+  return resultat
 }
 
 function etapeClasses(travail) {
@@ -2027,6 +2306,21 @@ function etapeClasses(travail) {
     travail.classe = 0
     let service = grille.g.getStorageService()
     grille.compteur = service == null ? null : service.getCachedInventory()
+    try {
+      let cpus = grille.g.getCraftingService().getCpus()
+      if (Number(cpus.size()) <= 16) {
+        grille.clusters = liste(cpus)
+        grille.cpus = []
+      } else grille.cpusPartial = true
+    } catch (e) { grille.cpusPartial = true }
+    return
+  }
+  if (grille.clusters != null && grille.clusters.length > 0) {
+    try {
+      let cpu = lireCpu(travail, grille.clusters.pop())
+      if (cpu == null) grille.cpusPartial = true
+      else grille.cpus.push(cpu)
+    } catch (e) { grille.cpusPartial = true }
     return
   }
   if (travail.classe >= travail.classes.length) {
@@ -2191,7 +2485,8 @@ function etapeProvider(travail) {
   let provider = candidat[0], g = candidat[1]
   try {
     let lieu = lieuProvider(provider)
-    if (lieu == null || lieu.dimension !== travail.dimension || travail.autorise(lieu.pos) !== true
+    if (lieu == null || lieu.dimension !== travail.dimension || !positionChargee(travail, lieu.pos)
+        || travail.autorise(lieu.pos) !== true
         || lieu.gt && droitMachine(travail.joueur, provider) !== true) {
       travail.masques++
       return
@@ -2206,8 +2501,8 @@ function etapeProvider(travail) {
   }
 }
 
-// Stock du réseau par identifiant, toutes données NBT confondues : la liste des objets est copiée
-// en une fois, leurs quantités sont lues par paquets.
+// Deux AEKey distinctes peuvent avoir le même identifiant (objet et fluide, ou variantes NBT).
+// Ne jamais additionner des unités différentes ou publier le NBT pour tenter de les départager.
 function etapeStock(travail) {
   if (travail.grille >= travail.grilles.length) {
     travail.etape = 'fin'
@@ -2216,6 +2511,8 @@ function etapeStock(travail) {
   let grille = travail.grilles[travail.grille]
   if (grille.total == null) {
     grille.total = Object.create(null)
+    grille.ambigus = Object.create(null)
+    grille.fluides = Object.create(null)
     grille.cles = grille.compteur == null ? null : new ArrayList(grille.compteur.keySet())
     grille.nbCles = grille.cles == null ? 0 : Number(grille.cles.size())
     if (grille.nbCles > PATTERNS_CLES_MAX) {
@@ -2231,7 +2528,18 @@ function etapeStock(travail) {
     let n = Number(grille.compteur.get(cle))
     if (!(n > 0)) continue
     let id = str(cle.getId())
-    grille.total[id] = (grille.total[id] || 0) + n
+    let fluide = estFluide(cle)
+    if (grille.ambigus[id]) continue
+    if (grille.total[id] != null || !Number.isSafeInteger(n)
+        || !fluide && typeof cle.getItem != 'function'
+        || typeof cle.hasTag != 'function' || cle.hasTag() != false
+        || travail.utilises[id] && !!travail.fluides[id] !== fluide) {
+      grille.ambigus[id] = true
+      delete grille.total[id]
+      continue
+    }
+    if (fluide) grille.fluides[id] = true
+    grille.total[id] = n
   }
   if (grille.cle >= grille.nbCles) {
     grille.cles = null
@@ -2270,21 +2578,31 @@ function reseauxPatterns(travail, grosStocks) {
   const reseaux = []
   for (let i = 0; i < travail.grilles.length; i++) {
     let grille = travail.grilles[i]
+    let stock = stockUtileServeur(grille, travail.utilises, grosStocks)
+    let ambigus = Object.keys(grille.ambigus)
     reseaux.push({
-      noeuds: grille.taille, providers: grille.providers,
-      stock: stockUtileServeur(grille, travail.utilises, grosStocks)
+      node_authorized: true, noeuds: grille.taille, providers: grille.providers,
+      cpus: grille.cpus, cpus_partial: !!grille.cpusPartial,
+      stock: stock, stock_ambigu: ambigus.slice(0, 64), stock_ambigu_total: ambigus.length,
+      stock_fluides: Object.keys(stock).filter(function (id) { return grille.fluides[id] })
     })
   }
   return reseaux
 }
 
 function envoyerPatterns(joueur, travail) {
+  for (let i = 0; i < travail.grilles.length; i++) {
+    let grille = travail.grilles[i]
+    let maintenant = grilleDe(travail, grille.acces)
+    if (maintenant == null || !grille.g.equals(maintenant)) return
+  }
   let patterns = travail.patterns
   let grosStocks = true
   let json = ''
   for (let essai = 0; essai < 8; essai++) {
     json = JSON.stringify({
-      v: 1, n: travail.n, t: Date.now(), dimension: travail.dimension, joueur: travail.centre,
+      v: 1, version_serveur: VERSION_SERVEUR, n: travail.n, debut: travail.debut,
+      t: Date.now(), dimension: travail.dimension, joueur: travail.centre,
       reseaux: reseauxPatterns(travail, grosStocks), providers: travail.providers,
       patterns: patterns, fluides: Object.keys(travail.fluides), masques: travail.masques,
       tronque: travail.tronque, stock_partiel: travail.stockPartiel, erreurs: erreursServeur
@@ -2312,7 +2630,7 @@ NetworkEvents.dataReceived('assistant_ia_patterns', function (event) {
   essayerServeur('demande de patterns', function () {
     const d = event.data
     const nom = str(event.player.getName().getString())
-    demandesPatterns[nom] = { n: entierDe(d, 'n'), dimension: texteNbt(d, 'dimension') }
+    demandesPatterns[nom] = { n: entierDe(d, 'n'), dimension: texteNbt(d, 'dimension'), joueur: event.player }
   })
 })
 
@@ -2338,13 +2656,13 @@ function tickPatterns(serveur) {
     delete demandesPatterns[nom]
     derniersPatterns[nom] = ticksServeur
     let joueur = joueurNomme(serveur, nom)
-    if (joueur == null || str(joueur.level.dimension) !== demande.dimension) return
+    if (!memeJoueur(joueur, demande.joueur) || str(joueur.level.dimension) !== demande.dimension) return
     travailPatterns = commencerPatterns(joueur, demande, nom)
     if (travailPatterns == null) return
   }
   const travail = travailPatterns
   const joueur = joueurNomme(serveur, travail.nom)
-  if (joueur == null || str(joueur.level.dimension) !== travail.dimension) {
+  if (!memeJoueur(joueur, travail.joueur) || str(joueur.level.dimension) !== travail.dimension) {
     travailPatterns = null
     return
   }
@@ -2365,5 +2683,5 @@ function tickPatterns(serveur) {
 }
 
 ServerEvents.tick(function (event) {
-  essayerServeur('patterns', function () { tickPatterns(event.server) })
+  releveServeur(travailPatterns, 'patterns', function () { tickPatterns(event.server) })
 })

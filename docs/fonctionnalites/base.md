@@ -50,3 +50,9 @@ python -m unittest tests.test_world_freshness tests.test_storage_snapshots tests
 ```
 
 Dans une copie du pack, vérifier deux machines du même type et une d’un autre tier. Replier et déplier leur groupe, filtrer par état puis couper la liaison de test. Vérifier l’affichage des derniers relevés. [Machines regroupées dans Base](../utilisation.md#machines-regroupées-dans-base), [isolation par monde](../isolation-mondes.md).
+
+## Diagnostic MCP
+
+Les outils `audit`, `machines`, `transport` et `history` utilisent les [trames attribuées](../mcp/collecte.md). [Inspection](../../monifactory_assistant/mcp_server/inspection.py) sépare motifs d’attente, limites de couverture et mesures historiques. Voir `tests.test_mcp_server`.
+
+En V2, contrôler `coverage_scope`, `waiting_outputs` et les diagnostics topologiques. Les périodes non observées restent explicites dans [les tendances](../../monifactory_assistant/mcp_server/trends.py). Rejouer `tests.test_mcp_v2` et `tests.test_mcp_electricity`.

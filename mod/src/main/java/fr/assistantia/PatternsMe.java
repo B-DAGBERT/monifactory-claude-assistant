@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
@@ -30,8 +31,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -67,6 +66,8 @@ public final class PatternsMe {
     static final int RESEAUX_MAX = 4;
     static final int PROVIDERS_MAX = 400;
     static final int PATTERNS_MAX = 2000;
+    static final int CPU_MAX = 16;
+    static final int BLOCS_CPU_MAX = 64;
     static final int VARIANTES_MAX = 6;
     static final int ENTREES_MAX = 32;
     static final int SORTIES_MAX = 8;
@@ -79,6 +80,7 @@ public final class PatternsMe {
     private static CompoundTag enAttente;
     private static int numero;
     private static long derniere;
+    private static long premiereSolo;
     private static volatile String erreur = "";
 
     private PatternsMe() {}
@@ -91,7 +93,14 @@ public final class PatternsMe {
     /** En jeu, écran fermé : un relevé toutes les 5 min. */
     public static void tick(Minecraft mc) {
         if (mc.screen != null || mc.player == null || mc.level == null) return;
-        if (System.currentTimeMillis() - derniere < PERIODE_MS) return;
+        long maintenant = System.currentTimeMillis();
+        if (maintenant - derniere < PERIODE_MS) return;
+        // Au premier tick, les chunks et les nœuds AE2 du serveur intégré peuvent manquer.
+        // Seul le relevé automatique attend, le menu passe directement par demander().
+        if (derniere == 0 && mc.getSingleplayerServer() != null) {
+            if (premiereSolo == 0) premiereSolo = maintenant + ECART_MIN_MS;
+            if (maintenant < premiereSolo) return;
+        }
         preparer(mc, PERIODE_MS);
     }
 
@@ -99,10 +108,12 @@ public final class PatternsMe {
     public static void oublierMonde() {
         enAttente = null;
         derniere = 0;
+        premiereSolo = 0;
     }
 
     private static void preparer(Minecraft mc, long ecart) {
         if (mc.player == null || mc.level == null || !Pont.assistantActif()) return;
+        if (mondeCourant().isEmpty() || sessionCourante().isEmpty()) return;
         long maintenant = System.currentTimeMillis();
         if (maintenant - derniere < ecart) return;
         derniere = maintenant;
@@ -121,7 +132,7 @@ public final class PatternsMe {
     /** Solo : lecture sur le thread du serveur intégré, écriture depuis celui du jeu. */
     private static void lireEnSolo(Minecraft mc, MinecraftServer serveur, String dimension) {
         String monde = mondeCourant(), session = sessionCourante();
-        if (IdentiteMonde.isolation() && (monde.isEmpty() || session.isEmpty())) return;
+        if (monde.isEmpty() || session.isEmpty()) return;
         UUID joueur = mc.player.getUUID();
         serveur.execute(
                 () -> {
@@ -146,11 +157,11 @@ public final class PatternsMe {
     }
 
     private static String mondeCourant() {
-        return IdentiteMonde.isolation() ? IdentiteMonde.monde() : "";
+        return IdentiteMonde.monde();
     }
 
     private static String sessionCourante() {
-        return IdentiteMonde.isolation() ? IdentiteMonde.session() : "";
+        return IdentiteMonde.session();
     }
 
     /** Lu par le script client à chaque tick : la demande en attente, rendue une seule fois. */
@@ -201,6 +212,8 @@ public final class PatternsMe {
         if (valeur == null
                 || !valeur.isJsonPrimitive()
                 || !valeur.getAsString().equals(dimension)
+                || !monde.equals(mondeCourant())
+                || !session.equals(sessionCourante())
                 || !dimension.equals(dimensionActuelle(Minecraft.getInstance()))) return false;
         try {
             nommer(trame);
@@ -208,6 +221,9 @@ public final class PatternsMe {
             // Sans noms affichés, l'IA garde les identifiants.
         }
         trame.addProperty("recu", System.currentTimeMillis());
+        trame.remove("monde_actif");
+        trame.remove("session_monde");
+        trame.remove("dimension_monde");
         if (!monde.isEmpty()) {
             trame.addProperty("monde_actif", monde);
             trame.addProperty("session_monde", session);
@@ -332,6 +348,8 @@ public final class PatternsMe {
                 Method nbt,
                 Class<?> fluide,
                 Class<?> machineGt,
+                Class<?> blocGt,
+                Method metaMachineGt,
                 Method niveauGt,
                 Method positionGt,
                 Method proprietaireGt) {
@@ -353,16 +371,20 @@ public final class PatternsMe {
                 Class<?> entree = Class.forName("appeng.api.crafting.IPatternDetails$IInput");
                 Class<?> pile = Class.forName("appeng.api.stacks.GenericStack");
                 Class<?> cle = Class.forName("appeng.api.stacks.AEKey");
-                Class<?> machineGt = null;
+                Class<?> machineGt = null, blocGt = null;
+                Method metaMachineGt = null;
                 Method niveauGt = null, positionGt = null, proprietaireGt = null;
                 try {
                     machineGt = Class.forName("com.gregtechceu.gtceu.api.machine.MetaMachine");
+                    blocGt = Class.forName("com.gregtechceu.gtceu.api.machine.IMachineBlockEntity");
+                    metaMachineGt = blocGt.getMethod("getMetaMachine");
                     niveauGt = machineGt.getMethod("getLevel");
                     positionGt = machineGt.getMethod("getPos");
                     proprietaireGt =
                             Class.forName("com.gregtechceu.gtceu.common.machine.owner.MachineOwner")
                                     .getMethod("canOpenOwnerMachine", Player.class, machineGt);
                 } catch (ReflectiveOperationException | LinkageError sansGregTech) {
+                    if (ModList.get().isLoaded("gtceu")) throw sansGregTech;
                     machineGt = null;
                 }
                 return new Api(
@@ -396,6 +418,8 @@ public final class PatternsMe {
                         Class.forName("appeng.api.stacks.AEItemKey").getMethod("getTag"),
                         Class.forName("appeng.api.stacks.AEFluidKey"),
                         machineGt,
+                        blocGt,
+                        metaMachineGt,
                         niveauGt,
                         positionGt,
                         proprietaireGt);
@@ -409,7 +433,8 @@ public final class PatternsMe {
             Api a = api();
             if (a == null) return null;
             ServerLevel niveau = joueur.serverLevel();
-            List<Object> grilles = grillesProches(a, niveau, joueur.blockPosition());
+            var acces = new Acces(a, joueur, DroitsIndicateurs.pour(joueur));
+            List<Object> grilles = grillesProches(a, niveau, acces);
             if (grilles.isEmpty()) return null;
             JsonArray reseaux = new JsonArray(), providers = new JsonArray();
             List<JsonObject> patterns = new ArrayList<>();
@@ -431,7 +456,7 @@ public final class PatternsMe {
                     }
                     try {
                         Lieu lieu = lieu(a, provider);
-                        if (lieu == null || !autorise(a, joueur, lieu, provider)) {
+                        if (lieu == null || !acces.autorise(lieu, provider)) {
                             masques++;
                             continue;
                         }
@@ -464,8 +489,10 @@ public final class PatternsMe {
                     }
                 }
                 JsonObject reseau = new JsonObject();
+                reseau.addProperty("node_authorized", true);
                 reseau.addProperty("noeuds", (Integer) a.taille().invoke(grille));
                 reseau.addProperty("providers", providers.size() - avant);
+                lireCpu(a, grille, acces, reseau);
                 reseaux.add(reseau);
             }
             JsonObject trame = new JsonObject();
@@ -535,8 +562,9 @@ public final class PatternsMe {
         /**
          * Réseaux ME dont un bloc est dans les chunks chargés autour du joueur, les plus grands.
          */
-        private static List<Object> grillesProches(Api a, ServerLevel niveau, BlockPos centre)
+        private static List<Object> grillesProches(Api a, ServerLevel niveau, Acces acces)
                 throws ReflectiveOperationException {
+            BlockPos centre = acces.joueur().blockPosition();
             Map<Object, Integer> tailles = new IdentityHashMap<>();
             int cx = centre.getX() >> 4, cz = centre.getZ() >> 4;
             for (int r = 0; r <= RAYON_CHUNKS && tailles.size() < RESEAUX_VUS_MAX; r++) {
@@ -550,6 +578,14 @@ public final class PatternsMe {
                             if (!a.hoteNoeud().isInstance(be)) continue;
                             Object grille;
                             try {
+                                if (be.getLevel() != niveau || be.isRemoved()) continue;
+                                Object bloc = be;
+                                if (a.blocGt() != null && a.blocGt().isInstance(be)) {
+                                    bloc = a.metaMachineGt().invoke(be);
+                                    if (bloc == null) continue;
+                                }
+                                if (!acces.autorise(new Lieu(niveau, be.getBlockPos()), bloc))
+                                    continue;
                                 Object noeud = a.noeud().invoke(be, new Object[] {null});
                                 grille = noeud == null ? null : a.grille().invoke(noeud);
                             } catch (ReflectiveOperationException | RuntimeException e) {
@@ -601,6 +637,84 @@ public final class PatternsMe {
             for (Map.Entry<String, Long> e : gros) {
                 if (resultat.size() >= STOCK_MAX) break;
                 resultat.addProperty(e.getKey(), e.getValue());
+            }
+            return resultat;
+        }
+
+        /**
+         * L'interface ICraftingCPU n'expose aucune position. Exiger un cluster AE2 dont tous les
+         * blocs sont chargés, accessibles et dans la dimension du joueur. Ne jamais lire le nom,
+         * les liens, l'auteur ou le NBT de la tâche.
+         */
+        private static void lireCpu(Api a, Object grille, Acces acces, JsonObject reseau) {
+            try {
+                var service =
+                        Class.forName("appeng.api.networking.IGrid")
+                                .getMethod("getCraftingService")
+                                .invoke(grille);
+                var cpus =
+                        (Collection<?>)
+                                Class.forName("appeng.api.networking.crafting.ICraftingService")
+                                        .getMethod("getCpus")
+                                        .invoke(service);
+                var type = Class.forName("appeng.me.cluster.implementations.CraftingCPUCluster");
+                var resultats = new JsonArray();
+                reseau.add("cpus", resultats);
+                int lus = 0;
+                for (Object cpu : cpus) {
+                    if (++lus > CPU_MAX) {
+                        reseau.addProperty("cpus_partial", true);
+                        return;
+                    }
+                    var entree = lireCluster(a, acces, type, cpu);
+                    if (entree == null) reseau.addProperty("cpus_partial", true);
+                    else resultats.add(entree);
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                reseau.addProperty("cpus_partial", true);
+            }
+        }
+
+        private static JsonObject lireCluster(Api a, Acces acces, Class<?> type, Object cpu)
+                throws ReflectiveOperationException {
+            if (!type.isInstance(cpu) || (boolean) type.getMethod("isDestroyed").invoke(cpu))
+                return null;
+            var blocs = (java.util.Iterator<?>) type.getMethod("getBlockEntities").invoke(cpu);
+            int lus = 0;
+            while (blocs.hasNext()) {
+                if (++lus > BLOCS_CPU_MAX
+                        || !(blocs.next() instanceof BlockEntity be)
+                        || be.isRemoved()
+                        || !acces.autorise(new Lieu(be.getLevel(), be.getBlockPos()), be))
+                    return null;
+            }
+            if (lus == 0) return null;
+            var min = (BlockPos) type.getMethod("getBoundsMin").invoke(cpu);
+            var position = new JsonArray();
+            position.add(min.getX());
+            position.add(min.getY());
+            position.add(min.getZ());
+            var resultat = new JsonObject();
+            resultat.add("p", position);
+            resultat.addProperty("sample_ms", System.currentTimeMillis());
+            resultat.addProperty("busy", (boolean) type.getMethod("isBusy").invoke(cpu));
+            resultat.addProperty("active", (boolean) type.getMethod("isActive").invoke(cpu));
+            resultat.addProperty("bytes", (long) type.getMethod("getAvailableStorage").invoke(cpu));
+            resultat.addProperty(
+                    "coprocessors", (int) type.getMethod("getCoProcessors").invoke(cpu));
+            Object tache = type.getMethod("getJobStatus").invoke(cpu);
+            if (tache != null) {
+                Class<?> statut = tache.getClass();
+                Object pile = statut.getMethod("crafting").invoke(tache);
+                var job = new JsonObject();
+                job.addProperty("id", id(a, a.quoi().invoke(pile)));
+                job.addProperty("amount", (long) a.combien().invoke(pile));
+                job.addProperty("total", (long) statut.getMethod("totalItems").invoke(tache));
+                job.addProperty("progress", (long) statut.getMethod("progress").invoke(tache));
+                job.addProperty(
+                        "elapsed_ms",
+                        (long) statut.getMethod("elapsedTimeNanos").invoke(tache) / 1_000_000L);
+                resultat.add("job", job);
             }
             return resultat;
         }
@@ -760,42 +874,16 @@ public final class PatternsMe {
          * Mêmes droits que pour ouvrir le bloc : protection du monde, propriétaire GregTech et
          * claims FTB Chunks. Un provider d'une autre dimension reste masqué.
          */
-        private static boolean autorise(Api a, ServerPlayer joueur, Lieu lieu, Object provider) {
-            if (lieu.niveau() != joueur.level() || !lieu.niveau().mayInteract(joueur, lieu.pos())) {
-                return false;
-            }
-            try {
-                if (a.proprietaireGt() != null
-                        && a.machineGt().isInstance(provider)
-                        && !(boolean) a.proprietaireGt().invoke(null, joueur, provider)) {
+        private record Acces(Api a, ServerPlayer joueur, Predicate<BlockPos> droits) {
+            boolean autorise(Lieu lieu, Object bloc) {
+                if (lieu.niveau() != joueur.level() || !droits.test(lieu.pos())) return false;
+                try {
+                    return a.machineGt() == null
+                            || !a.machineGt().isInstance(bloc)
+                            || (boolean) a.proprietaireGt().invoke(null, joueur, bloc);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                     return false;
                 }
-                if (!ModList.get().isLoaded("ftbchunks")) return true;
-                var api =
-                        Class.forName("dev.ftb.mods.ftbchunks.api.FTBChunksAPI")
-                                .getMethod("api")
-                                .invoke(null);
-                var type = Class.forName("dev.ftb.mods.ftbchunks.api.FTBChunksAPI$API");
-                if (!(boolean) type.getMethod("isManagerLoaded").invoke(api)) return false;
-                var protection = Class.forName("dev.ftb.mods.ftbchunks.api.Protection");
-                return !(boolean)
-                        Class.forName("dev.ftb.mods.ftbchunks.api.ClaimedChunkManager")
-                                .getMethod(
-                                        "shouldPreventInteraction",
-                                        Entity.class,
-                                        InteractionHand.class,
-                                        BlockPos.class,
-                                        protection,
-                                        Entity.class)
-                                .invoke(
-                                        type.getMethod("getManager").invoke(api),
-                                        joueur,
-                                        InteractionHand.MAIN_HAND,
-                                        lieu.pos(),
-                                        protection.getField("INTERACT_BLOCK").get(null),
-                                        null);
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                return false;
             }
         }
     }

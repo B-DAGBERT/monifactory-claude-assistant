@@ -159,6 +159,10 @@ public final class EchangesKubeJS {
                 erreur = "relevé illisible : " + e.getMessage();
                 return null;
             }
+            trame.remove("monde_actif");
+            trame.remove("session_monde");
+            trame.remove("dimension_monde");
+            trame.addProperty("recu", System.currentTimeMillis());
             if (!monde.isEmpty()) {
                 // Une trame d'une autre dimension (changement en cours) n'est jamais écrite.
                 JsonElement valeur = trame.get("dimension");

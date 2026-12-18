@@ -27,3 +27,7 @@ python -m unittest tests.test_filons_persistence tests.test_vein_tab tests.test_
 ```
 
 Dans une copie du pack, interrompre et reprendre un scan, miner un bloc surligné et changer de dimension. Vérifier le compteur, la reprise des chunks en attente et le rendu Surface / Total. [Parcours Filons](../utilisation.md#filons--scan-complet-surbrillance-et-téléportation), [mémoire et scan](../developpement.md#filons--scan-complet-compte-en-direct-et-sauvegarde-v2).
+
+## Diagnostic MCP
+
+L’outil `mining` lit le journal GregTech du monde et de la dimension attestés. Une mesure mémorisée garde son statut historique. Aucune action de scan ou téléportation. [Contrats](../mcp/outils.md) · `tests.test_mcp_server.ScopeTests`.

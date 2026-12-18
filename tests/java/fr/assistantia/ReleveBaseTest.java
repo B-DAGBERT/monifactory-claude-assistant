@@ -123,6 +123,10 @@ public final class ReleveBaseTest {
         MC.level = new Minecraft.Niveau(DIM);
         MC.connection = new Object();
         MC.hitResult = new BlockHitResult(new BlockPos(1, 64, 2));
+        assert java.util.Arrays.equals(ReleveBase.viseeActuelle(), new int[] {1, 64, 2, 2});
+        MC.screen = new Object();
+        assert ReleveBase.viseeActuelle() == null;
+        MC.screen = null;
         BuiltInRegistries.ITEM.put(
                 "gtceu:large_chemical_reactor",
                 new Item(
@@ -288,6 +292,11 @@ public final class ReleveBaseTest {
         envoyer(19, 99, trame(DIM, 10), W, "2".repeat(32), DIM);
         assert attendre(avant, 100) == null : "page of another session never written";
         IdentiteMonde.isole = false;
+        envoyer(20, 99, trame(DIM, 10), W, S, DIM);
+        base = attendre(avant, 2000);
+        assert base != null && base.get("session_monde").getAsString().equals(S)
+                : "scope also written in legacy mode";
+        avant = Files.readString(FICHIER);
         IdentiteMonde.mondeActif = "";
         IdentiteMonde.sessionActive = "";
 

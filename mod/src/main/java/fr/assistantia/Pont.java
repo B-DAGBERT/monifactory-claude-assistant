@@ -95,6 +95,11 @@ public final class Pont {
         return annoterContexte(objet, contexteForge(), false);
     }
 
+    /** Un relevé peut prouver sa portée même lorsque les fichiers restent au chemin historique. */
+    static boolean annoterReleve(JsonObject objet) {
+        return annoterContexte(objet, contexteForge(), false);
+    }
+
     private static boolean annoterContexte(
             JsonObject objet, String contexte, boolean autoriserSansIdentite) {
         if (objet.has("monde_actif") || objet.has("session_monde") || objet.has("dimension_monde"))

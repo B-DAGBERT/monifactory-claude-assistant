@@ -31,3 +31,7 @@ bash mod/gradlew -p mod checkJavaFormat build
 ```
 
 Vérifier sur une copie la mise à jour, le refus avec jeu ouvert et le retour arrière. [Mises à jour](../installation.md#mises-à-jour-pour-les-deux-utilisateurs) · [Sauvegardes](../sauvegarde-donnees.md#test-de-restauration-et-retour-arrière)
+
+## Diagnostic MCP
+
+Après l’installation normale, les lanceurs **Installer MCP.command** et **Installer MCP.bat** appellent [la commande MCP](../../monifactory_assistant/commands/mcp.py). Elle installe un SDK isolé, sauvegarde le TOML et teste la connexion à Codex. [Mise à jour, retrait et retour arrière](../mcp/installation.md). Vérifier `tests.test_mcp_server.InstallTests`.

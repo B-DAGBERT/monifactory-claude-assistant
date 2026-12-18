@@ -1,0 +1,60 @@
+# Installer le MCP sur un poste
+
+## Prérequis communs
+
+Utiliser le [guide de l’assistant](../installation.md) avec Python 3.12, Git, le JDK 17 et Codex connecté au compte du poste. Garder un checkout local de confiance. Le serveur s’exécute depuis ses sources. Un changement de ce dossier peut changer le code exécuté par Codex.
+
+Installer le mod et le script client par le lanceur habituel. La collecte étendue nécessite le JAR `shared.90` et le script client 24 pour le diagnostic des versions chargées. Sur un serveur dédié, le propriétaire du serveur doit déployer `serveur/assistant_ia_serveur.js` version 15 pour les nouvelles preuves. Une collecte plus ancienne conserve une couverture partielle. Pour la V2, relancer le processus MCP dans une nouvelle conversation et vérifier `game_status.compatibility`. Le serveur Python lit les sources de ce dépôt. Si ses dépendances ne changent pas, le même environnement convient. Le lanceur MCP ne le téléverse pas. Les fonctionnalités locales restent utilisables sans cet accès.
+
+## macOS Apple Silicon ou Intel
+
+Utiliser un Python adapté au processeur du Mac. Depuis le Finder, ouvrir **Installer Mac.command**, puis **Installer MCP.command**. Depuis le terminal, la seconde étape s’exécute aussi à la racine du dépôt.
+
+```sh
+.venv/bin/python -m monifactory_assistant.commands.mcp install
+```
+
+## Windows
+
+Ouvrir **Installer.bat**, puis **Installer MCP.bat**. Si les extensions sont masquées, vérifier le nom du dossier et utiliser le fichier de commandes Windows. L’équivalent en PowerShell est le suivant.
+
+```powershell
+.\.venv\Scripts\python.exe -m monifactory_assistant.commands.mcp install
+```
+
+Les chemins absolus, espaces, accents et antislashs sont encodés par l’installateur. Chaque utilisateur crée son environnement et se connecte lui-même à Codex. Ne jamais copier le dossier `.runtime`, les comptes ni la configuration d’un autre poste. Windows et Mac Intel doivent être qualifiés sur du matériel correspondant.
+
+## Ce que fait l’installation
+
+- Elle réutilise la configuration Minecraft du projet. `MINECRAFT_DIR` est prioritaire, suivi du réglage `minecraft_dir`, puis des dossiers CurseForge sous Documents et dans le dossier utilisateur. Si le terminal et l’application ont des environnements différents, préférer le réglage local persistant de l’assistant.
+- Elle crée un environnement dédié sous `.runtime/mcp/env-…`, identifié par la version de Python et le verrou `requirements-mcp.txt`. Le premier lancement nécessite PyPI. Seuls les paquets binaires correspondant aux empreintes sont acceptés. Aucun changement de dépendance audio ou graphique.
+- Elle sauvegarde le TOML dans `monifactory-backups` à côté de la configuration personnelle Codex, puis ajoute un bloc géré `[mcp_servers.monifactory]`. La configuration de l’utilisateur est celle de `CODEX_HOME` ou `~/.codex`. Le choix du périmètre utilisateur permet au même serveur d’être découvert dans le dépôt et dans le dossier Minecraft où s’exécute Discussion. Il est donc disponible dans les autres projets de ce profil Codex. [Exemple de configuration](config.example.toml).
+- Elle lance `check` puis `doctor`. Ce dernier démarre un processus Codex local, ouvre un fil éphémère en lecture seule via le transport du jeu, interroge `mcpServerStatus/list`, puis `mcpServer/tool/call` sur `game_status`. Aucun tour de modèle, aucun message à un tiers. Une réponse `UNKNOWN` signifie que l’appel a réussi sans partie attestée.
+
+## Vérifier et gérer
+
+Utiliser la commande de la plateforme en remplaçant le dernier mot.
+
+| Opération   | Effet attendu                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------- |
+| `install`   | Installer et tester. Une exécution identique ne réécrit pas le TOML.                                          |
+| `check`     | Importer et construire les outils dans l’environnement attendu.                                               |
+| `configure` | Rattacher l’environnement déjà préparé après déplacement du dépôt.                                            |
+| `doctor`    | Afficher les outils effectivement découverts et le statut du premier appel.                                   |
+| `update`    | Après la mise à jour habituelle de l’assistant, préparer le nouveau verrou, reconfigurer et tester.           |
+| `uninstall` | Retirer seulement le bloc géré. Les sauvegardes, dépendances et mesures restent locales pour la restauration. |
+| `rollback`  | Remettre seulement le bloc de la dernière sauvegarde, sans toucher aux autres modifications du TOML.          |
+
+La réversion de configuration ne restaure pas le code du dépôt. Pour revenir à un ensemble antérieur, rétablir les sources correspondantes selon le [guide de sauvegarde](../sauvegarde-donnees.md) puis relancer `update`. Pour effacer les caches locaux après désinstallation, fermer les clients concernés et supprimer uniquement le dossier technique `.runtime/mcp` du dépôt si aucun retour arrière n’est nécessaire. Les sauvegardes du TOML peuvent contenir des secrets, les garder privées.
+
+## Connexion et dépannage
+
+Dans un nouveau fil Codex Desktop, vérifier la liste du serveur **monifactory**. Si une ancienne session a gardé son inventaire d’outils, recharger les MCP ou ouvrir une nouvelle session. Le moteur Codex déjà démarré par le jeu peut également conserver l’ancienne configuration jusqu’à son prochain démarrage. Nul besoin de lancer une seconde interface.
+
+- **CLI introuvable** — ouvrir Codex, vérifier la commande `codex` ou définir `CODEX_BIN` pour le profil. `doctor` distingue l’absence du CLI de l’absence d’outils.
+- **Configuration manuelle détectée** — l’installateur laisse l’entrée et ses commentaires intacts. Comparer les chemins avec l’exemple. Ne pas ajouter un second bloc portant le même nom. Idem si la signature du bloc géré a changé.
+- **Import ou paquet absent** — vérifier la version de Python, la connexion PyPI et l’architecture. Relancer `install`. Une dépendance sans roue compatible interrompt l’installation avant la configuration.
+- **Serveur découvert, données absentes** — consulter [les relevés attendus](diagnostic.md). Le jeu doit avoir chargé le JAR installé. La version sur disque ne garantit pas la version chargée.
+- **MCP indisponible** — Discussion conserve sa collecte habituelle, ses protections et son contexte. Les permissions individuelles des autres outils Codex restent en vigueur.
+
+Références officielles [configuration MCP de Codex](https://developers.openai.com/codex/mcp/) et [API locale app-server](https://developers.openai.com/codex/app-server/).

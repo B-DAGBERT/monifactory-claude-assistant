@@ -1,0 +1,7 @@
+# Exemple manuel seulement. L'installateur génère les chemins absolus pour le poste.
+[mcp_servers.monifactory]
+command = "/chemin/du/depot/.runtime/mcp/env-3.12-EMPREINTE/bin/python"
+args = ["-I", "-B", "/chemin/du/depot/monifactory_assistant/mcp_server/entry.py"]
+cwd = "/chemin/du/depot"
+startup_timeout_sec = 20
+tool_timeout_sec = 30

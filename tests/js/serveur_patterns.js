@@ -28,8 +28,9 @@ const handlers = {}, ticks = [], sent = []
 const ids = new Map()
 function cle(id, fluide) {
   if (!ids.has(id)) {
-    const k = { getId: () => ({ toString: () => id }) }
+    const k = { getId: () => ({ toString: () => id }), hasTag: () => false }
     if (fluide) k.getFluid = () => ({})
+    else k.getItem = () => ({})
     ids.set(id, k)
   }
   return ids.get(id)
@@ -94,6 +95,16 @@ const compteur = {
   get: k => stock.get(String(k.getId())) || 0,
   keySet: () => collection([...stock.keys()].map(id => cle(id, id === 'minecraft:water')))
 }
+if (scenario === 'ambigus') {
+  stock.set('test:commun', 128)
+  stock.set('test:nbt', 256)
+  stock.set('test:fluide', 5000)
+  const cles = compteur.keySet()
+  cle('test:fluide').getFluid = () => ({})
+  cle('test:nbt').hasTag = () => true
+  cles.items.push({getId: () => 'test:commun', getFluid: () => ({}), hasTag: () => false})
+  compteur.keySet = () => cles
+}
 function grille(taille, classes) {
   return {
     size: () => taille, equals(autre) { return autre === this },
@@ -106,15 +117,45 @@ const cable = { name: 'CableBusBlockEntity' }, machineGt = { name: 'MEPatternBuf
 const blocProvider = { name: 'PatternProviderBlockEntity' }, part = { name: 'PatternProviderPart' }
 const principal = grille(30, new Map([[cable, [{}]], [blocProvider, [visible, protege]], [machineGt, [buffer]], [part, []]]))
 const petit = grille(3, new Map([[cable, [{}]]]))
-const noeud = g => ({ getGridNode: d => ({ getGrid: () => g }) })
+function cpu(min, max, visible) {
+  return {
+    getLevel: () => level, isDestroyed: () => false,
+    getBoundsMin: () => new BlockPos(min, 64, 2), getBoundsMax: () => new BlockPos(max, 64, 2),
+    isBusy: () => true, isActive: () => true, getAvailableStorage: () => 4096,
+    getCoProcessors: () => 2,
+    getName: () => { throw Error('Aucun nom personnel') },
+    getJobStatus: () => {
+      if (!visible) throw Error('Lecture interdite')
+      return {
+        crafting: () => pile('minecraft:stick', 4), totalItems: () => 32, progress: () => 10,
+        elapsedTimeNanos: () => 1350000000
+      }
+    }
+  }
+}
+const cpus = [cpu(4, 5, false), cpu(6, 8, true), cpu(9, 90, false), cpu(64, 64, false)]
+principal.getCraftingService = () => ({
+  getCpus: () => ({ ...collection(cpus), size: () => cpus.length })
+})
+let accesRefuses = 0
+const noeud = (g, x = 1) => ({
+  ...entiteBloc(x, 64, 2),
+  getGridNode() {
+    if (g === refuse) accesRefuses++
+    return { getGrid: () => g }
+  }
+})
+const refuse = grille(120,new Map())
+const prive = { ...noeud(refuse,9), getMetaMachine: () => ({ prive:true }) }
+const inexistant = noeud(refuse,64)
 const chunks = scenario === 'vide' ? {} : {
-  '0,0': { getBlockEntities: () => ({ values: () => collection([{ coffre: true }, noeud(principal), noeud(principal)]) }) },
-  '1,0': { getBlockEntities: () => ({ values: () => collection([noeud(petit)]) }) }
+  '0,0': { getBlockEntities: () => ({ values: () => collection([{ coffre: true }, noeud(refuse,5), prive, inexistant, noeud(principal), noeud(principal)]) }) },
+  '1,0': { getBlockEntities: () => ({ values: () => collection([noeud(petit,16)]) }) }
 }
 const player = { level, getName: () => ({ getString: () => 'Ben' }), getX: () => 8.5, getY: () => 64, getZ: () => 8.5, sendData: (c, d) => sent.push([c, d]) }
 const Java = { loadClass: name => ({
   'java.util.ArrayList': ArrayList, 'net.minecraft.core.BlockPos': BlockPos,
-  'com.gregtechceu.gtceu.common.machine.owner.MachineOwner': { canOpenOwnerMachine: () => true }
+  'com.gregtechceu.gtceu.common.machine.owner.MachineOwner': { canOpenOwnerMachine: (j,m) => !m.prive }
 })[name] || (() => { throw new Error('classe inconnue ' + name) })() }
 // Horloge simulée : chaque lecture avance d'une milliseconde, le budget par tick se fait sentir.
 let horloge = 1790000000000
@@ -126,8 +167,12 @@ const dimension = scenario === 'autre-dimension' ? 'minecraft:the_nether' : 'min
 const data = { getInt: k => ({ n: 3 })[k], contains: k => k === 'n' || k === 'dimension', getString: k => k === 'dimension' ? dimension : '' }
 handlers['assistant_ia_patterns']({ data, player })
 let tours = 0
-for (; tours < 400 && sent.length === 0; tours++) ticks.forEach(f => f({ server: { players: [player] } }))
-const sortie = { tours, envois: sent.length }
+for (; tours < 400 && sent.length === 0; tours++) {
+  if (scenario === 'retrait' && tours > 5) level.mayInteract = () => false
+  let connecte = scenario === 'reconnexion' && tours > 5 ? {...player} : player
+  ticks.forEach(f => f({ server: { players: [connecte] } }))
+}
+const sortie = { tours, envois: sent.length, accesRefuses }
 if (sent.length > 0) {
   const [canal, d] = sent[0]
   let json = ''

@@ -163,3 +163,7 @@ Dans `test_question_lifecycle`, `tests.test_question_lifecycle` rejoue « Retien
 `test_production_service` exerce les deux files audio avec des barrières de test et des sorties sonores simulées. Le test `test_revoked_production_voice_and_provider_recall_across_worlds` retire le reçu pendant la synthèse dans A, passe dans B et démarre une nouvelle conversation. Il contrôle les phrases jouées et les prompts reçus par un CLI Claude simulé, y compris le rappel après renouvellement dans B.
 
 Dans une copie du pack, rejouer une explication vocale Production avec la capture valide puis révoquée pendant l’attente, avec la voix neuronale et le secours natif de la plateforme.
+
+## Diagnostic MCP
+
+Le [serveur local](../mcp/README.md) est facultatif. [Codex](../../monifactory_assistant/providers/codex.py) privilégie ses outils en lecture seule pour les questions de partie. Le contexte automatique et les autres permissions restent inchangés. Vérifier la découverte et un appel réel par `python -m monifactory_assistant.commands.mcp doctor`.

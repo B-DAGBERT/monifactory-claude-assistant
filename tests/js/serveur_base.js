@@ -19,7 +19,8 @@ const DIR = name => DIRS[FACES.indexOf(name)]
 
 // Une ArrayList Java : copie d'une collection, lue par indice ou par itérateur.
 class ArrayList {
-  constructor(x) { this.items = Array.from(x.items || x) }
+  constructor(x = []) { this.items = Array.from(x.items || x) }
+  add(x) { this.items.push(x) }
   size() { return this.items.length }
   get(i) { return this.items[i] }
   iterator() { let i = 0, a = this.items; return { hasNext: () => i < a.length, next: () => a[i++] } }
@@ -67,7 +68,7 @@ const objetAleatoire = (id, min, max) => ({
   getItems: () => { throw new Error('tirage interdit') }, getAmount: () => { throw new Error('tirage interdit') }
 })
 // IntCircuitIngredient : un Ingredient simple.
-const circuit = n => ({ getItems: () => tableauJava([pile('gtceu:programmed_circuit', 1, { config: n })], 'net.minecraft.world.item.ItemStack') })
+const circuit = n => ({ getFirst: () => pile('gtceu:programmed_circuit', 1, { config: n }) })
 const liquide = (id, n) => ({ getAmount: () => n, getStacks: () => tableauJava([fluide(id, n)], 'net.minecraftforge.fluids.FluidStack') })
 const contenu = (ingredient, chance) => ({ content: ingredient, chance: chance == null ? 10000 : chance, maxChance: 10000, tierChanceBoost: 0 })
 function recette(id, duree, o) {
@@ -188,6 +189,13 @@ const conduite = {
   isAcidProof: () => false, isCryoProof: () => false, isPlasmaProof: () => false
 }
 const fil = { getVoltage: () => 32, getAmperage: () => 1, getLossPerBlock: () => 1, isSuperconductor: () => false }
+class Compteur {
+  constructor() { Object.assign(this, energie(32, 65536, 2048, 2, 2048, 2)) }
+  inputsEnergy(dir) { return dir.name !== 'east' }
+  outputsEnergy(dir) { return dir.name === 'east' }
+  getInputPerSec() { return 4096 }
+  getOutputPerSec() { return 2048 }
+}
 
 // ---------- AE2 ----------
 class CablePart { getPartItem() { return { id: 'ae2:fluix_glass_cable' } } }
@@ -228,6 +236,89 @@ poser([6, 64, 6], 'lootr:lootr_chest', coffre())
 poser([14, 64, 14], 'minecraft:chest', coffre(), inventaire([pile('minecraft:diamond', 64)]))
 poser([2, 64, 6], 'gtceu:mv_macerator', machine(etranger))
 poser([85, 64, 5], 'gtceu:lv_macerator', machine(broyeur))
+if (scenario === 'diagnostics') {
+  // Le motif natif de RecipeHelper est suivi d'un séparateur littéral puis d'une capacité.
+  const composant = key => ({ getContents: () => ({ getKey: () => key }) })
+  const raison = {
+    getString: () => 'Übersetzung',
+    m_214077_: () => ({ m_237508_: () => 'gtceu.recipe_logic.insufficient_out' }),
+    m_7532_: () => collection([{}, composant('recipe.capability.eu.name')])
+  }
+  const recetteTest = recette('gtceu:test', 40, {
+    ii: [
+      contenu({getItems() { throw Error('méthode masquée') }, first: pile('minecraft:iron_ore', 4)}),
+      contenu({m_43908_: () => piles('minecraft:gold_ore', 2)})
+    ],
+    oi: [contenu({})],
+    tfi: [contenu(liquide('minecraft:water', 3))]
+  })
+  recetteTest.conditions = collection([{
+    getTranslationKey: () => 'gtceu.recipe.condition.cleanroom',
+    isReverse: () => false, isOr: () => true
+  }])
+  recetteTest.data = { getInt: key => key === 'ebf_temp' ? 1700 : 0 }
+  turbine.getRecipeLogic = () => ({
+    ...logique('WAITING', {recette: recetteTest}), getWaitingReason: () => raison
+  })
+  const sorties = Array.from({length: 33}, () => contenu(objet('test:dust', 1)))
+  four.getRecipeLogic = () => ({
+    ...logique('IDLE', {recette: recette('test:surcharge', 10, {oi: sorties})}),
+    getFailureReasons: () => collection([
+      { getContents: () => ({ getKey: () => 'gtceu.recipe_logic.insufficient_in' }),
+        getSiblings: () => collection([{}, composant('recipe.capability.fluid.name')]) },
+      composant('texte arbitraire à ne pas envoyer'),
+      { getString: () => 'texte libre' }
+    ])
+  })
+  for (const [i, id] of ['functionalstorage:ender_drawer', 'sophisticatedstorage:storage_io',
+    'sophisticatedstorage:storage_input', 'sophisticatedstorage:storage_output',
+    'sophisticatedstorage:storage_link'].entries()) poser([i, 65, 5], id, coffre())
+}
+if (scenario === 'erreurs') {
+  let premier = true
+  four.getFrontFacing = () => {
+    if (premier) {
+      premier = false
+      throw Error('contenu sensible')
+    }
+    return DIR('north')
+  }
+}
+if (scenario === 'energie') {
+  poser([4, 64, 1], 'gtceu:ev_diode', machine({
+    getPos: () => new BlockPos(4, 64, 1), getDefinition: () => definition(4), getAmps: () => 2,
+    getFrontFacing: () => DIR('east'), getLevel: () => level
+  }))
+  poser([4, 64, 2], 'gtceu:ev_diode', machine({
+    getPos: () => new BlockPos(4, 64, 2), getDefinition: () => definition(4),
+    getFrontFacing: () => DIR('west'), getLevel: () => level
+  }))
+  poser([4, 64, 3], 'gtceu:cleanroom', machine({
+    getPos: () => new BlockPos(4, 64, 3), getDefinition: () => definition(1), getTier: () => 3,
+    getParts: () => collection([hatchEnergie]), isFormed: () => true, isClean: () => false,
+    getCleanroomReceivers: () => collection([four]),
+    addDisplayText(lignes) {
+      lignes.add({ getContents: () => ({}) })
+      lignes.add({ getContents: () => ({ getKey: () => 'gtceu.multiblock.cleanroom.clean_amount', getArgs: () => [94] }) })
+    },
+    getRecipeLogic: () => ({ ...logique('IDLE', { progres: 20 }), getMaxProgress: () => 80 })
+  }))
+  poser([4, 64, 4], 'gtceu:maintenance_hatch', machine({
+    getDefinition: () => definition(1), getNumMaintenanceProblems: () => 3
+  }))
+  Object.assign(monde.get('8,64,14').entity, {
+    getBlockedConnections: () => 72, getPaintingColor: () => 256,
+    getAverageAmperage: () => 1.25, getAverageVoltage: () => 31.5
+  })
+  // Le propriétaire du Controller peut être différent de celui d'un hatch.
+  pieces.push(etranger)
+  let filtre = pile('gtceu:item_filter', 1)
+  filtre.copy = () => ({ copie: true })
+  convoyeur.getFilterHandler = () => ({ getFilterItem: () => filtre })
+  pompe.getFilterMode = () => 'FILTER_INSERT'
+  pompe.getAttachItem = () => pile('gtceu:fluid_filter', 1, {copy: () => ({ copie: true })})
+  pompe.getAllowFlow = () => 'DISABLED'
+}
 if (scenario === 'degrade') {
   // Une longue ligne de pipes (une pompe sur le plus loin) : le relevé dépasse les pages permises.
   for (let x = 16; x < 46; x++) {
@@ -296,6 +387,22 @@ const classes = {
   'net.minecraftforge.common.capabilities.ForgeCapabilities': { FLUID_HANDLER: 'fh' },
   'com.gregtechceu.gtceu.common.machine.owner.MachineOwner': { canOpenOwnerMachine: (p, mm) => mm !== etranger },
   'com.gregtechceu.gtceu.api.recipe.RecipeHelper': RecipeHelper,
+  'com.gregtechceu.gtceu.api.capability.GTCapabilityHelper': {
+    getEnergyContainer: (_, pos) => pos.z === 1 ? new Compteur() : null
+  },
+  'com.gregtechceu.gtceu.api.machine.trait.NotifiableEnergyContainer': Compteur,
+  'com.gregtechceu.gtceu.api.cover.filter.ItemFilter': {
+    loadFilter: f => f.copie ? {
+      getMatches: () => tableauJava([pile('minecraft:diamond', 1), pile('minecraft:air', 0)], 'ItemStack'),
+      isBlackList: () => false, isIgnoreNbt: () => true
+    } : null
+  },
+  'com.gregtechceu.gtceu.api.cover.filter.FluidFilter': {
+    loadFilter: f => f.copie ? {
+      getMatches: () => tableauJava([fluide('minecraft:water', 1000)], 'FluidStack'),
+      isBlackList: () => true, isIgnoreNbt: () => false
+    } : null
+  },
   'com.gregtechceu.gtceu.api.capability.recipe.ItemRecipeCapability': { CAP: 'item' },
   'com.gregtechceu.gtceu.api.capability.recipe.FluidRecipeCapability': { CAP: 'fluid' },
   'com.gregtechceu.gtceu.common.item.IntCircuitBehaviour': IntCircuitBehaviour,
@@ -319,7 +426,8 @@ if (scenario === 'pages') {
   plafond('TAILLE_PARTIE', 400)
   plafond('BASE_PARTIES_PAGE', 3)
 } else if (scenario === 'degrade') {
-  plafond('TAILLE_PARTIE', 150)
+  // Place pour les deux covers proches, état des tuyaux et leurs dates comprises.
+  plafond('TAILLE_PARTIE', 175)
   plafond('BASE_PARTIES_PAGE', 3)
 } else if (scenario === 'octets') {
   // Texte hors ASCII laissé tel quel : les pages se coupent alors à TAILLE_MAX octets, pas au nombre
@@ -361,7 +469,8 @@ const termines = () => envois.filter(e => e.canal === 'assistant_ia_base' && e.d
 function tourner(max, arret) {
   for (let i = 0; i < max && !arret(); i++) {
     tick++
-    ticks.forEach(f => f({ server: { players: collection([joueur]) } }))
+    let connecte = scenario === 'reconnexion' && tick > 5 ? {...joueur} : joueur
+    ticks.forEach(f => f({ server: { players: collection([connecte]) } }))
   }
 }
 if (scenario === 'autre-dimension') {
@@ -378,7 +487,7 @@ if (scenario === 'autre-dimension') {
   tourner(5, () => false)
   demander(8, OW)
   tourner(3000, () => termines() >= 2)
-} else if (scenario === 'cadence') {
+} else if (scenario === 'cadence' || scenario === 'erreurs') {
   // Une demande pendant le relevé, une autre pendant le délai : la dernière seule est servie, 600 ticks
   // après le début du premier relevé.
   demander(7, OW)

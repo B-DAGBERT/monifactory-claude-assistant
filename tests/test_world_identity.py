@@ -151,13 +151,19 @@ public class IdentiteMondeTest {
   assert exported().get("monde").getAsString().equals(world);
   assert IdentiteMonde.annoterPaquet(new Origin(new NetworkEvent.Context(a)),tag);
   assert tag.getString("assistant_monde").equals(world)&&tag.getString("assistant_session").equals(first);
+  assert IdentiteMonde.releveCourant(tag);
   assert !IdentiteMonde.annoterPaquet(new Object(),tag);
+  assert !IdentiteMonde.releveCourant(tag);
+  assert IdentiteMonde.annoterPaquet(new Origin(new NetworkEvent.Context(a)),tag);
   mc.level.name="minecraft:the_nether";tick();
   assert IdentiteMonde.session().equals(first)&&IdentiteMonde.monde().equals(world);
   assert exported().get("dimension").getAsString().equals("minecraft:the_nether");
   var b=new Connection();mc.listener=new ClientPacketListener(b);mc.server=new ServerData("server.test:25565");
   tick();
   assert !IdentiteMonde.session().equals(first)&&IdentiteMonde.monde().isEmpty();
+  assert !IdentiteMonde.releveCourant(tag);
+  for(String canal : new String[]{"assistant_ia_monde","assistant_ia_base","assistant_ia_patterns"})
+   assert cancelled(canal,new Origin(new NetworkEvent.Context(a))):"stale Forge proof (legacy)";
   assert !IdentiteMonde.annoterPaquet(new Origin(new NetworkEvent.Context(a)),tag);
   IdentiteMonde.recevoirGregTech(a,GT);assert IdentiteMonde.monde().isEmpty();
   IdentiteMonde.recevoirGregTech(b,GT);assert IdentiteMonde.monde().equals(world);

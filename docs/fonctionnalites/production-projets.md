@@ -30,3 +30,9 @@ python -m unittest discover -s tests -p 'test_native_production_lots.py'
 ```
 
 Dans une copie du pack, calculer depuis un coffre ouvert, déplacer un objet puis vérifier l’invalidation. Rejouer avec un changement de branche EMI et une reconnexion. [Preuves natives et cas à rejouer](../qualification-v2-native-stock-lots.md), [isolation par monde](../isolation-mondes.md).
+
+## Diagnostic MCP
+
+L’outil `production` emploie le planificateur et CraftTree pour une simulation sans réservation. [Calcul et limites](../mcp/recettes.md) · [Chaînes](../../monifactory_assistant/mcp_server/chains.py) · `tests.test_mcp_recipes`.
+
+La [comparaison des cadences](../../monifactory_assistant/mcp_server/throughput.py) regroupe les postes actifs et les intrants communs. La simulation de capacité ne crée aucune réservation. Rejouer `tests.test_mcp_v2.InstalledLines` et `tests.test_mcp_stock_v2`.

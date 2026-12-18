@@ -135,19 +135,31 @@ public final class IdentiteMonde {
         exporter();
     }
 
+    /** Preuve posée par Forge, contrôlée de nouveau lors du traitement de la réponse KubeJS. */
+    public static synchronized boolean releveCourant(CompoundTag donnees) {
+        actualiser();
+        return donnees != null
+                && disponible()
+                && !ETAT.monde().isEmpty()
+                && !ETAT.session().isEmpty()
+                && ETAT.monde().equals(donnees.getString("assistant_monde"))
+                && ETAT.session().equals(donnees.getString("assistant_session"));
+    }
+
     /** Appelée juste avant l'événement JS, avec le contexte réseau conservé par Architectury. */
     public static synchronized boolean annoterPaquet(Object contexte, CompoundTag donnees) {
         actualiser();
-        if (!(contexte instanceof OrigineForge source) || donnees == null) return false;
+        if (donnees == null) return false;
+        // Supprimer toute annotation distante, même sans l'accesseur Forge en mode historique.
+        donnees.remove("assistant_monde");
+        donnees.remove("assistant_session");
+        if (!(contexte instanceof OrigineForge source)) return false;
         NetworkEvent.Context forge = source.assistantia$contexte();
         if (forge == null
                 || !ETAT.origineValide(forge.getNetworkManager())
                 || forge.getNetworkManager() != connexion()) return false;
         String monde = disponible() ? ETAT.monde() : "";
         String session = disponible() ? ETAT.session() : "";
-        // Supprimer une annotation éventuellement reçue du serveur avant de poser la preuve locale.
-        donnees.remove("assistant_monde");
-        donnees.remove("assistant_session");
         if (monde.isEmpty() || session.isEmpty()) return mode == Mode.HISTORIQUE;
         donnees.putString("assistant_monde", monde);
         donnees.putString("assistant_session", session);

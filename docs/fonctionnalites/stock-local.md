@@ -42,3 +42,32 @@ python -m unittest tests.test_stats_publication tests.test_bridge_world_scope
 ```
 
 Dans une copie du pack, déplacer la même pile entre poches, sac et tampon. Comparer le manque dans EMI, Repérage, Réseau ME et Envoyer. Rejouer après fermeture du coffre, déchargement et reconnexion. [Recette du coffre tampon](../developpement.md#recette-coffre-tampon-en-jeu), [guide des transferts](../emi-transferts.md#coffres-tampons).
+
+## Diagnostic MCP
+
+L’outil `stock` partage les [observations de Production](../../monifactory_assistant/production/knowledge.py). Chercher par exemple `{"item":"#gtceu:circuits/hv"}` pour les variantes EMI ou `{"item":"gtceu:ram_chip","quantity":8}` pour confronter un besoin au stock. Une position de l’une ou l’autre moitié d’un Double Chest retrouve la même ligne avec les deux `positions` quand le regroupement est attesté ou déduit. Une recherche par tag conserve les variantes distinctes.
+
+Pour un ID exact, sans filtre de source ni de position, lire les champs suivants.
+
+| Champ                               | Interprétation                                                                                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `observations`                      | Quantités par emplacement et par source. Les machines et l’historique restent séparés.                                                                                          |
+| `observed_by_source`                | Quantités admissibles au calcul indicatif dans les poches, les stockages physiques d’une trame et le plus grand stock ME retenu pour cet ID.                                    |
+| `planning_hint`                     | Maximum de ces vues. Une même pile peut apparaître à la fois dans un tiroir, un bus ME ou une observation décalée des poches.                                                   |
+| `potential_overlap`                 | Plusieurs vues susceptibles de se recouvrir. Le maximum peut sous-estimer des stocks réellement indépendants.                                                                   |
+| `production_observed`               | Projection prudente de Production par ID. Sans révision de transfert commune, les poches ont priorité. Le calcul natif garde sa propre attestation de clic et ses réservations. |
+| `unconfirmed`, `surplus_vs_request` | Écart à la quantité demandée, inconnu sans indice exploitable. Un excédent sur une recette ne suffit pas à démontrer une surproduction.                                         |
+| `reserved`, `transferable`          | `null` quand les réservations et les droits de transfert ne sont pas attestés.                                                                                                  |
+
+Le relevé Forge synchronisé inclut déjà les backpacks portés. À défaut, le repli KubeJS décrit seulement les poches. Les anciennes trames ne publient ni la liste des tampons et exclusions de `CoffreTampon`, ni l’option des sacs dans les crafts. Un bloc explicitement marqué `exclu` reste hors du calcul, y compris si l’autre moitié du coffre ou un bus ME pourrait le réintroduire. Sans marque, un indice du MCP ne vaut jamais permission de retrait. EMI, Repérage, Collecte, Réseau ME et Envoyer gardent leurs propres contrôles natifs.
+
+### Conteneurs vérifiés
+
+L’inventaire des ressources `assets/*/blockstates` des JAR et le catalogue EMI local ont permis de vérifier les familles suivantes.
+
+- Functional Storage 1.2.14 et ses extensions Rubber Drawers 1.1 et Thermal Drawers 1.0 utilisent le namespace `functionalstorage`. Les variantes de bois, `framed`, `rubber`, `treated` et `rubberwood` couvrent les suffixes `_1`, `_2` et `_4`. Les quatre formes compactantes partagent une réserve entre leurs conversions. Plusieurs formes visibles à la fois restent hors allocation (`ineligible=shared_forms`).
+- Sophisticated Storage 1.4.23.1468 expose Chest, Barrel, Shulker Box et les quatre valeurs de Limited Barrel, du modèle de base au Netherite. Les noms réels incluent `limited_barrel_1` et `limited_iron_barrel_4`. Les six modèles posés de Sophisticated Backpacks 3.24.21.1515 sont distincts du sac porté.
+- Vanilla couvre Chest, Trapped Chest, Barrel et Shulker Boxes. Les contrôleurs, extensions, connecteurs, accès distants, Ender Drawers, Armory Cabinets et inventaires de machines restent hors du total physique. Les Fluid Drawers, cellules et seaux ne produisent aucun volume déduit d’un simple ID d’objet. Une cuve observée est exprimée en mB.
+- Une vue ME n’entre dans l’indice qu’avec droits de nœud confirmés et trame exploitable. Le script serveur 15 distingue `stock_fluides` et signale les IDs écartés dans `stock_ambigu`. Une ancienne clé ME non typée ne confirme aucun volume de fluide.
+
+Une trame tronquée, des jumeaux contradictoires ou les droits incertains d’une moitié ne donnent aucun stock utilisable sur le conteneur concerné. Une mémoire dont l’horloge est en avance ne remplace jamais une observation actuelle. Voir la [projection MCP](../../monifactory_assistant/mcp_server/stock.py), les [limites](../mcp/architecture.md) et les contrôles `tests.test_mcp_stock_v2`, `tests.test_mcp_server.ScopeTests`, `tests.test_production_knowledge` et `tests.test_production_stock_matrix`.

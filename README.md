@@ -17,6 +17,12 @@ chaque poste. Les conversations, relevés de coffres et filons restent locaux.
 
 [Installation détaillée, configuration et dépannage](docs/installation.md)
 
+## Interroger ta partie avec Codex
+
+Après l’installation normale, ouvre **Installer MCP.command** sur Mac ou **Installer MCP.bat** sous Windows. Dans un nouveau fil Codex, demande « Quelle machine est sous mon viseur et pourquoi attend-elle ? ». Le serveur local lit les relevés de ta partie et le catalogue EMI. Les simulations laissent le monde intact. Discussion fonctionne aussi sans le MCP.
+
+[Guide MCP](docs/mcp/README.md) · [Installation et retour arrière](docs/mcp/installation.md) · [Tests et limites par plateforme](docs/mcp/tests.md)
+
 ## Trouver la bonne fonction
 
 | Besoin                                    | Où aller                                                                                                       |

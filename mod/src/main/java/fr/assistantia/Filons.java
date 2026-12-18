@@ -406,7 +406,7 @@ public final class Filons {
         if (id.equals(monde) && connexion == mc.getConnection() && generation.equals(actuelle)) {
             // Une dimension différente conserve les filons du même monde, mais pas son enveloppe.
             JsonObject actuel = new JsonObject();
-            Pont.annoterContexte(actuel);
+            Pont.annoterReleve(actuel);
             if (!actuel.equals(contexteExport)) {
                 PUBLICATION.invaliderExport(DOSSIER.resolve("filons_mod.json"));
                 contexteExport = actuel;
@@ -420,7 +420,7 @@ public final class Filons {
         connexion = mc.getConnection();
         generation = actuelle;
         contexteExport = new JsonObject();
-        Pont.annoterContexte(contexteExport);
+        Pont.annoterReleve(contexteExport);
         tpConnexion = null;
         tpSession = "";
         vider();

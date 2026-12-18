@@ -79,10 +79,11 @@ public class EchangesKubeJSTest {
   check(Ecritures.attendre(5000)&&Files.readString(dossier.resolve("monde.json")).equals(ecrit),"malformed frame never written");
   String erreur=EchangesKubeJS.erreurMonde();
   check(!erreur.isEmpty()&&EchangesKubeJS.erreurMonde().isEmpty(),"malformed frame reported once");
-  check(EchangesKubeJS.transmettreMonde(paquet("{\"dimension\":\"x:y\",\"t\":7}"),1,"","",""),"legacy frame");
+  check(EchangesKubeJS.transmettreMonde(paquet("{\"dimension\":\"x:y\",\"t\":7,\"monde_actif\":\"forged\",\"session_monde\":\"forged\",\"dimension_monde\":\"x:y\",\"recu\":1}"),1,"","",""),"legacy frame");
   check(Ecritures.attendre(5000),"legacy written");
   var ancien=JsonParser.parseString(Files.readString(dossier.resolve("monde.json"))).getAsJsonObject();
   check(ancien.get("t").getAsInt()==7&&!ancien.has("monde_actif"),"legacy frame written without annotation");
+  check(!ancien.has("session_monde")&&!ancien.has("dimension_monde")&&ancien.get("recu").getAsLong()>1,"untrusted scope and receipt discarded");
   check(EchangesKubeJS.recu("","","")>0,"legacy reception");
   check(!EchangesKubeJS.transmettreMonde(paquet("{}"),0,W,S,DIM)&&!EchangesKubeJS.transmettreMonde(paquet("{}"),31,W,S,DIM)&&!EchangesKubeJS.transmettreMonde(null,1,W,S,DIM),"part count bounds");
   check(EchangesKubeJS.publier("etat.json","{\"t\":1}")&&EchangesKubeJS.publier("quetes.json","{}"),"script frames accepted");
@@ -203,7 +204,7 @@ BASE_STUBS = {
 public class Minecraft {private static final Minecraft INSTANCE = new Minecraft();
  public final Options options = new Options();
  public net.minecraft.client.player.LocalPlayer player; public Niveau level;
- public net.minecraft.world.phys.HitResult hitResult; public Object connection;
+ public net.minecraft.world.phys.HitResult hitResult; public Object connection, screen;
  public boolean memeThread = true; public final java.util.List<Runnable> taches = new java.util.ArrayList<>();
  public static Minecraft getInstance() {return INSTANCE;}
  public boolean isSameThread() {return memeThread;} public void execute(Runnable tache) {taches.add(tache);}
@@ -222,6 +223,7 @@ public class HitResult {public enum Type {MISS, BLOCK, ENTITY} public Type getTy
     "net.minecraft.world.phys.BlockHitResult": """
 public class BlockHitResult extends HitResult {private final net.minecraft.core.BlockPos pos;
  public BlockHitResult(net.minecraft.core.BlockPos pos) {this.pos = pos;}
+ public enum Face {DOWN, UP, NORTH} public Face getDirection() {return Face.NORTH;}
  public Type getType() {return Type.BLOCK;} public net.minecraft.core.BlockPos getBlockPos() {return pos;}}
 """,
     "net.minecraft.core.BlockPos": "public record BlockPos(int getX, int getY, int getZ) {}",
@@ -419,7 +421,15 @@ var Client = {player: joueur, screen: null, font: {width: s => s.length * 6}, op
 var JsonIO = {read: () => null, of: v => ({getAsJsonObject: () => v}),
   write: (path, data) => ecritures.push([path, JSON.parse(JSON.stringify(data))]),
   parseRaw: s => { throw Error('fallback parse not expected'); }};
-var Platform = {isLoaded: () => true};
+var Platform = {
+  isLoaded: id => !sansMod || id !== 'assistantia',
+  getMcVersion: () => '1.20.1',
+  getInfo(id) {
+    if (id === 'emi') throw Error('absent');
+    let version = {assistantia: '1.0.0-shared.90', gtceu: '7.5.3', ae2: 'texte non fiable'}[id];
+    return version ? {getVersion: () => version} : null;
+  }
+};
 var ClientEvents = {tick: fn => { runTick = fn; }, paintScreen: fn => {}};
 var NetworkEvents = {dataReceived: (canal, fn) => {
   recevoirs[canal] = fn;
@@ -465,6 +475,65 @@ def run_script(test, scenario, *, without_mod=False, console_errors=(), deferred
 
 
 class KubeJSChangeOnlyTests(unittest.TestCase):
+    def test_loaded_mod_versions_are_native_bounded_and_optional(self):
+        r = run_script(self, "tick(20); r = dernier(publies, 'etat.json');")
+        self.assertEqual(r["version_script"], 24)
+        self.assertEqual(r["version_mod"], "1.0.0-shared.90")
+        self.assertEqual(r["versions_chargees"], {"minecraft": "1.20.1", "gtceu": "7.5.3"})
+        no_mod = run_script(
+            self,
+            "tick(20); r = dernier(ecritures, 'kubejs/assistant/etat.json');",
+            without_mod=True,
+        )
+        self.assertIsNone(no_mod["version_mod"])
+
+    def test_native_target_uses_only_the_actual_crosshair(self):
+        r = run_script(
+            self,
+            r"""
+        BaseStub.viseeActuelle = () => [2, 64, -3, 5];
+        joueur.getXRot = () => -25.5;
+        tick(20);
+        r.hit = dernier(publies, 'etat.json').cible;
+        r.pitch = dernier(publies, 'etat.json').pitch;
+        BaseStub.viseeActuelle = () => null;
+        tick(20);
+        r.miss = dernier(publies, 'etat.json').cible;
+        BaseStub.viseeActuelle = () => [4, 33, 5, 2];
+        Client.screen = {getTitle: () => composant('Menu')};
+        tick(20);
+        r.menu = dernier(publies, 'etat.json').cible;
+        """,
+        )
+        self.assertEqual(r["hit"], {"p": [2, 64, -3], "b": "minecraft:chest", "face": "east"})
+        self.assertEqual(r["pitch"], -25.5)
+        self.assertIsNone(r["miss"])
+        self.assertIsNone(r["menu"])
+
+    def test_forge_proof_is_checked_in_legacy_mode_for_all_three_server_channels(self):
+        r = run_script(
+            self,
+            r"""
+        var W = 'm1_' + 'a'.repeat(64), S = '1'.repeat(32);
+        identiteForge.monde = () => W;
+        identiteForge.session = () => S;
+        identiteForge.releveCourant = d => d.ok;
+        tick(20);
+        function page(session, ok) {
+          let valeurs = {assistant_monde: W, assistant_session: session};
+          return {data: {ok, getInt: k => 1, getString: k => valeurs[k] || ''}};
+        }
+        for (const canal of ['assistant_ia_base', 'assistant_ia_patterns', 'assistant_ia_monde']) {
+          recevoirs[canal](page(S, false));
+          recevoirs[canal](page('2'.repeat(32), true));
+          recevoirs[canal](page(S, true));
+        }
+        r.frames = [baseTransmis, patternsTransmis, transmis];
+        """,
+        )
+        frame = [1, "m1_" + "a" * 64, "1" * 32, "minecraft:overworld"]
+        self.assertEqual(r["frames"], [[frame], [frame], [frame]])
+
     def test_state_is_confirmed_every_two_seconds_and_written_on_change(self):
         r = run_script(
             self,

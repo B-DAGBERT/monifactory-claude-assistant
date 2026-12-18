@@ -148,3 +148,9 @@ Le contrat rejoue aussi un import compensant la première pile, suivi d’un exp
 troisième prise, une baisse d’une unité sur un stock supérieur au plafond du plan et une
 livraison après l’émission de la requête. Il mesure la cellule, le bain, les poches, le curseur
 et les extractions natives effectuées.
+
+## Diagnostic MCP
+
+Le script serveur 15 et le JAR solo `shared.90` publient la preuve `node_authorized` et les CPU accessibles. L’outil `patterns` vérifie les associations par grille. Le cache ne garantit aucun retrait. [Droits et tests AE2](../mcp/collecte.md) · [Correspondances EMI](../mcp/recettes.md) · `tests.test_mcp_recipes`.
+
+En V2, distinguer doublon exact, variante de recette, provider voisin et alimentation prouvée. La comparaison temporelle d’un CPU exige des échantillons autorisés de la même tâche. Voir `tests.test_mcp_v2.CPUComparison`.

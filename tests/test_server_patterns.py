@@ -102,9 +102,42 @@ class ServerPatternsTests(unittest.TestCase):
         kinds = sorted(p.kind for p in survey.patterns)
         self.assertEqual(kinds, ["crafting", "processing", "processing"])
 
+    def test_cached_items_never_sum_different_units_or_tagged_variants(self):
+        frame = run("ambigus")["trame"]
+        self.assertEqual(frame["version_serveur"], 15)
+        for grid in frame["reseaux"]:
+            self.assertEqual(set(grid["stock_ambigu"]), {"test:commun", "test:nbt"})
+            self.assertNotIn("test:commun", grid["stock"])
+            self.assertNotIn("test:nbt", grid["stock"])
+            self.assertEqual(grid["stock"]["minecraft:iron_ore"], 40)
+            self.assertEqual(set(grid["stock_fluides"]), {"minecraft:water", "test:fluide"})
+            self.assertEqual(grid["stock"]["test:fluide"], 5000)
+
     def test_nothing_is_sent_without_network_or_from_another_dimension(self):
         self.assertEqual(run("vide")["envois"], 0)
         self.assertEqual(run("autre-dimension")["envois"], 0)
+        self.assertEqual(run("reconnexion")["envois"], 0)
+
+    def test_world_owner_and_loaded_chunk_permissions_gate_grid_discovery(self):
+        self.assertEqual(self.sent["accesRefuses"], 0)
+        self.assertTrue(all(g["node_authorized"] for g in self.frame["reseaux"]))
+        self.assertEqual(run("retrait")["envois"], 0)
+
+    def test_cpu_needs_all_blocks_loaded_and_authorized(self):
+        principal, small = self.frame["reseaux"]
+        (cpu,) = principal["cpus"]
+        self.assertEqual(cpu["p"], [6, 64, 2])
+        self.assertTrue(cpu["active"] and cpu["busy"])
+        self.assertEqual((cpu["bytes"], cpu["coprocessors"]), (4096, 2))
+        self.assertEqual(
+            cpu["job"],
+            {"id": "minecraft:stick", "amount": 4, "total": 32, "progress": 10, "elapsed_ms": 1350},
+        )
+        self.assertLessEqual(self.frame["debut"], cpu["sample_ms"])
+        self.assertLessEqual(cpu["sample_ms"], self.frame["t"])
+        self.assertTrue(principal["cpus_partial"])
+        self.assertNotIn("cpus", small)
+        self.assertTrue(small["cpus_partial"])
 
 
 if __name__ == "__main__":
