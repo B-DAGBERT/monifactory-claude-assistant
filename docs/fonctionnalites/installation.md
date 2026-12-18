@@ -8,7 +8,8 @@
 
 ## Règles à préserver
 
-- Compiler avec JDK 17. Préparer le couple JAR et script, sauvegarder le couple précédent, puis n’installer que si Minecraft est fermé. Vérifier le commit et les empreintes du résultat.
+- Compiler avec JDK 17. Préparer le couple JAR et script, sauvegarder le couple précédent et vérifier les empreintes du résultat. L’installateur standard et la mise à jour automatique attendent la fermeture du jeu.
+- Pour l’instance personnelle de Damien, suivre [la consigne du dépôt](../../AGENTS.md#règles-communes). Installer d’office la version prête à tester, manuellement si le jeu est ouvert. Laisser le jeu et l’assistant ouverts. Vérifier le JAR unique, le script et la sauvegarde. Identifier une version locale par son empreinte sans l’attribuer à un commit publié. Damien choisit quand redémarrer pour charger le nouveau JAR.
 - Avancer `main` sans écraser les modifications locales, les fichiers ignorés ou des commits divergents. Une installation interrompue doit pouvoir être reprise à partir du journal et de la sauvegarde.
 - Garder les lanceurs Mac et Windows et le choix Codex ou Claude. Distinguer compilation, installation, chargement réel du JAR et vérification du SHA distant.
 - Pour une régression de mise à jour, identifier le stade atteint dans le journal local avant de relancer ou de restaurer.
