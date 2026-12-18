@@ -107,13 +107,18 @@ Si la recette accepte deux fûts pour le même besoin d’objet, elle peut rése
 
 ## Canaux sur les câbles
 
-Activer **Réglages → Indicateurs visuels… → Canaux AE2**. Chaque face connectée d’un câble affiche le nombre de canaux utilisés par sa propre `IGridConnection`, y compris sur une extrémité, un tronçon droit ou un coude. La limite vient du nœud du câble et tient compte du câble adjacent lorsqu’il est plus restrictif, ainsi que du mode de canaux du pack. Une grille en cours de démarrage attend la disponibilité des compteurs. Le calcul se fait sur le serveur et porte uniquement sur les voisins immédiats. Le test `tests.test_visual_indicators` vérifie les valeurs par branche et le changement de charge. [Lecture des branches AE2](../../mod/src/main/java/fr/assistantia/IndicateursReseaux.java).
+Activer **Réglages → Indicateurs visuels… → Canaux AE2**. En bout de câble, `+8/16` signifie que tu peux encore raccorder huit appareils à un canal chacun. Si deux branches partagent le même tronçon, leurs réserves ne s’additionnent pas. Le nombre après la barre donne la capacité du câble sur cette face, limitée par le câble adjacent.
+
+Le serveur suit le chemin actuel vers le ME Controller et retient le plus petit nombre de canaux libres sur les nœuds traversés. Il s’arrête à la face du contrôleur. Sans contrôleur, le plafond du réseau entier s’applique. Le calcul est refait à chaque relevé. Pendant le démarrage du réseau, les repères disparaissent. `+0/16` indique une saturation, `+∞` le mode illimité et `?` un trajet impossible à vérifier (par exemple une liaison sans direction physique ou un accès refusé en amont).
+
+Sur une copie en mode ×2, raccorder six ME Drives au tronc et deux à la branche. Vérifier `+8/16` à l’extrémité, puis `+9/16` après retrait d’un Drive sur le tronc. [Calcul de la capacité disponible](../../mod/src/main/java/fr/assistantia/IndicateursReseaux.java).
 
 ## Tests à lancer
 
 Depuis la racine du dépôt, dans l’environnement de développement avec JDK 17.
 
 ```sh
+python -m unittest tests.test_visual_indicators
 python -m unittest tests.test_me_terminal_panel tests.test_me_export_bus tests.test_emi_backpack_tree
 python -m unittest tests.test_me_autocraft tests.test_mouse_release
 python -m unittest discover -s tests -p test_native_production_lots.py -v

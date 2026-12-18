@@ -372,6 +372,7 @@ function typesVisuels() {
       chest: Java.loadClass('net.p3pp3rf1y.sophisticatedstorage.block.ChestBlockEntity'),
       barrel: Java.loadClass('net.p3pp3rf1y.sophisticatedstorage.block.BarrelBlockEntity'),
       cable: Java.loadClass('appeng.parts.networking.CablePart'),
+      controleur: Java.loadClass('appeng.blockentity.networking.ControllerBlockEntity'),
       bus: Java.loadClass('appeng.blockentity.networking.CableBusBlockEntity'),
       fil: Java.loadClass('com.gregtechceu.gtceu.common.blockentity.CableBlockEntity'),
       hatch: Java.loadClass('com.gregtechceu.gtceu.common.machine.multiblock.part.EnergyHatchPartMachine'),
@@ -429,6 +430,50 @@ function axeCable(masque) {
     if (choisi < 0 || ((masque & (1 << (i ^ 1))) !== 0 && (masque & (1 << (choisi ^ 1))) === 0)) choisi = i
   }
   return choisi < 0 ? 1 : choisi
+}
+
+// Même calcul que IndicateursReseaux.libresAe. Le cache ne vit que le temps de ce relevé.
+// La marge commune à plusieurs branches est le minimum sur le trajet choisi par AE2.
+function canauxLibres(trame, node, pos, autorise, t) {
+  let service = node.getGrid().getPathingService()
+  let etat = str(service.getControllerState().name())
+  if (etat === 'NO_CONTROLLER') {
+    if (service.getAdHocNetworkError() != null) return 0
+    let plafond = Math.min(Number(node.getMaxChannels()), Number(service.getChannelMode().getAdHocNetworkChannels()))
+    return Math.max(0, plafond - Number(node.getUsedChannels()))
+  }
+  if (etat !== 'CONTROLLER_ONLINE') return -1
+  if (Number(node.getMaxChannels()) === 2147483647) return 2147483647
+  if (trame.canaux == null) trame.canaux = Object.create(null)
+  let chemin = [], libres = -1
+  while (chemin.length < 512) {
+    let cle = coordonnees(pos).join(',')
+    if (trame.canaux[cle] != null) {
+      libres = trame.canaux[cle]
+      break
+    }
+    trame.canaux[cle] = -1
+    chemin.push({cle: cle, node: node})
+    let lien = node.getControllerRoute()
+    if (lien == null) break
+    let direction = lien.getDirection(node)
+    if (direction == null) break
+    pos = pos.relative(direction)
+    if (autorise(pos) !== true) break
+    let amont = lien.getControllerRoute()
+    if (amont == null || amont.equals(node)) break
+    if (amont.getOwner() instanceof t.controleur) {
+      libres = 2147483647
+      break
+    }
+    node = amont
+  }
+  for (let i = chemin.length - 1; i >= 0 && libres >= 0; i--) {
+    let segment = chemin[i].node
+    libres = Math.min(libres, Math.max(0, Number(segment.getMaxChannels()) - Number(segment.getUsedChannels())))
+    trame.canaux[chemin[i].cle] = libres
+  }
+  return libres
 }
 
 function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
@@ -535,14 +580,17 @@ function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
     let node = cable.getGridNode()
     if (node == null || !node.hasGridBooted()) return
     let liens = node.getInWorldConnections()
-    liste(liens.keySet()).forEach(face => {
+    if (liens.size() === 0) return
+    let local = Number(node.getMaxChannels())
+    let libres = canauxLibres(trame, node, bloc.pos, autorise, t)
+    liste(liens.keySet()).forEach(function (face) {
       if (autorise(bloc.pos.relative(face)) !== true) return
-      let lien = liens.get(face),
-        autre = lien.getOtherSide(node),
-        max = Number(node.getMaxChannels())
-      if (autre.getOwner() instanceof t.cable) max = Math.min(max, Number(autre.getMaxChannels()))
-      if (max > 0)
-        ligne('AE2', face, Number(lien.getUsedChannels()) + '/' + (max === 2147483647 ? '∞' : max))
+      let autre = liens.get(face).getOtherSide(node), max = local, reste = libres
+      if (autre.getOwner() instanceof t.cable) {
+        max = Math.min(local, Number(autre.getMaxChannels()))
+        if (max < local) reste = Math.min(reste, Math.max(0, max - Number(autre.getUsedChannels())))
+      }
+      if (max > 0) ligne('AE2', face, reste < 0 ? '?' : max === 2147483647 ? '+∞' : '+' + reste + '/' + max)
     })
   } else if (choix.indexOf('CABLES') >= 0 && be instanceof t.fil) {
     // Le dernier champ marque les faces connectées, où le mod ne pose pas le texte.

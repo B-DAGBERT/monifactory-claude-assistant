@@ -9,7 +9,7 @@ SCRIPT = ROOT / "serveur/assistant_ia_serveur.js"
 
 
 class VisualIndicatorTests(unittest.TestCase):
-    def test_ae2_connections_and_cable_blocks_report_their_own_load(self):
+    def test_ae2_available_channels_and_gregtech_load(self):
         source = (
             SCRIPT.read_text()
             .split("function retenirRepere(", 1)[1]
@@ -21,12 +21,14 @@ const str = String
 const liste = Array.from
 class Bus {}
 class Cable {}
+class Controller {}
+const coordonnees = p=>[p.x,0,0]
 class Wire {}
 let directions = ['north','south','west','east'].map(name=>({name,toString(){return name}}))
 directions.forEach((face,i)=>face.opposite=directions[i^1])
 // GregTech cables index the six directions in Java order: down, up, north, south, west, east.
 const SIX = ['down','up','north','south','west','east'].map(name=>({name,toString(){return name}}))
-const typesVisuels = () => ({bus:Bus,cable:Cable,fil:Wire,directions:SIX,gt:{V:[8,32,512],VN:['ULV','LV','HV']}})
+const typesVisuels = () => ({bus:Bus,cable:Cable,controleur:Controller,fil:Wire,directions:SIX,gt:{V:[8,32,512],VN:['ULV','LV','HV']}})
 let player={x:0,y:0,z:0}, info={b:'sample',p:[0,0,0]}, trame
 let droits = () => true
 let pos = { relative: face=>face }
@@ -36,23 +38,59 @@ function relever(be,level){
   return Object.fromEntries(trame.lignes.map(({champs})=>[champs[5],champs[6]]))
 }
 let bus = new Bus(), cable = new Cable()
-let valeurs = [6,2,4]
-let actives=directions.slice(0,3)
-let liens = {size:()=>actives.length,keySet:()=>actives,get:face=>{
-  const i=directions.indexOf(face)
-  return {getOtherSide:()=>({getOwner:()=>new Cable(),getMaxChannels:()=>i===2?8:32}),
-          getUsedChannels:()=>valeurs[i]}
-}}
-let node={hasGridBooted:()=>true,getInWorldConnections:()=>liens,getMaxChannels:()=>32}
-bus.getPart=()=>cable;cable.getGridNode=()=>node
-assert.deepEqual(relever(bus),{north:'6/32',south:'2/32',west:'4/8'})
-valeurs[0]++;droits=face=>face.name!=='south'
-assert.deepEqual(relever(bus),{north:'7/32',west:'4/8'})
-droits=()=>true
-for (const faces of [[],[0],[0,1],[0,2]]) {
-  actives=faces.map(i=>directions[i])
-  assert.deepEqual(relever(bus),Object.fromEntries(faces.map(i=>[directions[i].name,valeurs[i]+'/'+(i===2?8:32)])))
+let state='CONTROLLER_ONLINE', error=null, ready=true, total=16
+let service={getControllerState:()=>({name:()=>state}),getAdHocNetworkError:()=>error,
+  getChannelMode:()=>({getAdHocNetworkChannels:()=>total})}
+function segment(max,used,parent){
+  return {max,used,parent,equals(n){return this===n},getOwner:()=>new Cable(),
+    getMaxChannels(){return this.max},getUsedChannels(){return this.used},
+    getControllerRoute(){return {getDirection:()=>directions[0],getControllerRoute:()=>this.parent}}}
 }
+function position(x,face){
+  return {x,face,relative:f=>position(x+(f===directions[0]?1:-1),f)}
+}
+pos=position(0)
+let controller={getOwner:()=>new Controller(),equals:()=>false}
+let trunk=segment(16,8,controller), mid=segment(16,2,trunk), node=segment(16,2,mid)
+let adjacent=[mid,segment(16,1,node),segment(8,3,node)]
+let actives=[directions[0]]
+node.hasGridBooted=()=>ready
+node.getGrid=()=>({getPathingService:()=>service})
+node.getInWorldConnections=()=>({size:()=>actives.length,keySet:()=>actives,
+  get:face=>({getOtherSide:()=>adjacent[directions.indexOf(face)]})})
+bus.getPart=()=>cable;cable.getGridNode=()=>node
+// The tip has two channels in use, but shares a trunk with six other devices.
+assert.deepEqual(relever(bus),{north:'+8/16'})
+trunk.used=7
+assert.deepEqual(relever(bus),{north:'+9/16'})
+trunk.used=16
+assert.deepEqual(relever(bus),{north:'+0/16'})
+trunk.used=2
+assert.deepEqual(relever(bus),{north:'+14/16'})
+actives=directions.slice(0,3)
+assert.deepEqual(relever(bus),{north:'+14/16',south:'+14/16',west:'+5/8'})
+droits=p=>p.face!==directions[1] && p.x!==2
+assert.deepEqual(relever(bus),{north:'?',west:'?'})
+droits=()=>true
+actives=[directions[0]]
+mid.parent=node
+assert.deepEqual(relever(bus),{north:'?'})
+mid.parent=trunk
+ready=false
+assert.deepEqual(relever(bus),{})
+ready=true
+state='NO_CONTROLLER'
+node.max=64;mid.max=64
+assert.deepEqual(relever(bus),{north:'+14/64'})
+error='TOO_MANY_CHANNELS';node.used=0
+assert.deepEqual(relever(bus),{north:'+0/64'})
+state='CONTROLLER_CONFLICT'
+assert.deepEqual(relever(bus),{north:'?'})
+state='CONTROLLER_ONLINE'
+node.max=mid.max=2147483647
+assert.deepEqual(relever(bus),{north:'+∞'})
+actives=[]
+assert.deepEqual(relever(bus),{})
 // One label per GregTech cable block, with the block's own load. Reading a neighbour fails.
 const isole = {isLoaded:()=>{throw new Error('neighbour read')}, getBlock:()=>{throw new Error('neighbour read')}}
 function fil(a,cuivre,...faces){

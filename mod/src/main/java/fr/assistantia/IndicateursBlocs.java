@@ -81,6 +81,8 @@ public final class IndicateursBlocs {
                         || option == DRAWERS
                         || texte.length() > 180
                         || (option == CABLES) != (champs.size() == 8)) continue;
+                // Les anciens scripts envoient la consommation sans signe.
+                if (option == AE2 && !texte.startsWith("+") && !texte.equals("?")) continue;
                 if (option == CABLES) {
                     liste.add(RepereBloc.cable(be, face, champs.get(7).getAsInt() & 63, texte));
                     continue;
@@ -227,6 +229,7 @@ public final class IndicateursBlocs {
         historique.tick = niveau.getGameTime();
         Map<Object, IndicateursMachines.Compte> emetteurs = new IdentityHashMap<>();
         var autorise = DroitsIndicateurs.pour(joueur);
+        Map<Object, Long> canaux = new IdentityHashMap<>();
         boolean machines =
                 options.contains(ENTREE)
                         || options.contains(PRODUCTION)
@@ -252,7 +255,7 @@ public final class IndicateursBlocs {
                             if (face != null)
                                 liste.add(RepereBloc.face(b, face, COFFRES, "", -.12));
                         } else if (options.contains(AE2) && IndicateursReseaux.bus(b))
-                            IndicateursReseaux.ae(b, autorise, liste);
+                            IndicateursReseaux.ae(b, autorise, liste, canaux);
                         else if (options.contains(CABLES) && IndicateursReseaux.cable(b))
                             IndicateursReseaux.gt(b, liste);
                     } catch (ReflectiveOperationException | RuntimeException indisponible) {

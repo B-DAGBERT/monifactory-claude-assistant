@@ -25,7 +25,10 @@ final class ReglagesVisuels {
                 "Énergie",
                 "Entrée max des multiblocs",
                 "Capacité des Energy Input Hatches du multibloc formé, par tier."),
-        AE2("Réseaux", "Canaux AE2", "Canaux utilisés et capacité sur chaque connexion du câble."),
+        AE2(
+                "Réseaux",
+                "Canaux AE2",
+                "+8/16 indique 8 canaux encore libres ici, en tenant compte du réseau en amont."),
         CABLES(
                 "Réseaux",
                 "Ampérage des câbles GregTech",
