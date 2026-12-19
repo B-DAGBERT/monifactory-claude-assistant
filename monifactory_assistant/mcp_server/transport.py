@@ -211,6 +211,8 @@ def query(base, start, kind, item, depth, detail, index=None):
                     checks.add("fluid_space_unconfirmed")
             options = routes(index, block, resource, limit=4) if resource and index else []
             row = {
+                "transfer_confirmed": None,
+                "received_per_min": None,
                 "from": entry,
                 "to": end,
                 "block": block,
@@ -225,17 +227,41 @@ def query(base, start, kind, item, depth, detail, index=None):
             }
             if detail == "detailed":
                 row["path"] = path
+                row["controls"] = [
+                    {
+                        "position": pos,
+                        "face": face,
+                        **{
+                            k: c[k]
+                            for k in ("i", "io", "on", "mode", "r", "filter_mode", "allow_flow")
+                            if k in c
+                        },
+                    }
+                    for a, b in zip(path, path[1:])
+                    for face in FACES
+                    if _step(a, face) == b
+                    for pos, face in ((a, face), (b, OPPOSITE[face]))
+                    for c in graph.covers.get((pos, face), ())[:6]
+                    if identifier(c.get("i"))
+                ][:12]
             if options:
                 row["recipes"] = options if detail != "summary" else [v["recipe"] for v in options]
+                if not jam and step >= 7:
+                    graph.limited = True
                 if not jam and step < 7:
                     for opt in options:
+                        if len(opt["outputs"]) > 8:
+                            graph.limited = True
                         for output in opt["outputs"][:8]:
-                            if (output["item"] in index.fluids) == (kind == "fluid") and len(
-                                queue
-                            ) < 256:
+                            if (output["item"] in index.fluids) != (kind == "fluid"):
+                                continue
+                            if len(queue) < 256:
                                 queue.append((end, output["item"], step + 1))
+                            else:
+                                graph.limited = True
             rows.append(row)
             if len(rows) >= 256:
+                graph.limited = True
                 break
     if graph.limited or queue:
         limits.append("Parcours borné, certaines branches restent inexplorées.")
@@ -245,6 +271,17 @@ def query(base, start, kind, item, depth, detail, index=None):
         )
     return {
         "summary": f"{len(rows)} étapes candidates, aucune insertion.",
+        "flow": {
+            "basis": "possible_routes",
+            "unit": "mB" if kind == "fluid" else "item",
+            "produced_per_min": None,
+            "received_per_min": None,
+            "accumulated_per_min": None,
+            "unattributed_per_min": None,
+            "visits": graph.visits,
+            "bounded": bool(queue) or graph.limited,
+            "check": "Relever simultanément émission et réception par ressource à chaque destination.",
+        },
         "observations": rows,
         "interruptions": list(graph.interruptions.values())[:10],
         "interruptions_seen": len(graph.interruptions),

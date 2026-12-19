@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from monifactory_assistant.game.base import FACES, OFFSETS
 from monifactory_assistant.game.craft_tree import tier_of_machine
 
-from . import electrical
+from . import electrical, multiblocks
 from .multiblocks import (
     BLOCK,
     CLEANROOM,
@@ -66,6 +66,19 @@ class Load:
 
 
 @dataclass(frozen=True)
+class Start:
+    """Dernière recette à démarrer, délai en ticks depuis le début de la simulation."""
+
+    __pydantic_config__ = {"extra": "forbid"}
+    position: Pos
+    delay_ticks: StrictInt = 0
+
+    def __post_init__(self):
+        if not coords(self.position) or number(self.delay_ticks, 72000) is None:
+            raise ValueError("Position ou délai hors de la fenêtre de 72 000 ticks")
+
+
+@dataclass(frozen=True)
 class PowerSimulation:
     """Les demandes explicites remplacent les dernières recettes aux positions indiquées."""
 
@@ -76,9 +89,12 @@ class PowerSimulation:
     supply_eut: StrictInt | None = None
     reserve_eu: StrictInt | None = None
     extra_machine_eut: StrictInt | None = None
+    starts: list[Start] = field(default_factory=list)
 
     def __post_init__(self):
-        for entries, kind in ((self.amps, AmpChange), (self.demand, Load)):
+        if len(self.starts) > 16 or self.starts and self.simultaneous:
+            raise ValueError("Choisir jusqu’à 16 départs ciblés ou le démarrage général")
+        for entries, kind in ((self.amps, AmpChange), (self.demand, Load), (self.starts, Start)):
             if len(entries) > 64 or not all(isinstance(e, kind) for e in entries):
                 raise ValueError("64 changements maximum par liste")
             if len({tuple(e.position) for e in entries}) != len(entries):
@@ -144,7 +160,9 @@ def _device(m: dict) -> Node | None:
     b, en = m["b"], m.get("en")
     if "f" in m:
         return (
-            Node("controller", b, sample_ms=number(m.get("sample_ms"))) if m.get("f") == 1 else None
+            Node("controller", b, sample_ms=number(m.get("sample_ms")))
+            if number(m.get("f"), 1) == 1
+            else None
         )
     if isinstance(en, list) and len(en) == 6 and all(number(x) is not None for x in en):
         stored, storage, vi, ai, vo, ao = en
@@ -275,7 +293,7 @@ def _demand(m: dict, node: Node, simultaneous: bool) -> int | None:
             return costs["maintenance_eut" if clean["ready"] else "cleaning_eut"]
     rc = m.get("rc")
     if isinstance(rc, dict) and not rc.get("gen"):
-        return number(rc.get("eu"))
+        return number(rc.get("eu")) or None
     return None
 
 
@@ -332,11 +350,19 @@ class Circuit:
         self.contacts = defaultdict(set)
         self.open_faces = defaultdict(list)
         self.asymmetric = {}
-        self.partial = any(
+        self.coverage_partial = any(
             base.get(k)
-            for k in ("non_charges", "incomplets", "tronque", "masques", "droits_indisponibles")
+            for k in (
+                "non_charges",
+                "incomplets",
+                "tronque",
+                "masques",
+                "droits_indisponibles",
+            )
         )
+        self.partial = self.coverage_partial or bool(base.get("erreurs"))
         self.sim = sim
+        self.starts = {tuple(start.position): start.delay_ticks for start in sim.starts}
         _cables(base, self.nodes)
         changes = {tuple(c.position): c.amps for c in sim.amps}
         for p, amps in changes.items():
@@ -354,11 +380,18 @@ class Circuit:
             else:
                 self._connections(p, n)
                 if n.consumer:
-                    n.demand = _demand(self.machines[p], n, sim.simultaneous)
+                    n.demand = _demand(self.machines[p], n, sim.simultaneous or p in self.starts)
+        for p, delay in self.starts.items():
+            if p not in self.nodes or not self.nodes[p].consumer:
+                raise ValueError("Départ hors consommateur observé ou contrôleur non formé")
+            if delay and self.machines[p].get("s") == "WORKING":
+                raise ValueError("Impossible de retarder une charge déjà en marche")
         for override in sim.demand:
             n = self.nodes.get(tuple(override.position))
             if not n or not n.consumer:
                 raise ValueError("La demande doit cibler un consommateur observé")
+            if not override.eut and tuple(override.position) in self.starts:
+                raise ValueError("Un démarrage ciblé nécessite une charge positive")
             n.demand = override.eut
 
     def _link(self, start: Pos, end: Pos):
@@ -396,12 +429,17 @@ class Circuit:
     def _controller(self, p: Pos, n: Node, changes: dict[Pos, int]):
         m = self.machines[p]
         parts = m.get("parts")
-        if not isinstance(parts, list) or m.get("parts_partial"):
+        if not isinstance(parts, list) or m.get("parts_partial") or len(parts) > 64:
+            return
+        if len({coords(raw) for raw in parts}) != len(parts):
+            self.missing.add(p)
             return
         inputs = []
         outputs = []
         for raw in parts[:64]:
             q = coords(raw)
+            if q not in self.machines:
+                self.missing.add(p)
             other = self.nodes.get(q)
             if other and other.kind == "input_hatch":
                 self._link(q, p)
@@ -412,7 +450,7 @@ class Circuit:
                 outputs.append(q)
         n.source = bool(outputs)
         n.consumer = bool(inputs and not outputs)
-        n.demand = _demand(m, n, self.sim.simultaneous)
+        n.demand = _demand(m, n, self.sim.simultaneous or p in self.starts)
         if any(tuple(part["p"]) in changes for part in inputs):
             _upgrade(m, n, inputs, changes)
 
@@ -647,7 +685,12 @@ def _buffer(grid: Circuit, loads: dict[Pos, int]) -> int | None:
             holders.update(grid.prev[p])
         else:
             holders.add(p)
-    amounts = [grid.nodes[q].stored for q in holders]
+    amounts = [
+        n.stored
+        if n.storage is not None and n.stored is not None and n.stored <= n.storage
+        else None
+        for n in (grid.nodes[q] for q in holders)
+    ]
     return sum(amounts) if amounts and None not in amounts else None
 
 
@@ -764,7 +807,11 @@ def _balance(
         p
         for p in consumers
         if p not in loads
-        and (grid.sim.simultaneous or grid.machines[p].get("s") in ("WORKING", "WAITING"))
+        and (
+            p in grid.starts
+            or grid.sim.simultaneous
+            or grid.machines[p].get("s") in ("WORKING", "WAITING")
+        )
     ]
     if unpriced:
         limits.add(
@@ -843,7 +890,7 @@ def _balance(
         if nominal_cut:
             row["limiting_segments"] = nominal_cut[:8]
             row["limiting_count"] = len(nominal_cut)
-        if (grid.sim.amps or grid.sim.simultaneous) and not uncertain:
+        if (grid.sim.amps or grid.sim.simultaneous or grid.starts) and not uncertain:
             # Au démarrage, les tampons vides peuvent accepter bien plus que la
             # recette. Tester séparément la limite sûre et la demande physiquement
             # possible à travers les hatches et toutes les branches communes.
@@ -912,9 +959,15 @@ def _balance(
             continuous = min(served, supply)
             row.update(assumed_supply_eut=supply, continuous_deficit_eut=demand - continuous)
             if grid.sim.reserve_eu is not None and continuous < served:
-                row["upstream_reserve_ticks"] = round(
-                    grid.sim.reserve_eu / (served - continuous), 2
-                )
+                issues = _reserve_limits(grid, group, row)
+                if issues:
+                    row["reserve_limits"] = issues
+                    limits.add("Autonomie non établie sur cette distribution. Voir reserve_limits.")
+                else:
+                    row["upstream_reserve_ticks"] = round(
+                        grid.sim.reserve_eu / (served - continuous), 2
+                    )
+                    row["reserve_basis"] = "assumed_usable_upstream"
             if continuous < served:
                 alerts.append(
                     {
@@ -955,6 +1008,352 @@ def _balance(
             "Calcul de flot interrompu à la limite de profondeur ou de travail. Aucune extrapolation."
         )
     return row
+
+
+def _reserve_limits(grid: Circuit, group: list[Pos], balance: dict) -> list[str]:
+    """Une réserve en amont ne court-circuite ni les pertes ni les limites de distribution."""
+    reasons = set()
+    if not balance.get("sources") or balance.get("deficit_eut") is None:
+        reasons.add("path")
+    elif balance["deficit_eut"]:
+        reasons.add("distribution")
+    if balance.get("unknown_loads"):
+        reasons.add("unknown_load")
+    if grid.partial or not grid.missing.isdisjoint(group):
+        reasons.add("incomplete")
+    for p in group:
+        n = grid.nodes[p]
+        if n.kind == "cable" and n.loss != 0:
+            reasons.add("losses")
+        if n.kind == "diode" and n.in_a is None:
+            reasons.add("diode")
+        if n.in_v and max(n.feed_v or 0, n.average_v or 0) > n.in_v:
+            reasons.add("overvoltage")
+        if n.average_a is not None and n.average_a > n.in_a:
+            reasons.add("overcurrent")
+        if n.mixed or n.conflict:
+            reasons.add("conflict")
+        if n.stored is not None and n.storage is not None and n.stored > n.storage:
+            reasons.add("buffer_conflict")
+        if n.consumer and n.demand is None and grid.machines[p].get("s") not in ("IDLE", "SUSPEND"):
+            reasons.add("unknown_load")
+    return sorted(reasons)
+
+
+def _first_cycle(grid: Circuit, group: list[Pos], reasons: list[str]) -> dict:
+    """Un cycle complet par départ, sans relance, recharge ni partage arbitraire.
+
+    Un flot suffisant pour la charge continue couvre tous les sous-ensembles.
+    Sinon, vérifier à nouveau les branches à chaque début ou fin de cycle.
+    """
+    issues = set(reasons) - {"distribution", "reserve", "supply"}
+    durations = {}
+    overrides = {tuple(entry.position) for entry in grid.sim.demand}
+    for p in grid.starts:
+        machine = grid.machines[p]
+        recipe = machine.get("rc")
+        if (
+            machine.get("s") != "IDLE"
+            or machine.get("pr", 0) != 0
+            or p in overrides
+            or grid.nodes[p].upgrade
+            or grid.nodes[p].block == CLEANROOM
+            or not isinstance(recipe, dict)
+            or recipe.get("partial")
+            or not (duration := number(recipe.get("du"), 1_000_000))
+        ):
+            issues.add("duration")
+            continue
+        durations[p] = duration
+    verify = "distribution" in reasons
+    if verify and len(group) > 512:
+        issues.add("flow_limit")
+    if issues:
+        return {"issues": sorted(issues)}
+    background = {
+        p: grid.nodes[p].demand for p in group if p not in grid.starts and grid.nodes[p].demand
+    }
+    sources = {p for p in group if grid.nodes[p].source}
+    rate, reserve = grid.sim.supply_eut, grid.sim.reserve_eu
+    visits = 0
+
+    def profile(offsets):
+        nonlocal visits
+        ends = {p: start + durations[p] for p, start in offsets.items()}
+        events = sorted({0, *offsets.values(), *ends.values()})
+        peak = required = deficit = 0
+        for t, end in zip(events, events[1:]):
+            loads = {
+                **background,
+                **{p: grid.nodes[p].demand for p, start in offsets.items() if start <= t < ends[p]},
+            }
+            demand = sum(loads.values())
+            peak = max(peak, demand)
+            if rate is not None:
+                required += max(0, demand - rate) * (end - t)
+            if verify and demand:
+                flow = Flow(grid, group, sources)
+                served, _ = flow.solve(loads)
+                visits += flow.visits
+                if visits > MAX_VISITS:
+                    raise _BudgetExceeded
+                deficit = max(deficit, demand - served)
+        gap = None
+        if rate is not None and (reserve is not None or not required):
+            gap = max(0, required - (reserve or 0))
+        return {
+            "ticks": events[-1],
+            "peak_eut": peak,
+            "required_reserve_eu": required if rate is not None else None,
+            "reserve_gap_eu": gap,
+            "distribution_deficit_peak_eut": deficit,
+            "charges_covered": False if deficit else gap == 0 if gap is not None else None,
+        }
+
+    try:
+        return {
+            "starts_eu": sum(grid.nodes[p].demand * duration for p, duration in durations.items()),
+            "simultaneous": profile(dict.fromkeys(grid.starts, 0)),
+            "staggered": profile(grid.starts),
+        }
+    except _BudgetExceeded:
+        return {"issues": ["flow_limit"]}
+
+
+def _start_comparison(
+    base: dict, grid: Circuit, group: list[Pos], balance: dict, checks: list
+) -> dict:
+    """Les charges persistent entre phases. Le déficit croît, donc le dernier flot borne les autres."""
+    original = Circuit(base, PowerSimulation())
+    original.feeds(group)
+    current = _balance(original, group, None, set(), [], None)
+    reasons = _reserve_limits(grid, group, balance)
+    if any("controller_conflict" in check["unknown"] for check in checks):
+        reasons.append("controller_conflict")
+    if any(check["blockers"] for check in checks) or any(
+        grid.machines[p].get("on") == 0 or grid.machines[p].get("s") == "SUSPEND"
+        for p in grid.starts
+    ):
+        reasons.append("recipe_conditions")
+    if reasons:
+        balance.pop("upstream_reserve_ticks", None)
+        balance.pop("reserve_basis", None)
+    if grid.sim.supply_eut is None:
+        reasons.append("supply")
+    total = balance["recipe_demand_eut"] if "unknown_load" not in reasons else None
+    rate = grid.sim.supply_eut
+    steady = max(0, total - rate) if total is not None and rate is not None else None
+    if grid.sim.reserve_eu is None and steady != 0:
+        reasons.append("reserve")
+    if reasons:
+        balance["reserve_limits"] = reasons
+    remaining = None if reasons else grid.sim.reserve_eu
+    simultaneous = round(remaining / steady, 2) if remaining is not None and steady else None
+    phases, exhaustion, whole_ticks = [], None, None
+    offsets = sorted({0, *grid.starts.values()})
+    for i, t in enumerate(offsets):
+        later = [p for p, start in grid.starts.items() if start > t]
+        active = None if total is None else total - sum(grid.nodes[p].demand for p in later)
+        deficit = max(0, active - rate) if active is not None and rate is not None else None
+        phases.append(
+            {
+                "tick": t,
+                "starts": sorted(p for p, start in grid.starts.items() if start == t),
+                "demand_eut": active,
+                "deficit_eut": deficit,
+                "reserve_at_start_eu": remaining,
+            }
+        )
+        if remaining is not None and deficit:
+            if i + 1 == len(offsets) or deficit * (offsets[i + 1] - t) > remaining:
+                exhaustion = t + remaining / deficit
+                whole_ticks = t + remaining // deficit
+                remaining = None
+            else:
+                remaining -= deficit * (offsets[i + 1] - t)
+    return {
+        "first_cycle": _first_cycle(grid, group, reasons),
+        "current": {
+            k: current[k] for k in ("loads", "recipe_demand_eut", "unknown_loads", "deficit_eut")
+        },
+        "simultaneous": {"demand_eut": total, "deficit_eut": steady, "reserve_ticks": simultaneous},
+        "phases": phases,
+        "staggered_reserve_ticks": round(exhaustion, 2) if exhaustion is not None else None,
+        "staggered_seconds_at_20tps": round(exhaustion / 20, 3) if exhaustion is not None else None,
+        "whole_ticks_covered": whole_ticks,
+        "all_starts_covered": None if reasons else whole_ticks is None or whole_ticks > offsets[-1],
+        "distribution_deficit_eut": balance["deficit_eut"],
+        "steady_deficit_eut": max(steady, balance["deficit_eut"])
+        if steady is not None and balance["deficit_eut"] is not None
+        else None,
+        "supply_deficit_eut": steady,
+        "accepted_generation_eut": None,
+        "reserve_limits": reasons,
+        "controller_checks": checks,
+    }
+
+
+def _compact_starts(report: dict, detail: str, limits: set[str]) -> dict:
+    """Réduire seulement la présentation, après le calcul sur l’ensemble des départs."""
+    checks = report["controller_checks"]
+    maximum = {"summary": 3, "normal": 8}.get(detail, 16)
+    if len(checks) > maximum:
+        report["controller_count"] = len(checks)
+        report["controller_checks"] = sorted(
+            checks, key=lambda row: (not row["blockers"], row["position"])
+        )[:maximum]
+        report["details_limited"] = True
+    phases = report.get("phases", [])
+    if detail == "summary" and len(phases) > 3:
+        report["phases_count"] = len(phases)
+        report["phases"] = [*phases[:2], phases[-1]]
+        report["details_limited"] = True
+    if report.get("details_limited"):
+        limits.add("Départs ou contrôles abrégés. Demander detailed pour la liste complète.")
+    return report
+
+
+class ExtensionCheck:
+    """Réutiliser la topologie d'une trame, jamais le flot résiduel d'une autre hypothèse."""
+
+    def __init__(self, base: dict):
+        self.grid = Circuit(base, PowerSimulation())
+        self.by_point = {}
+        self.groups = {}
+        for group in self.grid.components(None):
+            anchor = group[0]
+            self.groups[anchor] = group
+            self.by_point.update(dict.fromkeys(group, anchor))
+            self.grid.feeds(group)
+
+    def __call__(
+        self,
+        additions: dict[Pos, int],
+        *,
+        existing: set[Pos] | None = None,
+        existing_loads: dict[Pos, int] | None = None,
+    ) -> dict:
+        """Les reprises incluses dans le total traversent leur propre entrée. Les ajouts en ont une autre."""
+        existing = existing or set()
+        existing_loads = existing_loads or {}
+        if (
+            not additions
+            or len(additions) > 64
+            or not existing <= additions.keys()
+            or not existing.isdisjoint(existing_loads)
+            or any(
+                not coords(p) or not number(amount, 2**53 - 1) for p, amount in additions.items()
+            )
+            or any(
+                p not in additions or not number(amount, additions[p])
+                for p, amount in existing_loads.items()
+            )
+        ):
+            raise ValueError("Un à 64 ajouts positifs en EU/t, regroupés par position")
+        installed = {**{p: additions[p] for p in existing}, **existing_loads}
+        grid = self.grid
+        result = {
+            "status": "unknown",
+            "requested_eut": sum(additions.values()),
+            "routable_eut": None,
+            "shortfall_eut": None,
+            "limiting_segments": [],
+            "assumption": "same_taps_supplied",
+            "accepted_generation_eut": None,
+        }
+        by_network, uncertain = defaultdict(dict), set()
+        for p, amount in additions.items():
+            if p not in self.by_point or not grid.nodes[p].consumer:
+                uncertain.add("connection")
+                result.setdefault("position", p)
+                continue
+            if p in installed and (
+                grid.machines[p].get("s") != "IDLE" or grid.machines[p].get("on") == 0
+            ):
+                uncertain.add("existing_unavailable")
+                result.setdefault("position", p)
+                continue
+            by_network[self.by_point[p]][p] = amount
+        if len(by_network) > 16:
+            return {**result, "issues": ["network_limit"]}
+        total, cut, shortfall = 0, [], 0
+        for anchor, changes in sorted(by_network.items()):
+            group = self.groups[anchor]
+            sources = {p for p in group if grid.nodes[p].source}
+            issues = _reserve_limits(grid, group, {"sources": len(sources), "deficit_eut": 0})
+            if issues:
+                uncertain.update(issues)
+                result.setdefault("anchor", anchor)
+                # Même la borne sans pertes et sans les charges inconnues peut exclure un ajout.
+                if set(issues) - {"losses", "unknown_load"}:
+                    continue
+            loads = {p: grid.nodes[p].demand for p in group if grid.nodes[p].demand is not None}
+            try:
+                flow = Flow(grid, group, sources)
+                served, blocking = flow.solve(loads)
+                if served < sum(loads.values()):
+                    return {
+                        **result,
+                        "status": "limited",
+                        "issues": ["existing_deficit"],
+                        "existing_deficit_eut": sum(loads.values()) - served,
+                        "limiting_segments": blocking[:8],
+                        "anchor": anchor,
+                    }
+                # Deux puits distincts pour une reprise et ses ajouts au même endroit.
+                # Les hatches existants ne sont contournés que par les nouvelles machines.
+                for i, (p, amount) in enumerate(sorted(changes.items())):
+                    resumed = installed.get(p, 0)
+                    if resumed:
+                        flow.add(flow.index[p] + 1, flow.SINK, resumed)
+                    if amount == resumed:
+                        continue
+                    taps = _injection(grid, p)
+                    if not taps:
+                        uncertain.add("connection")
+                        result.setdefault("position", p)
+                        break
+                    sink = -3 - i
+                    for tap in sorted(taps):
+                        flow.add(flow.index[tap] + 1, sink, UNLIMITED)
+                    flow.add(sink, flow.SINK, amount - resumed)
+                else:
+                    routed, blocking = flow.solve({})
+                    total += routed
+                    if routed < sum(changes.values()):
+                        shortfall += sum(changes.values()) - routed
+                        cut.extend(blocking)
+            except _BudgetExceeded:
+                uncertain.add("flow_limit")
+                result.setdefault("anchor", anchor)
+        if uncertain:
+            result.update(issues=sorted(uncertain))
+            if shortfall:
+                result.update(
+                    status="limited", shortfall_lower_eut=shortfall, limiting_segments=cut[:8]
+                )
+            return result
+        result.update(
+            status="limited" if shortfall else "conditional",
+            networks=len(by_network),
+            routable_eut=total,
+            shortfall_eut=shortfall,
+            limiting_segments=cut[:8],
+            inferred_faces=any(
+                grid.nodes[p].inferred_faces for a in by_network for p in self.groups[a]
+            ),
+        )
+        return result
+
+
+def extension_margin(
+    base: dict,
+    additions: dict[Pos, int],
+    *,
+    existing: set[Pos] | None = None,
+    existing_loads: dict[Pos, int] | None = None,
+) -> dict:
+    return ExtensionCheck(base)(additions, existing=existing, existing_loads=existing_loads)
 
 
 def _reading(grid: Circuit, p: Pos, detail: str) -> dict:
@@ -1012,11 +1411,41 @@ def query(
 ) -> dict:
     """Bilan de chaque composante ou traçage depuis une machine, un hatch ou un câble."""
     simulation = simulation or PowerSimulation()
+    if simulation.starts:
+        selected = {tuple(s.position) for s in simulation.starts}
+        controllers = [
+            row
+            for row in multiblocks.query(base, detail="summary")["observations"]
+            if row["position"] in selected and "last_recipe_check" in row
+        ]
+        checks = [{"position": row["position"], **row["last_recipe_check"]} for row in controllers]
+        if any(not row["formed"] or not row.get("estimated") for row in controllers):
+            limits = {
+                "Contrôler la formation et les pièces de chaque Controller avant de calculer la demande simultanée."
+            }
+            comparison = _compact_starts(
+                {
+                    "controller_checks": checks,
+                    "reserve_limits": ["controller"],
+                    "staggered_reserve_ticks": None,
+                    "all_starts_covered": None,
+                },
+                detail,
+                limits,
+            )
+            return {
+                "summary": "Démarrage à vérifier. Formation ou Energy Input Hatches non confirmés.",
+                "observations": [{"type": "controller", **row} for row in controllers],
+                "start_comparison": comparison,
+                "limitations": sorted(limits),
+            }
     limits = {
         "ESTIMATED à partir des charges connues. Limites nominales et réserves ne prouvent aucun débit soutenu."
     }
     alerts, rows = [], []
     grid = Circuit(base, simulation)
+    if grid.starts and position is None:
+        position = min(grid.starts)
     groups = list(grid.components(position))
     if not groups:
         limits.add("Aucun réseau correspondant dans la zone accessible.")
@@ -1027,7 +1456,8 @@ def query(
     if position is not None:
         group = set(groups[0]) if groups else set()
         if any(
-            tuple(entry.position) not in group for entry in [*simulation.amps, *simulation.demand]
+            tuple(entry.position) not in group
+            for entry in [*simulation.amps, *simulation.demand, *simulation.starts]
         ):
             raise ValueError("Une hypothèse vise un autre réseau")
     if simulation.reserve_eu is not None and simulation.supply_eut is None:
@@ -1038,6 +1468,7 @@ def query(
         limits.add(
             "Remplacement virtuel. Pour un palier d'OC supplémentaire, hypothèse de même recette hors sous-tick et parallèles."
         )
+    extra = {}
     for group in groups:
         limits.update(grid.feeds(group))
         local = set()
@@ -1051,6 +1482,21 @@ def query(
                 rows.append(_balance(grid, near, position, limits, alerts, None, emitters))
         balance = _balance(grid, group, position, limits, alerts, simulation.supply_eut)
         rows.append(balance)
+        if grid.starts:
+            extra["start_comparison"] = _compact_starts(
+                _start_comparison(base, grid, group, balance, checks), detail, limits
+            )
+            limits.add(
+                "Départs ciblés à 20 TPS, dernières recettes poursuivies en continu. "
+                "Réserve supposée utilisable en amont, sans crédit sur les excédents antérieurs."
+            )
+            if "controller_conflict" in extra["start_comparison"]["reserve_limits"]:
+                limits.add("CONFLICT Tension du Controller incompatible avec les hatches relevés.")
+            if "issues" not in extra["start_comparison"]["first_cycle"]:
+                limits.add(
+                    "first_cycle suppose un cycle par départ et les autres charges continues, "
+                    "hors pics de recharge. Vérifier les intrants, les conditions et le câblage."
+                )
         samples = []
         if position is not None and detail != "summary":
             max_sources = 16 if detail == "detailed" else 2
@@ -1114,7 +1560,29 @@ def query(
                 summary += " Capacité amont non confirmée."
             elif upstream["deficit_eut"] > (row["deficit_eut"] or 0):
                 summary += f" Déficit du réseau complet de {upstream['deficit_eut']} EU/t."
+    if grid.starts:
+        comparison = extra["start_comparison"]
+        if comparison["reserve_limits"]:
+            summary += " Départs ciblés, autonomie à confirmer."
+        elif comparison["staggered_reserve_ticks"] is not None:
+            summary += f" En continu, réserve supposée épuisée après {comparison['staggered_reserve_ticks']} ticks."
+        elif comparison["steady_deficit_eut"] == 0:
+            summary += (
+                " Demande couverte par l’apport supposé, sous réserve des conditions de recette."
+            )
+        cycle = comparison["first_cycle"]
+        if (
+            "staggered" in cycle
+            and cycle["staggered"]["charges_covered"]
+            and not cycle["simultaneous"]["charges_covered"]
+        ):
+            summary += (
+                f" Sur un seul cycle par poste, le décalage ramène la pointe à "
+                f"{cycle['staggered']['peak_eut']} EU/t avec "
+                f"{cycle['staggered']['required_reserve_eu']} EU de réserve, hors recharge."
+            )
     return {
+        **extra,
         "summary": summary,
         "observations": rows,
         "diagnosis": alerts,

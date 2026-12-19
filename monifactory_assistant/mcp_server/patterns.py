@@ -7,10 +7,13 @@ from collections import Counter, defaultdict, deque
 from monifactory_assistant.game.craft_tree import Possessions, tier_of_machine
 from monifactory_assistant.game.patterns import Pattern, PatternCheck, Survey, read_survey
 
+from . import autocraft
+from .reasons import signal
 from .recipes import (
     RecipeIndex,
     compatible,
     identifier,
+    machine_fit,
     machines,
     number,
     outputs,
@@ -22,8 +25,59 @@ _MAX_CANDIDATES = 128
 _MAX_DIAGNOSES = 12
 
 
+def _raw_pattern(row):
+    """Le parseur du jeu tolère des lignes manquantes. Ici, ne jamais les chiffrer à zéro."""
+    if not isinstance(row, dict):
+        return False
+    inputs, outputs, providers = (row.get(k) for k in ("i", "o", "pv"))
+    if not all(isinstance(value, list) for value in (inputs, outputs, providers)):
+        return False
+    if len(inputs) > 32 or len(outputs) > 8 or len(providers) > 16:
+        return False
+    return (
+        all(
+            isinstance(line, list)
+            and len(line) in (2, 3)
+            and isinstance(line[0], list)
+            and 1 <= len(line[0]) <= 6
+            and all(identifier(key) for key in line[0])
+            and number(line[1])
+            and (len(line) == 2 or line[2] is None or number(line[2]) is not None)
+            for line in inputs
+        )
+        and all(
+            isinstance(line, list) and len(line) == 2 and identifier(line[0]) and number(line[1])
+            for line in outputs
+        )
+        and all(number(i) is not None for i in providers)
+    )
+
+
+def _duplicate_grid(grids):
+    seen = set()
+    for grid in grids:
+        epoch = number(grid.get("grid_epoch")) if isinstance(grid, dict) else None
+        if epoch and epoch < 2**53:
+            if epoch in seen:
+                return True
+            seen.add(epoch)
+    return False
+
+
 def survey_of(data: dict) -> Survey | None:
-    if data.get("masques") or data.get("droits_indisponibles"):
+    grids = data.get("reseaux")
+    if (
+        not isinstance(grids, list)
+        or data.get("masques")
+        or data.get("droits_indisponibles")
+        or _duplicate_grid(grids)
+        or any(
+            not isinstance(grid, dict)
+            or "node_authorized" in grid
+            and grid["node_authorized"] is not True
+            for grid in grids
+        )
+    ):
         return None
     patterns = data.get("patterns")
     providers = data.get("providers")
@@ -31,10 +85,11 @@ def survey_of(data: dict) -> Survey | None:
         return None
     if len(patterns) > 2000 or len(providers) > 400:
         raise ValueError("Relevé de patterns hors limites.")
-    survey = read_survey(data)
+    valid = [p for p in patterns if _raw_pattern(p)]
+    survey = read_survey({**data, "patterns": valid})
     if not survey:
         return None
-    if len(patterns) != len(survey.patterns):
+    if len(patterns) != len(survey.patterns) or data.get("patterns_omis"):
         survey.truncated = True
     safe = []
     for pattern in survey.patterns:
@@ -101,7 +156,7 @@ def adjacent_providers(data, center, item):
     return list(found.values())
 
 
-def _adjacent(provider, blocks):
+def _adjacent(provider, blocks, index, exact):
     if not (p := provider["position"]):
         return []
     result = []
@@ -110,15 +165,53 @@ def _adjacent(provider, blocks):
             q = p.copy()
             q[axis] += move
             if m := blocks.get(tuple(q)):
-                result.append(
-                    {
-                        "position": q,
-                        "machine": m["b"],
-                        "matches_icon": m["b"] == provider["group_icon"]
-                        if provider["group_icon"]
-                        else None,
-                    }
-                )
+                row = {
+                    "position": q,
+                    "machine": m["b"],
+                    "matches_icon": m["b"] == provider["group_icon"]
+                    if provider["group_icon"]
+                    else None,
+                    "state": signal(m),
+                    "recipe_compatible": None,
+                }
+                if m.get("s") == "WORKING" and m.get("on") != 0:
+                    rc = m.get("rc")
+                    current = rc.get("id") if isinstance(rc, dict) else None
+                    row["state"] = "working"
+                    if identifier(current) and exact:
+                        row["state"] = (
+                            "working_candidate"
+                            if current in {r.recipe_id for r in exact}
+                            else "busy_other_recipe"
+                        )
+                elif m.get("s") == "WAITING":
+                    row["reason_basis"] = (
+                        "translation_key"
+                        if m.get("reason_key")
+                        in (
+                            "gtceu.recipe_logic.insufficient_out",
+                            "gtceu.recipe_logic.insufficient_in",
+                        )
+                        else "text_hint"
+                    )
+                if index is not None and exact and len(exact) <= 8:
+                    candidates = [r for r in exact if compatible(index, r, m)]
+                    if candidates or m["b"] in index.machine_of:
+                        row["recipe_compatible"] = bool(candidates)
+                    if len(candidates) == 1:
+                        recipe = candidates[0]
+                        facts = index.meta(recipe)
+                        fit = machine_fit(recipe, facts, m)
+                        row["check"] = {
+                            "recipe": recipe.recipe_id,
+                            "blockers": fit["blockers"],
+                            "unknown": fit["unknown"],
+                        }
+                        if "circuit" in facts:
+                            row["check"].update(
+                                expected_circuit=facts["circuit"], circuit=number(m.get("ci"))
+                            )
+                result.append(row)
     return result
 
 
@@ -133,11 +226,10 @@ def _match(index, check, pattern):
         score = check.match_score(pattern, recipe, None)
         if score is None:
             continue
-        produced = {
-            o["item"]: o["amount"]
-            for o in outputs(line)
-            if o["chance"] == 1 and not o.get("rounded_to_100")
-        }
+        produced = Counter()
+        for o in outputs(line):
+            if o["chance"] == 1 and not o.get("rounded_to_100"):
+                produced[o["item"]] += o["amount"]
         guaranteed = produced.get(pattern.primary, 0)
         if not guaranteed or pattern.made % guaranteed:
             continue
@@ -206,13 +298,24 @@ def _trace(survey, target, by_grid):
 def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
     """Les CPU ne sont connus que si le collecteur a pu vérifier chaque bloc du cluster."""
     jobs = []
+    seen = {}
+    epochs = set()
+    conflict = False
     partial = False
     grids = data.get("reseaux")
-    if not isinstance(grids, list) or not grids:
+    if not isinstance(grids, list) or not grids or _duplicate_grid(grids):
         grids = []
         partial = True
     captured = number(data.get("t"))
+    started = number(data.get("debut"))
     for grid, raw in enumerate(grids):
+        if (
+            isinstance(raw, dict)
+            and "node_authorized" in raw
+            and raw["node_authorized"] is not True
+        ):
+            partial = True
+            continue
         cpus = raw.get("cpus") if isinstance(raw, dict) else None
         if not isinstance(cpus, list):
             partial = True
@@ -224,16 +327,25 @@ def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
                 continue
             sample = number(cpu.get("sample_ms"))
             location = position(cpu.get("p"))
+            if location and tuple(location) in seen:
+                # Doublon identique sur sa grille, une seule observation visible.
+                # Des grilles ou des contenus différents interdisent toute attribution.
+                partial = True
+                conflict |= seen[tuple(location)] != (grid, cpu)
+                continue
             if (
                 not location
                 or not sample
                 or not captured
+                or started is not None
+                and sample < started
                 or not 0 <= captured - sample <= 65_000
                 or not isinstance(cpu.get("active"), bool)
                 or not isinstance(cpu.get("busy"), bool)
             ):
                 partial = True
                 continue
+            seen[tuple(location)] = (grid, cpu)
             row = {
                 "grid": grid,
                 "position": location,
@@ -243,8 +355,20 @@ def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
                 "bytes": number(cpu.get("bytes")),
                 "coprocessors": number(cpu.get("coprocessors")),
             }
+            if raw.get("node_authorized") is True:
+                for source, key in ((raw, "grid_epoch"), (cpu, "cpu_epoch")):
+                    value = number(source.get(key))
+                    if value and value < 2**53:
+                        row[key] = value
             job = cpu.get("job")
             if isinstance(job, dict) and identifier(job.get("id")):
+                progress = number(job.get("progress"))
+                total = number(job.get("total"))
+                if not cpu["busy"] or (
+                    total is not None and progress is not None and progress > total
+                ):
+                    partial = True
+                    continue
                 details = {
                     "item": job["id"],
                     "patterns_seen": len(by_grid.get((grid, job["id"]), ())),
@@ -255,12 +379,29 @@ def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
                         for key in ("amount", "total", "progress", "elapsed_ms")
                     }
                 )
+                epoch = number(job.get("job_epoch"))
+                if raw.get("node_authorized") is True and epoch and epoch < 2**53:
+                    details["job_epoch"] = epoch
                 row["job"] = details
             elif cpu["busy"]:
                 partial = True
+            for kind, token in (
+                ("cpu", row.get("cpu_epoch")),
+                ("job", row.get("job", {}).get("job_epoch")),
+            ):
+                if token:
+                    if (kind, token) in epochs:
+                        conflict = True
+                    epochs.add((kind, token))
             jobs.append(row)
+    if conflict:
+        # Une même identité ne peut pas être simultanément sur deux clusters.
+        partial = True
+        jobs.clear()
     selected = [r for r in jobs if not item or r.get("job", {}).get("item") == item]
     limitations = []
+    if conflict:
+        limitations.append("CONFLICT Position, CPU ou tâche attribués à plusieurs clusters.")
     if partial:
         limitations.append(
             "CPU non relevés ou partiellement accessibles. Aucun nombre total de jobs déduit."
@@ -274,6 +415,7 @@ def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
         "cpus_seen": len(jobs) if jobs or not partial else None,
         "busy_seen": sum(r["busy"] for r in jobs) if jobs or not partial else None,
         "cpus_partial": partial,
+        "cpu_identity_conflict": conflict,
         "cpus_matching": len(selected) if jobs or not partial else None,
         "cpus_truncated": len(selected) > 16,
         "crafting_cpus": selected[:16],
@@ -287,6 +429,34 @@ def _by_grid(survey):
             for output, _ in pattern.outputs:
                 by_grid[grid, output].append(pattern)
     return by_grid
+
+
+def _cpu_availability(data, grid, item):
+    """Un CPU occupé par cette sortie reste un indice, jamais une preuve de blocage."""
+    current = data["reseaux"][grid]
+    status, _ = _cpu_status(
+        {"debut": data.get("debut"), "t": data.get("t"), "reseaux": [current]}, None, {}
+    )
+    cpus = status["crafting_cpus"]
+    if any(cpu["active"] and not cpu["busy"] for cpu in cpus):
+        state = "idle_seen"
+    elif (
+        status["cpus_partial"]
+        or current.get("cpus_partial") is not False
+        or data.get("erreurs")
+        or data.get("tronque")
+    ):
+        state = "unknown"
+    elif not cpus:
+        state = "none"
+    elif not any(cpu["active"] for cpu in cpus):
+        state = "inactive"
+    else:
+        state = "busy"
+    matches = sum(c["busy"] and c.get("job", {}).get("item") == item for c in cpus)
+    if not matches and (status["cpus_partial"] or state == "unknown"):
+        matches = None
+    return {"status": state, "matching_jobs": matches}
 
 
 def overview(data: dict):
@@ -308,14 +478,21 @@ def overview(data: dict):
     }
 
 
-def query(index: RecipeIndex | None, data: dict, item: str, base: dict, detail: str) -> dict:
+def query(
+    index: RecipeIndex | None, data: dict, item: str, base: dict, detail: str, quantity: int = 1
+) -> dict:
     survey = survey_of(data)
     if not survey:
+        duplicate = isinstance(data.get("reseaux"), list) and _duplicate_grid(data["reseaux"])
         return {
             "summary": "Aucun relevé AE2 exploitable pour cette portée.",
             "observations": [],
             "diagnosis": [],
-            "limitations": ["Ouvrir le menu de l’assistant près du réseau ME."],
+            "limitations": [
+                "CONFLICT Identité de grille répétée dans le relevé."
+                if duplicate
+                else "Ouvrir le menu de l’assistant près du réseau ME."
+            ],
         }
     observed = machines(base)
     check = (
@@ -327,6 +504,8 @@ def query(index: RecipeIndex | None, data: dict, item: str, base: dict, detail: 
         "L’icône du groupe AE2 indique une association possible. Contrôler le raccordement physique.",
         "Stocks par entrée au relevé, sans garantie de réservation, de NBT ou de disponibilité.",
     ] + (index.limits() if index is not None else ["Comparaison EMI indisponible."])
+    if data.get("patterns_omis"):
+        limits.append("Patterns non représentables exclus. Vérifier les variantes dans AE2.")
     if data.get("stock_partiel") or survey.truncated or survey.masked or data.get("erreurs"):
         limits.append("Relevé AE2 partiel, protégé ou tronqué.")
     by_grid = _by_grid(survey)
@@ -374,13 +553,16 @@ def query(index: RecipeIndex | None, data: dict, item: str, base: dict, detail: 
             fingerprints.add(fingerprint)
         if detail != "summary":
             for provider in providers:
-                provider["adjacent"] = _adjacent(provider, blocks)
+                provider["adjacent"] = _adjacent(provider, blocks, index, [] if clipped else exact)
                 provider["connection_confirmed"] = None
         quantities_known = (
             len(grid_ids) == 1
             and stock_complete
             and all(
-                p["grid"] is not None and not data["reseaux"][p["grid"]].get("stock_ambigu")
+                p["grid"] is not None
+                and data["reseaux"][p["grid"]].get("node_authorized") is True
+                and not data["reseaux"][p["grid"]].get("stock_ambigu")
+                and not data["reseaux"][p["grid"]].get("stock_ambigu_total")
                 for p in providers
             )
         )
@@ -474,6 +656,7 @@ def query(index: RecipeIndex | None, data: dict, item: str, base: dict, detail: 
         "grid_count": survey.grids,
         "providers_seen": len(survey.providers),
         "masked": survey.masked,
+        "patterns_omitted": number(data.get("patterns_omis")),
         "survey_truncated": survey.truncated,
     }
     if item and not results and not survey.truncated:
@@ -483,4 +666,53 @@ def query(index: RecipeIndex | None, data: dict, item: str, base: dict, detail: 
         )
     if item and detail != "summary":
         result.update(_trace(survey, item, by_grid))
+    if item and not any(p.recipe_id == item and p.primary != item for p in survey.patterns):
+        rows = []
+        for grid, raw in enumerate(data["reseaux"][:4]):
+            if raw.get("node_authorized") is not True:
+                continue
+            row = autocraft.assess(data, survey, grid, by_grid, item, quantity, detail)
+            row["cpu"] = (
+                {"status": "unknown", "matching_jobs": None}
+                if cpu_status["cpu_identity_conflict"]
+                else _cpu_availability(data, grid, item)
+            )
+            rows.append(row)
+        if rows:
+            # L’enveloppe peut raccourcir la liste. Garder la tâche visée, puis sa recette.
+            rows.sort(
+                key=lambda r: (
+                    not r["cpu"]["matching_jobs"],
+                    not by_grid.get((r["grid"], item)),
+                    r["grid"],
+                )
+            )
+            result["autocraft"] = rows
+            limits.append(
+                "Simulation d’une nouvelle commande. Stock de la grille affecté une fois, sans réserver "
+                "ni déduire le produit demandé. Plan de tâche, livraisons et retour du résultat inconnus."
+            )
+            if survey.grids > 4:
+                limits.append("Simulation limitée aux quatre premières grilles visibles.")
+            candidate = rows[0]
+            gap = candidate["first_gap"]
+            cpu = candidate["cpu"]
+            if cpu["matching_jobs"]:
+                result["summary"] += (
+                    " Un CPU signale la même sortie. Le plan de cette tâche reste inconnu."
+                )
+            elif cpu["status"] in ("inactive", "busy", "none"):
+                result["summary"] += (
+                    f" Aucun CPU actif libre sur la grille {candidate['grid']} au relevé."
+                )
+            if any((row["first_gap"] or {}).get("code") == "stock_conflict" for row in rows):
+                limits.append(
+                    "CONFLICT Stock de grille et compte d’entrée incompatibles. Relever à nouveau."
+                )
+            if gap and gap["code"] == "input_shortfall":
+                unit = "mB" if gap["unit"] == "mB" else "unité(s)"
+                result["summary"] += (
+                    f" Pour une nouvelle commande sur la grille {candidate['grid']}, "
+                    f"il manquerait {gap['uncovered']} {unit} de {gap['item']}."
+                )
     return result

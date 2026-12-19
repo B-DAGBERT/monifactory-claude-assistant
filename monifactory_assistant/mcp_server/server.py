@@ -15,6 +15,7 @@ from mcp.server.stdio import stdio_server
 from monifactory_assistant.config import minecraft_dir
 
 from . import __version__
+from .capacity import InvalidSupply
 from .contracts import OUTPUT, TOOLS, parse, schema
 from .service import Service, error
 from .snapshots import Reader, Unavailable
@@ -87,7 +88,7 @@ async def serve():
             # point de suspension laisse le contexte annulé quitter le handler.
             await asyncio.sleep(0)
             return result(payload)
-        except Unavailable as exc:
+        except (Unavailable, InvalidSupply) as exc:
             return result(error(str(exc)), True)
         except TimeoutError:
             return result(error("Délai de calcul dépassé."), True)

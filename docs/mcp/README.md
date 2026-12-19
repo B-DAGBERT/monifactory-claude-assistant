@@ -2,6 +2,8 @@
 
 Le serveur MCP local donne accès aux relevés de **ta propre instance** en lecture seule. Il fonctionne depuis Codex Desktop et depuis le moteur Codex de Discussion. Chaque client ouvre son propre processus stdio. Le serveur ne lance ni Minecraft ni l’interface de l’assistant.
 
+Le [guide de relevé en jeu](mesures-v3.md) précise les délais, les données requises et les situations où le serveur dédié doit évoluer.
+
 ## Premier essai
 
 1. Installer l’assistant du dépôt et ouvrir **Installer MCP.command** sur Mac ou **Installer MCP.bat** sous Windows. [Guide détaillé](installation.md).
@@ -11,7 +13,16 @@ Le serveur MCP local donne accès aux relevés de **ta propre instance** en lect
 
 Pour une vue globale, demander `audit` en premier. Passer à `detail=detailed` pour comparer les chaînes en activité, les recettes installées et les premières étapes IV. Vérifier `coverage_scope`, les dates et les limitations avant de chiffrer un gain.
 
+## Optimiser une base
+
+Commencer par `audit` sans argument. Lire la première action, son emplacement, la date et le contrôle proposé. Quand la sortie indique une pointe simulée, garder le branchement existant tant que le trajet et la charge restent incertains. Un contrôle peut suffire sans achat.
+
+Pour une cadence, préciser le produit et l’unité. Par exemple, demander « Vérifie 120 Graphite Dust/min à tier identique, d’abord sans achat, puis chiffre la différence et vérifie l’alimentation ». Le calcul sépare l’activité des postes, les ressources observées, les hypothèses du plan et les livraisons inconnues. Sans session, seul le catalogue local et les simulations indépendantes d’une base sont exploitables.
+
 ## Guides
+
+- [Qualification V3 et migration](qualification-v3.md)
+- [Comparaison V2 et V3 sur entrées identiques](comparaison-v2-v3.md)
 
 - [Qualification V2 et scénarios A à O](qualification-v2.md)
 - [Comparaison V1 et V2](comparaison-v1-v2.md)

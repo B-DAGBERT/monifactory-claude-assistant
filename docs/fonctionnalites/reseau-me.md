@@ -156,6 +156,10 @@ et les extractions natives effectuées.
 
 ## Diagnostic MCP
 
+La V3 simule une nouvelle quantité séparément par grille. Le serveur 16 omet les patterns à représentation incertaine et transmet un témoin vide lors d’un refus détecté. Seuls des identifiants concordants de grille, CPU et tâche permettent une comparaison de progression. Contrôler `first_gap` et la réception séparément. Voir [les contrats](../mcp/outils.md).
+
+La simulation accepte un zéro explicite exact dans la grille. Un CPU attribué à deux grilles suspend la conclusion. Rejouer [les cas de reprise](../../tests/test_mcp_v3_reprise.py) et vérifier la portée par [deux relevés](../mcp/mesures-v3.md).
+
 Le script serveur 15 et le JAR solo `shared.90` publient la preuve `node_authorized` et les CPU accessibles. L’outil `patterns` vérifie les associations par grille. Le cache ne garantit aucun retrait. [Droits et tests AE2](../mcp/collecte.md) · [Correspondances EMI](../mcp/recettes.md) · `tests.test_mcp_recipes`.
 
 En V2, distinguer doublon exact, variante de recette, provider voisin et alimentation prouvée. La comparaison temporelle d’un CPU exige des échantillons autorisés de la même tâche. Voir `tests.test_mcp_v2.CPUComparison`.

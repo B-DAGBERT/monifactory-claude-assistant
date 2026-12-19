@@ -7,9 +7,9 @@ import re
 from collections import Counter
 
 from monifactory_assistant.game.base import FACES, TIERS, pretty_id
-from monifactory_assistant.game.veins import find_veins
+from monifactory_assistant.game.veins import find_veins, ore_material
 
-from . import health, patterns, recipes, stock
+from . import health, patterns, priorities, recipes, stock
 from .reasons import output_group, passive_reason, signal
 from .recipes import identifier, number, position
 from .snapshots import Snapshot, Unavailable
@@ -37,6 +37,8 @@ def player(s: Snapshot):
     if not data:
         return {
             "connected": None,
+            "readiness": health.readiness(),
+            "compatibility": {"mcp": health.__version__, "status": "unknown"},
             "summary": "Partie non confirmée. Minecraft fermé, déconnecté ou relevé périmé.",
             "observations": [],
         }
@@ -122,7 +124,7 @@ def advice(m):
             if code == "unformed"
             else "P2",
             "confidence": "observed"
-            if code in ("disabled", "unformed", "maintenance")
+            if code in ("disabled", "unformed") or code == "maintenance" and m.get("maintenance")
             else "probable",
             "evidence": [m["p"], m["b"], m.get("s"), code],
             "correction": action,
@@ -179,6 +181,8 @@ def _projection(m, detail):
         "maintenance": "maintenance",
         "in_per_sec": "energy_input_eu_s",
         "out_per_sec": "energy_output_eu_s",
+        "machine_epoch": "machine_epoch",
+        "active_ticks": "active_ticks",
     }.items():
         if number(m.get(k)) is not None:
             row[out] = m[k]
@@ -193,6 +197,15 @@ def _projection(m, detail):
         row["last_recipe"] = {
             k: rc[k] for k in ("id", "du", "eu", "gen", "oc", "par", "bp", "stp") if k in rc
         }
+        row["current_recipe"] = rc["id"] if row["state"] == "WORKING" else None
+        row["cycle_partial"] = bool(rc["partial"]) if "partial" in rc else None
+        row["missing_conditions"] = [row["issue"]] if row["issue"] in ALERTS else []
+        if detail == "detailed":
+            row["cycle"] = {
+                k: dict(recipes.quantities(rc[k]))
+                for k in ("ii", "oi", "if", "of")
+                if isinstance(rc.get(k), list)
+            }
     if detail == "detailed":
         for key in (
             "ei",
@@ -301,6 +314,7 @@ def survey(s):
             by_pos[pos].update(
                 p=list(pos),
                 b=entry["b"],
+                observed_by="monde",
                 kind="machine" if native else "container" if "o" in entry else "block",
                 sample_ms=world["t"],
             )
@@ -450,7 +464,7 @@ def machines(s: Snapshot, mode, location, search, radius, item, detail):
     }
 
 
-def audit(s, detail):
+def audit(s, detail, actions=3, risks=None, iv_target=None):
     base, blocks = survey(s)
     if not base and not blocks:
         return {"summary": "Couverture de la base indisponible.", "observations": []}
@@ -483,7 +497,15 @@ def audit(s, detail):
         "issues_by_cause": dict(Counter(signal(m) for m in issues)),
         "observations": observations,
         "multiblocks": sum("f" in m for m in ms),
-        "diagnosis": [dict(advice(group[0])[0], count=len(group)) for group in grouped.values()],
+        "diagnosis": [
+            dict(
+                advice(group[0])[0],
+                count=len(group),
+                source="monde" if group[0].get("observed_by") == "monde" else "base",
+                sample_ms=number(group[0].get("sample_ms")),
+            )
+            for group in grouped.values()
+        ],
         "formed": sum(m.get("f") == 1 for m in ms),
         "working_by_type": dict(
             Counter(m["b"] for m in ms if m.get("s") == "WORKING").most_common(6)
@@ -581,17 +603,54 @@ def audit(s, detail):
         result["active_recipes"] = dict(recipes_seen.most_common(8))
         if detail == "detailed" and base:
             from .chains import installed_lines
+            from .investment import first_project, investment_cost
 
             try:
                 index = s.catalog()
                 material = stock.indicative(s, index)
                 result["installed_lines"] = installed_lines(index, ms, material)
                 result["progression_iv"] = iv_checks(index, base, material)
+                result["progression_iv"]["access"] = priorities.progression(
+                    ms, result["progression_iv"], material, tiers
+                )
+                if iv_target:
+                    project = result["iv_project"] = first_project(index, iv_target, material, base)
+                    if project.get("cost_limited"):
+                        result["observations"].extend(
+                            dict(row, basis="iv_project_gap") for row in project["gaps"]
+                        )
+                        project["gaps"] = project["gaps"][:8]
+                        project["details_in_observations"] = True
+                    result["limitations"].append(
+                        "Le projet IV et la coque seule sont deux scénarios distincts. Ne pas additionner leurs ressources."
+                    )
+                hull = "gtceu:iv_machine_hull"
+                if hull in index.by_output:
+                    cost = investment_cost(index, {hull: 1}, material, base)
+                    result["progression_iv"]["first_hull"] = {
+                        "partial": cost["partial"],
+                        "covered": cost["covered"],
+                        "remaining": cost["remaining"],
+                        "gaps": cost["unconfirmed"][:5],
+                        "gap_count": cost.get("unconfirmed_count", len(cost["unconfirmed"])),
+                        "steps": cost.get("steps_count"),
+                        "basis": "Une allocation par ID pour la coque seule, hors pose et droits.",
+                    }
             except Unavailable as e:
                 s.limits.append(str(e))
+    if iv_target and "iv_project" not in result:
+        result["iv_project"] = {
+            "target": iv_target,
+            "status": "missing_survey_or_catalog",
+            "gap_count": None,
+            "first_craft_confirmed": None,
+        }
+    if risks:
+        priorities.shortages(result, risks)
     result["diagnosis"].sort(
         key=lambda d: d.get("priority", "INFO") if d.get("priority", "INFO") != "INFO" else "Z"
     )
+    priorities.rank(s, result, actions, detail)
     return result
 
 
@@ -660,10 +719,49 @@ def iv_checks(index, base, stock_seen):
     }
 
 
-def veins(s, item):
+def _mining_stock(s, item):
+    term = item.lower().strip().replace(" ", "_")
+    namespace, _, name = term.rpartition(":")
+    if name.endswith("_ore"):
+        name = ore_material(name)
+    material = (
+        name.removeprefix("raw_")
+        .removeprefix("crushed_")
+        .removesuffix("_dust")
+        .removesuffix("_ingot")
+    )
+    if not material:
+        return "", {}
+    candidates = [term] if identifier(term) else []
+    if namespace in ("", "gtceu", "minecraft"):
+        candidates.extend(
+            (
+                f"gtceu:raw_{material}",
+                f"gtceu:crushed_{material}_ore",
+                f"gtceu:{material}_dust",
+                f"gtceu:{material}_ingot",
+                f"minecraft:{material}",
+                f"minecraft:raw_{material}",
+            )
+        )
+    available = stock.indicative(s)
+    return material, {key: available[key] for key in candidates if available.get(key)}
+
+
+def veins(s, item, intent="mine"):
+    wanted, alternatives = _mining_stock(s, item)
     frame = s.get("filons_mod")
     if frame.get("source") != "gregtech" or frame.get("v") != 2:
-        raise Unavailable("Résumé GregTech du monde indisponible.")
+        if intent != "obtain" or not alternatives:
+            raise Unavailable("Résumé GregTech du monde indisponible.")
+        return {
+            "stock_alternatives": alternatives,
+            "first_check": "stock",
+            "nearest_seen": None,
+            "summary": "Stock observé à vérifier avant extraction. Journal GregTech indisponible.",
+            "observations": [],
+            "limitations": ["Variantes et recettes à vérifier. Aucun filon confirmé."],
+        }
 
     class Journal:
         def read(self, name):
@@ -674,14 +772,8 @@ def veins(s, item):
         if entry["dimension"] != s.scope.dimension:
             continue
         material = entry["minerai"]
-        if (
-            item
-            and item.lower()
-            .split(":")[-1]
-            .removeprefix("raw_")
-            .removesuffix("_ore")
-            .replace(" ", "_")
-            not in material.lower()
+        if (wanted and wanted not in material.lower()) or not re.fullmatch(
+            r"[a-z0-9_./-]{1,160}", material
         ):
             continue
         pos = tuple(entry[k] for k in ("x", "y", "z"))
@@ -697,44 +789,35 @@ def veins(s, item):
                 "mined": entry["mines"],
                 "dimension": s.scope.dimension,
                 "remaining_at_scan": entry["vus"] if entry["complet"] else None,
+                "age_ms": s.now - entry["t"]
+                if number(entry["t"]) and entry["t"] != frame.get("t") and entry["t"] <= s.now
+                else None,
                 "age_at_export_ms": frame["t"] - entry["t"]
                 if number(entry["t"]) and number(frame.get("t")) and entry["t"] < frame["t"]
                 else None,
                 "complete": entry["complet"],
                 "exhausted": entry["epuise"] or entry["minerai_epuise"],
-                "verification_ms": entry["t"] if entry["t"] != frame.get("t") else None,
+                "verification_ms": entry["t"]
+                if number(entry["t"])
+                and entry["t"] < number(frame.get("t"), 0)
+                and entry["t"] <= s.now
+                else None,
                 "status": "HISTORICAL" if entry["trouves"] or entry["complet"] else "UNKNOWN",
             }
         )
     rows.sort(
         key=lambda r: (r["exhausted"], not r["seen"], r["distance"], r["center"], r["material"])
     )
-    alternatives = {}
-    if item:
-        material = (
-            item.lower()
-            .strip()
-            .split(":")[-1]
-            .removeprefix("raw_")
-            .removesuffix("_ore")
-            .replace(" ", "_")
-        )
-        candidates = [
-            f"gtceu:{prefix}{material}{suffix}"
-            for prefix, suffix in (
-                ("raw_", ""),
-                ("crushed_", "_ore"),
-                ("", "_dust"),
-                ("", "_ingot"),
-            )
-        ]
-        candidates.extend([f"minecraft:{material}", f"minecraft:raw_{material}"])
-        available = stock.indicative(s)
-        alternatives = {key: available[key] for key in candidates if available.get(key)}
     return {
         "stock_alternatives": alternatives,
+        "first_check": "stock" if intent == "obtain" and alternatives else "scan",
         "nearest_seen": next((r["center"] for r in rows if r["seen"] and not r["exhausted"]), None),
-        "summary": f"{len(rows)} indices du journal GregTech dans cette dimension.",
+        "summary": (
+            "Vérifier le stock utilisable avant extraction. "
+            if intent == "obtain" and alternatives
+            else ""
+        )
+        + f"{len(rows)} indices du journal GregTech dans cette dimension.",
         "observations": rows,
         "limitations": [
             "Centres mémorisés. Disponibilité actuelle non garantie. Aucun scan déclenché."

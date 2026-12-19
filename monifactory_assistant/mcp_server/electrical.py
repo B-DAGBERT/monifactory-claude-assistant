@@ -98,6 +98,7 @@ def topology(grid: Circuit, group: list[Pos]) -> dict:
             "working": len(active),
             "priced": len(known),
             "active_recipe_eut": sum(known) if known else None,
+            "accepted_eut": None,
             "waiting_outputs": output_group(generators),
         }
     if batteries:
@@ -362,5 +363,14 @@ def diagnose(grid: Circuit, groups, detail, alerts, rows, limits):
                 "impact": "Arêtes écartées. Une dérivation parallèle peut maintenir le service.",
             }
         )
-    if not partial:
+    if not grid.coverage_partial:
+        # Une erreur de recette rend l'autonomie incertaine sans effacer le
+        # risque simulable à partir des calibres des ports et des câbles lus.
+        prior = len(alerts)
         charging(grid, selected, gaps, detail, alerts, rows, limits)
+        if partial:
+            limits.add(
+                "Erreurs de collecte. Recharge simulée sur les seuls ports et calibres connus."
+            )
+            for warning in alerts[prior:]:
+                warning["confidence"] = "possible"

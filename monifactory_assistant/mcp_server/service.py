@@ -6,10 +6,23 @@ import json
 import math
 import re
 import sqlite3
+from copy import copy
 from dataclasses import asdict
 
-from . import chains, inspection, multiblocks, patterns, power, recipes, stock, transport
+from . import (
+    capacity,
+    chains,
+    forecast,
+    inspection,
+    multiblocks,
+    patterns,
+    power,
+    recipes,
+    stock,
+    transport,
+)
 from .history import History
+from .line_graph import infer_product
 from .snapshots import Reader, Replaced, Snapshot, Unavailable, digest
 
 SIZES = {"summary": 6000, "normal": 14500, "detailed": 32000}
@@ -86,6 +99,8 @@ def envelope(name, q, s, report, estimated):
     s.conflicts.extend(v for v in limits if v.startswith("CONFLICT"))
     if s.conflicts:
         status = "CONFLICT"
+    elif name == "mining" and not rows and report.get("first_check") == "stock":
+        status = "PARTIAL"
     elif not rows and not (
         s.scope
         and (
@@ -98,6 +113,8 @@ def envelope(name, q, s, report, estimated):
         status = "UNKNOWN"
     elif name == "game_status" and s.scope and not limits:
         status = "LIVE"
+    elif name == "history" and getattr(q, "simulation", None):
+        status = "ESTIMATED"
     elif name in ("history", "mining"):
         status = "HISTORICAL"
     elif estimated:
@@ -113,9 +130,8 @@ def envelope(name, q, s, report, estimated):
             name,
             q.model_dump(exclude={"cursor", "limit", "expected_proof"}),
             digest(encode(rows)),
-            digest(encode((diag, report)))
-            if name in ("audit", "power", "stock", "patterns", "production", "game_status")
-            else None,
+            digest(encode((diag, report))),
+            tuple((k, v.revision, v.status) for k, v in sorted(s.sources.items()) if k != "etat"),
         )
     )
     if q.expected_proof and q.expected_proof != signature:
@@ -140,6 +156,7 @@ def envelope(name, q, s, report, estimated):
             if s.scope
             else None,
             "sources": [asdict(v) for v in s.sources.values()],
+            "source_skew_ms": s.skew_ms,
             "diagnosis": diag[: 5 if q.detail == "summary" else 10],
             "conflicts": s.conflicts[:5],
             "limitations": limits[:16],
@@ -154,16 +171,81 @@ def envelope(name, q, s, report, estimated):
     if len(limits) > 16:
         cuts.add("Limites")
     budget = SIZES[q.detail]
+    # Préserver le verdict et les hypothèses avant de réserver la place des lignes paginées.
+    for key in ("simulation", "production_graph", "interventions", "autocraft", "start_comparison"):
+        value = out.get(key)
+        if isinstance(value, list):
+            while len(value) > 1 and len(encode(value)) > budget * 0.32:
+                value.pop()
+                cuts.add("Détails")
+        if not isinstance(value, dict) or len(encode(value)) < budget * 0.32:
+            continue
+        if key == "simulation" and isinstance(value.get("cost"), dict):
+            cost = value["cost"]
+            for name in ("steps", "materials", "unconfirmed"):
+                if len(cost.get(name, [])) > 4:
+                    cost.setdefault(name + "_count", len(cost[name]))
+                    cost[name] = cost[name][:4]
+                    cuts.add("Coûts")
+            for field in (
+                "all_inputs_per_min",
+                "changes",
+                "startup",
+                "limits_per_min",
+                "requirements_per_min",
+                "extra_per_min",
+                "limits_before",
+                "next_limits",
+            ):
+                if len(encode(value)) > budget * 0.36 and field in value:
+                    value.pop(field)
+                    cuts.add("Dimensionnement")
+            if len(encode(value)) > budget * 0.36:
+                value["cost"] = {
+                    k: cost.get(k) for k in ("partial", "unconfirmed_count", "steps_count")
+                }
+                cuts.add("Coûts")
+        if key == "production_graph":
+            for field in ("links", "buffers", "stages", "consumers"):
+                if len(encode(value)) > budget * 0.32 and field in value:
+                    value.pop(field)
+                    cuts.add("Graphe")
     if len(encode(out)) > budget * 0.65:
-        for key in sorted(report, key=lambda k: len(encode(out.get(k))), reverse=True):
+        for key in sorted(
+            report,
+            key=lambda k: (
+                k
+                not in (
+                    "interventions",
+                    "simulation",
+                    "autocraft",
+                    "progression_iv",
+                    "production_graph",
+                    "start_comparison",
+                ),
+                len(encode(out.get(k))),
+            ),
+            reverse=True,
+        ):
             if len(encode(out)) <= budget * 0.65:
                 break
-            if len(encode(out.get(key))) > 240 and key not in ("waiting_outputs", "compatibility"):
+            if len(encode(out.get(key))) > 240 and key not in (
+                "waiting_outputs",
+                "compatibility",
+                "iv_project",
+                "readiness",
+                "simulation",
+                "interventions",
+                "start_comparison",
+            ):
                 out.pop(key, None)
                 cuts.add("Détails")
         while out["diagnosis"] and len(encode(out)) > budget * 0.72:
             out["diagnosis"].pop()
             cuts.add("Diagnostics")
+    for action in out.get("interventions", []):
+        if action.get("proof_index", -1) >= len(out["diagnosis"]):
+            action["proof_index"] = None
     remaining = budget - len(encode(out)) - 320
     page = []
     for row in rows[start : start + q.limit]:
@@ -237,10 +319,14 @@ class Service:
         if self.history and s.scope:
             self.history.start()
         standalone = (
-            name == "multiblocks"
-            and q.position is None
-            and q.simulation
-            and q.simulation.compare_cleanroom
+            name == "history"
+            and getattr(q, "simulation", None)
+            or (
+                name == "multiblocks"
+                and q.position is None
+                and q.simulation
+                and q.simulation.compare_cleanroom
+            )
         )
         if not s.scope and name not in ("game_status", "recipes", "production") and not standalone:
             return envelope(name, q, s, {"summary": "Pas de session active vérifiée."}, False)
@@ -335,17 +421,39 @@ class Service:
                     s.limits.append("Historique de la machine indisponible.")
             return report
         if name == "audit":
-            return inspection.audit(s, q.detail)
+            risks = None
+            if self.history:
+                try:
+                    risks = self.history.overview(s, "shortages")
+                except (Unavailable, OSError, sqlite3.Error):
+                    s.limits.append("Historique local indisponible pour les pénuries.")
+            return inspection.audit(
+                s, q.detail, getattr(q, "actions", 3), risks, getattr(q, "iv_target", None)
+            )
         if name == "mining":
-            return inspection.veins(s, q.item)
+            return inspection.veins(s, q.item, getattr(q, "intent", "mine"))
         if name in ("transport", "history"):
+            if name == "history" and getattr(q, "simulation", None):
+                return forecast.simulate(q.item, q.simulation)
             pos = q.position or tuple((inspection.target(s) or {}).get("position", ()))
-            if not pos:
-                raise Unavailable("Une position ou une cible réelle est nécessaire.")
             if name == "history":
                 if self.history is None:
                     raise Unavailable("Historique désactivé.")
-                return self.history.query(s, pos, q.seconds, q.detail)
+                try:
+                    if getattr(q, "mode", None) == "buffers":
+                        return self.history.balances(s, q.item, q.seconds, q.position)
+                    if getattr(q, "mode", None) in ("shortages", "yesterday", "validation"):
+                        return self.history.overview(s, q.mode, q.seconds, q.item, q.position)
+                    if not pos:
+                        raise Unavailable("Une position ou une cible réelle est nécessaire.")
+                    return self.history.query(s, pos, q.seconds, q.detail, q.item)
+                except (sqlite3.Error, OSError) as exc:
+                    # Un autre client peut encore préparer le schéma SQLite à l’ouverture.
+                    raise Unavailable(
+                        "Historique local indisponible ou en cours d’initialisation."
+                    ) from exc
+            if not pos:
+                raise Unavailable("Une position ou une cible réelle est nécessaire.")
             index = s.catalog() if q.item else None
             return transport.query(s.surveys()[1], pos, q.kind, q.item, q.depth, q.detail, index)
         if name in ("power", "multiblocks"):
@@ -365,7 +473,9 @@ class Service:
                 except Unavailable as exc:
                     s.limits.append(str(exc))
                     index = None
-                report = patterns.query(index, s.me(), q.item, base, q.detail)
+                report = patterns.query(
+                    index, s.me(), q.item, base, q.detail, getattr(q, "quantity", 1)
+                )
                 if self.history:
                     try:
                         self.history.compare_jobs(s, report)
@@ -376,5 +486,70 @@ class Service:
             available = stock.indicative(s, index)
             if name == "recipes":
                 return recipes.query(index, q.item, q.quantity, q.sort, available, base, q.detail)
-            return chains.query(index, q.item, q.quantity, available, base, q.detail, s.me())
+            request = copy(q)
+            if getattr(q, "use_target", False):
+                hit = inspection.target(s)
+                if not hit:
+                    raise Unavailable("Aucune cible de production confirmée.")
+                request.position = tuple(hit["position"])
+            if not q.item:
+                request.item = infer_product(index, base, request.position)
+                if not request.item:
+                    raise Unavailable("Sortie absente ou multiple. Préciser item et le poste.")
+            report = chains.query(
+                index, request.item, q.quantity, available, base, q.detail, s.me()
+            )
+            if base:
+                report.update(capacity.analyse(index, base, available, request, s.scope.dimension))
+                if (
+                    self.history
+                    and q.detail == "detailed"
+                    and not getattr(q, "target_per_min", None)
+                ):
+                    try:
+                        changes = self.history.balances(s, request.item, 600)
+                        if changes["observations"]:
+                            report["buffer_changes"] = {
+                                "window": changes["window"],
+                                "seen": len(changes["observations"]),
+                                "examples": changes["observations"][:4],
+                            }
+                            report["limitations"].extend(changes["limitations"])
+                    except (Unavailable, OSError, sqlite3.Error):
+                        s.limits.append("Historique des tampons indisponible.")
+                scenario = report.get("simulation")
+                if scenario:
+                    result = scenario.get("after_per_min")
+                    report["summary"] = f"{request.item} · cible {q.target_per_min:g}/min. " + (
+                        f"Plafond conditionnel {scenario['before_per_min']:g} → {result:g}/min, "
+                        f"{scenario['additions']} ajout(s)."
+                        if result is not None
+                        else "Cadence non validée. Vérifier la chaîne et la branche électrique."
+                    )
+                    report["limitations"].append(
+                        "Même tier et mêmes cycles. Hors concurrence non chiffrée, pose et transport. "
+                        "La cadence remplace la cible du plan unitaire pour le dimensionnement."
+                    )
+                    if not report["observations"] and result is not None:
+                        report["observations"] = [
+                            {"item": request.item, "basis": "simulation", "per_min": result}
+                        ]
+                    if q.detail == "detailed" and "cost" in scenario:
+                        costs = scenario["cost"]
+                        for field in ("unconfirmed", "materials", "steps"):
+                            entries = costs.get(field, [])
+                            if len(entries) > 8:
+                                report["observations"].extend(
+                                    dict(row, basis="investment_" + field) for row in entries
+                                )
+                                costs[field] = entries[:8]
+                                costs["details_in_observations"] = True
+            elif getattr(q, "target_per_min", None):
+                report["simulation"] = {
+                    "status": "missing_survey",
+                    "target_met": None,
+                    "feasible_confirmed": False,
+                }
+                report["summary"] = "Relevé de base absent. Catalogue seul, cadence inconnue."
+            return report
         raise Unavailable("Outil inconnu.")

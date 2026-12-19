@@ -22,18 +22,20 @@ def _cycle(index, rc):
     ):
         return
     consumed = Counter()
-    native = rc.get("oi") or rc.get("of")
-    if native and (not isinstance(native[0], list) or len(native[0]) < 2):
+    native = [*rc.get("oi", ()), *rc.get("of", ())]
+    if any(
+        not isinstance(pair, list)
+        or len(pair) not in (2, 3)
+        or not identifier(pair[0])
+        or not number(pair[1])
+        or len(pair) == 3
+        and (type(pair[2]) not in (int, float) or not 0 <= pair[2] <= 1)
+        for pair in native
+    ):
         return
     if native and not rc.get("partial"):
-        first = native[0]
-        if (
-            not isinstance(first, list)
-            or len(first) < 2
-            or not identifier(first[0])
-            or not number(first[1])
-            or (len(first) > 2 and first[2] != 1)
-        ):
+        first = next((p for p in native if len(p) == 2 or p[2] == 1), None)
+        if first is None:
             return
         for key in ("ii", "if"):
             for pair in rc.get(key, [])[:64]:
@@ -63,11 +65,14 @@ def _cycle(index, rc):
     ):
         return
     products = outputs(line)
-    if not products or products[0]["chance"] != 1 or products[0].get("rounded_to_100"):
+    guaranteed = [p for p in products if p["chance"] == 1 and not p.get("rounded_to_100")]
+    if not guaranteed:
         return
     consumed.clear()
+    catalysts = Counter()
     for part, used in ingredients(index, recipe):
         if not used:
+            catalysts[part.spec] += part.quantity
             continue
         if not identifier(part.spec):
             return
@@ -75,23 +80,33 @@ def _cycle(index, rc):
     if not consumed:
         return
     # Une partie native connue qui contredit EMI interdit le comblement des données manquantes.
-    for key in ("ii", "if"):
-        known = quantities(
-            [
-                pair
-                for pair in rc.get(key, [])
-                if isinstance(pair, list) and (len(pair) == 2 or len(pair) > 2 and pair[2] == 1)
-            ]
-        )
-        if any(consumed[k] != amount for k, amount in known.items()):
+    known_consumed, known_kept = Counter(), Counter()
+    for pair in [*rc.get("ii", ()), *rc.get("if", ())]:
+        if (
+            not isinstance(pair, list)
+            or len(pair) not in (2, 3)
+            or not identifier(pair[0])
+            or not number(pair[1])
+            or len(pair) == 3
+            and (type(pair[2]) not in (int, float) or pair[2] not in (0, 1))
+        ):
             return
-    if native and (
-        native[0][:2] != [products[0]["item"], products[0]["amount"]]
-        or len(native[0]) > 2
-        and native[0][2] != 1
+        target = known_kept if len(pair) == 3 and pair[2] == 0 else known_consumed
+        target[pair[0]] += number(pair[1])
+    if any(
+        source[k] != n
+        for source, values in ((consumed, known_consumed), (catalysts, known_kept))
+        for k, n in values.items()
     ):
         return
-    return products[0]["item"], products[0]["amount"], consumed, "emi_exact_id"
+    # Vérifier chaque coproduit déjà lu, y compris les probabilités et les doublons.
+    known = Counter((p[0], p[1], p[2] if len(p) == 3 else 1) for p in native)
+    declared = Counter(
+        (p["item"], p["amount"], p["chance"]) for p in products if not p.get("rounded_to_100")
+    )
+    if known - declared:
+        return
+    return guaranteed[0]["item"], guaranteed[0]["amount"], consumed, "emi_exact_id"
 
 
 def _active(index, observed):

@@ -241,6 +241,74 @@ def _compare(
     return rows
 
 
+def _last_recipe(m: dict, row: dict, room: dict | None) -> dict:
+    """Confronter les seuls prérequis publiés à la structure visible, sans relancer la recette."""
+    blocked, unknown = [], []
+    recipe = m.get("rc") if isinstance(m.get("rc"), dict) else {}
+    estimated = row.get("estimated", {})
+    check = {
+        "admissible": None,
+        "blockers": blocked,
+        "unknown": unknown,
+        "recipe_eut": number(recipe.get("eu")),
+        "required_kelvin": number(recipe.get("temperature"), 100000),
+    }
+    if isinstance(recipe.get("id"), str) and BLOCK.fullmatch(recipe["id"]):
+        check["recipe"] = recipe["id"]
+    else:
+        unknown.append("recipe")
+    if row["formed"] is not True:
+        (blocked if row["formed"] is False else unknown).append("structure")
+    if m.get("on") == 0 or m.get("s") == "SUSPEND":
+        blocked.append("disabled")
+    if not row["parts_complete"] or not estimated:
+        unknown.append("hatches")
+    if row.get("controller_conflict"):
+        unknown.append("controller_conflict")
+    if row["maintenance_issues"] is None:
+        unknown.append("maintenance")
+    elif row["maintenance_issues"]:
+        # Un défaut augmente les coûts ou réduit la cadence. Seul, il ne prouve pas l'arrêt.
+        unknown.append("maintenance_effect")
+    if check["recipe_eut"] is None or recipe.get("gen"):
+        unknown.append("demand")
+    elif estimated and check["recipe_eut"] > estimated["capacity_eut"]:
+        blocked.append("nominal_input")
+    if m["b"] == EBF:
+        if (
+            row.get("controller_conflict")
+            or not check["required_kelvin"]
+            or not estimated.get("max_recipe_kelvin")
+        ):
+            unknown.append("temperature")
+        elif check["required_kelvin"] > estimated["max_recipe_kelvin"]:
+            blocked.append("temperature")
+    conditions = recipe.get("conditions", [])
+    if not isinstance(conditions, list) or len(conditions) > 16 or recipe.get("partial"):
+        unknown.append("conditions")
+    elif any(not isinstance(c, dict) or c.get("or") or c.get("reverse") for c in conditions):
+        unknown.append("conditions")
+    else:
+        for condition in conditions:
+            if condition.get("key") not in (
+                "cleanroom",
+                "gtceu:cleanroom",
+                "gtceu.recipe.condition.cleanroom",
+            ):
+                unknown.append("conditions")
+            elif room is None or type(room.get("ready")) is not bool:
+                unknown.append("cleanroom")
+            elif not room["ready"]:
+                blocked.append("cleanroom")
+    # La puissance après overclock ne donne pas la tension de recette de départ.
+    unknown.extend(("base_recipe_tier", "power_delivery", "inputs"))
+    check["unknown"] = sorted(set(unknown))
+    check["blockers"] = sorted(set(blocked))
+    if blocked:
+        check["admissible"] = False
+    return check
+
+
 def query(
     base: dict,
     position: Pos | None = None,
@@ -249,6 +317,14 @@ def query(
 ) -> dict:
     """Inspecter une structure ou ses pièces présentes dans une seule trame autorisée."""
     all_machines = machines(base)
+    # Même règle que recipes pour rattacher une Cleanroom à ses receveurs explicites.
+    from .recipes import machines as linked_machines
+
+    rooms = {
+        coords(m.get("p")): m["clean"]
+        for m in linked_machines(base)
+        if isinstance(m.get("clean"), dict) and m["clean"].get("room")
+    }
     rows, diagnosis, limits = [], [], set()
     for p, m in sorted(all_machines.items()):
         is_room = m["b"] == CLEANROOM
@@ -273,7 +349,7 @@ def query(
                 limits.add("Propriétés d'un Energy Input Hatch indisponibles.")
             if (n := number(part.get("maintenance"), 6)) is not None:
                 maintenance = n
-        formed = bool(m["f"]) if m.get("f") in (0, 1) else None
+        formed = bool(m["f"]) if number(m.get("f"), 1) is not None else None
         row = {
             "position": p,
             "block": m["b"],
@@ -290,7 +366,7 @@ def query(
         )
         row["active_recipe_eut"] = number(m["rc"].get("eu")) if active else None
         row["parallel"] = number(m["rc"].get("par")) if active else None
-        row["parts_complete"] = not missing and "parts" in m
+        row["parts_complete"] = not missing and isinstance(m.get("parts"), list)
         if detail != "summary":
             row["ports"] = dict(
                 Counter(a["b"] for a in parts.values() if "hatch" in a["b"] or "_bus" in a["b"])
@@ -330,6 +406,7 @@ def query(
                 row["controller_voltage"]
                 and NAMES[floor_tier(row["controller_voltage"])] != row["estimated"]["recipe_tier"]
             ):
+                row["controller_conflict"] = True
                 limits.add(
                     "CONFLICT entre le tier déduit des hatches et la tension native du Controller."
                 )
@@ -343,6 +420,11 @@ def query(
                 row["estimated"]["max_recipe_kelvin"] = max_recipe_kelvin(
                     coil[1], NAMES.index(row["estimated"]["recipe_tier"])
                 )
+        if m["b"] in (EBF, FREEZER):
+            check = _last_recipe(m, row, rooms.get(p))
+            row["last_recipe_check"] = check
+            if check["blockers"]:
+                limits.add("Dernière recette incompatible avec au moins une condition observée.")
         if is_room:
             clean = row["cleanroom"] = _clean(m, all_machines, maintenance)
             if clean.get("conflict"):

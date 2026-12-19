@@ -26,8 +26,10 @@ class DrawerTests(Game):
         )
         self.manifest["nombre"] += 1
         self.write()
+        # Laisser aux trois Circuit Assemblers de la base leur position à z=0.
         drawers = [
-            {"p": [i % 8, 60, i // 8], "b": RUBBER, "o": [[f"test:part_{i}", 1]]} for i in range(39)
+            {"p": [i % 8, 60, 8 + i // 8], "b": RUBBER, "o": [[f"test:part_{i}", 1]]}
+            for i in range(39)
         ]
         drawers[0]["o"] = [[RAM, 121418]]
         s = self.drawer_world(drawers)
@@ -238,7 +240,7 @@ class DrawerTests(Game):
         s = self.drawer_world(
             [
                 {
-                    "p": [0, 60, 0],
+                    "p": [0, 60, 8],
                     "b": "functionalstorage:rubber_4",
                     "o": [[CIRCUIT, 7], ["gtceu:nano_processor", 3], [RAM, 99]],
                 }

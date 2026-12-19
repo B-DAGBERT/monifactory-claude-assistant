@@ -21,6 +21,8 @@ from monifactory_assistant.game.craft_tree import (
     tier_of_machine,
 )
 from monifactory_assistant.game.recipes import RecipeIndex as GameIndex
+from monifactory_assistant.production import planner
+from monifactory_assistant.production import recipes as material
 from monifactory_assistant.production.acquisition import capture_stamp
 
 from .multiblocks import CLEANROOM, EBF, THRESHOLD, floor_tier, max_recipe_kelvin
@@ -71,8 +73,13 @@ def quantities(entries) -> Counter:
     result = Counter()
     if isinstance(entries, list):
         for pair in entries[:256]:
-            if isinstance(pair, list) and len(pair) >= 2 and identifier(pair[0]):
-                result[pair[0]] += number(pair[1], 0)
+            if (
+                isinstance(pair, list)
+                and len(pair) >= 2
+                and identifier(pair[0])
+                and (amount := number(pair[1])) is not None
+            ):
+                result[pair[0]] += amount
     return result
 
 
@@ -130,6 +137,31 @@ def _stamp(path: Path):
     return value
 
 
+def _detail(raw):
+    """Ne pas confondre une condition illisible avec l’absence de condition."""
+    meta = {}
+    if "cleanroom" in raw and type(raw["cleanroom"]) is bool:
+        meta["cleanroom"] = raw["cleanroom"]
+    for field in ("temperature", "circuit", "amps"):
+        value = number(raw.get(field))
+        if value is not None and (value <= 32 if field == "circuit" else value > 0):
+            meta[field] = value
+    for field, cap, admissible in (
+        ("conditions", 32, lambda s: re.fullmatch(r"!?[a-zA-Z0-9_./:-]{1,128}", s)),
+        ("catalysts", 32, lambda s: _spec(re.sub(r"^[1-9]\d{0,8}x ", "", s))),
+        ("fluids", 64, identifier),
+    ):
+        values = raw.get(field)
+        if isinstance(values, list):
+            meta[field] = [s for s in values[:cap] if isinstance(s, str) and admissible(s)]
+    if any(
+        (key not in meta or value != meta[key]) and not (key == "partial" and value is False)
+        for key, value in raw.items()
+    ):
+        meta["details_incomplete"] = True
+    return meta
+
+
 class RecipeIndex(GameIndex):
     """Une génération locale. Le manifeste, chaque partie et les machines sont surveillés."""
 
@@ -142,6 +174,7 @@ class RecipeIndex(GameIndex):
         self.details: dict[str, dict] = {}
         self.by_id = {}
         self.by_input = defaultdict(list)
+        self.ambiguous = set()
         self.skipped = 0
         self.fluids = {"minecraft:water", "minecraft:lava"}
         self.ae2_rule = self.gt_rule = False
@@ -170,12 +203,21 @@ class RecipeIndex(GameIndex):
             raise ValueError("Catalogue modifié pendant sa lecture.")
         self.tree = CraftTree(self, Possessions())
         self.tags_by_item = defaultdict(list)
-        for key, tag_members in self.tree._tag_table().items():
+        self.ambiguous_tags = {}
+        tags = self.tree._tag_table()
+        for key, tag_members in tags.items():
             parts = key.split("/", 4)
             if len(parts) != 5:
                 continue
             tag = f"#{parts[3]}:{parts[4]}"
             if _spec(tag):
+                if parts[2] == "fluid" and tag_members:
+                    same_name = tags.get(f"emi:/tag/item/{parts[3]}/{parts[4]}")
+                    if same_name:
+                        # decrireIngredient n'écrit que la location, sans le registre.
+                        self.ambiguous_tags[tag] = sorted(
+                            {i for i in (*same_name, *tag_members) if identifier(i)}
+                        )
                 for member in tag_members:
                     if identifier(member):
                         self.tags_by_item[member].append(tag)
@@ -215,6 +257,16 @@ class RecipeIndex(GameIndex):
             raise ValueError("Manifeste illisible.")
         self.timestamp = number(manifest.get("t"))
         self.failed = number(manifest.get("ratees"))
+        self.declared = number(manifest.get("nombre"))
+        self.details_partial = 0 if manifest.get("details") == 1 else None
+        if (
+            type(manifest.get("version", 1)) is not int
+            or type(manifest.get("details", 0)) is not int
+            or manifest.get("details", 0) not in (0, 1)
+            or "ratees" in manifest
+            and self.failed is None
+        ):
+            raise ValueError("Version ou indicateurs de l’export invalides.")
         count, group = manifest["parties"], manifest.get("groupe")
         if not 1 <= count <= 128 or not 1 <= number(manifest.get("nombre"), 0) <= 400000:
             raise ValueError("Taille du catalogue hors limites.")
@@ -230,30 +282,75 @@ class RecipeIndex(GameIndex):
             stamp = self._watch(path, _MAX_PART)
             if not stamp or not 0 < (total := total + stamp[2]) <= _MAX_TOTAL:
                 raise ValueError("Partie absente ou catalogue trop volumineux.")
-            if manifest.get("details") == 1:
-                data = json.loads(path.read_bytes())
-                if not isinstance(data, dict) or not isinstance(data.get("details", {}), dict):
-                    raise ValueError("Détails de recettes invalides.")
-                for rid, meta in data.get("details", {}).items():
-                    if identifier(rid) and isinstance(meta, dict):
-                        self.details[rid] = meta
-                        fluids = meta.get("fluids")
-                        if isinstance(fluids, list):
-                            self.fluids.update(f for f in fluids[:64] if identifier(f))
+
+        def details(data):
+            if manifest.get("details") != 1:
+                return
+            if not isinstance(data.get("details"), dict) or data.get("generation") != manifest.get(
+                "generation"
+            ):
+                raise ValueError("Détails de recettes invalides.")
+            local_ids = {
+                fields[2]
+                for line in data["recettes"]
+                if isinstance(line, str) and len(fields := line.split(" | ", 3)) >= 3
+            }
+            for rid, meta in data["details"].items():
+                if rid not in local_ids or not isinstance(meta, dict):
+                    raise ValueError("Complément sans recette dans sa partie EMI.")
+                if not identifier(rid):
+                    self.details_partial += 1
+                    continue
+                detail = _detail(meta)
+                if rid in self.details and self.details[rid] != detail:
+                    self.ambiguous.add(rid)
+                if detail.get("details_incomplete"):
+                    self.details_partial += 1
+                self.details[rid] = detail
+
         # Le lecteur commun vérifie aussi la génération de chaque partie et l'effectif.
-        for line in super().catalog_lines(manifest_path):
-            if len(line) > 16384:
+        for line in super().catalog_lines(manifest_path, visit_part=details):
+            category, _, body = line.partition(" | ")
+            if len(line) > 16384 or not identifier(category) or " => " not in body:
                 self.skipped += 1
                 continue
             yield line
 
+    def coverage(self):
+        """Cohérence des fragments locaux. Aucune attestation du pack distant."""
+        verified = self.catalog.version == 3
+        generation_complete = verified and self.failed == 0 and not self.skipped
+        return {
+            "indexed": True,
+            "parts": len(self.catalog.parts),
+            "declared": self.declared,
+            "failed": self.failed,
+            "skipped": self.skipped,
+            "details_partial": self.details_partial,
+            "ambiguous_ids": len(self.ambiguous),
+            "generation_verified": verified,
+            "generation_complete": generation_complete,
+            "complete": generation_complete and self.details_partial == 0 and not self.ambiguous,
+        }
+
     def publish_provider_catalog(self, folder, lines, machine_lines):
         """Le serveur ne publie aucun fichier. Index inversé des entrées pour les machines IDLE."""
+        rejected = set()
+        tags = {}
         for line in lines:
             fields = line.split(" | ", 3)
-            if len(fields) < 3 or _NOT_RECIPE.search(fields[0]) or not identifier(fields[2]):
+            if len(fields) < 3 or not identifier(fields[2]):
                 continue
-            self.by_id[fields[2]] = line
+            tag = fields[0] == "emi:tag"
+            if not tag and _NOT_RECIPE.search(fields[0]):
+                continue
+            lookup = tags if tag else self.by_id
+            if fields[2] in lookup and lookup[fields[2]] != line:
+                self.ambiguous.add(fields[2])
+                rejected.add(lookup[fields[2]])
+            if fields[2] in self.ambiguous:
+                rejected.add(line)
+            lookup[fields[2]] = line
             if fields[0].startswith("gtceu:"):
                 left = fields[1].partition(" => ")[0]
                 for part in set(left.split(" + ")):
@@ -261,8 +358,24 @@ class RecipeIndex(GameIndex):
                     for member in spec.split("|"):
                         if _spec(member):
                             self.by_input[member].append(line)
+        # Aucun écrasement par l'ordre des parties. Écarter aussi les variantes
+        # des index de recherche, même quand les produits de ces lignes diffèrent.
+        if self.ambiguous:
+            for rid in self.ambiguous:
+                self.by_id.pop(rid, None)
+                self.details.pop(rid, None)
+            for table in (self.by_output, self.by_category, self.by_input):
+                for key, entries in table.items():
+                    if not rejected.isdisjoint(entries):
+                        table[key] = [line for line in entries if line not in rejected]
+        for meta in self.details.values():
+            fluids = meta.get("fluids")
+            if isinstance(fluids, list):
+                self.fluids.update(f for f in fluids[:64] if identifier(f))
 
     def members(self, spec):
+        if spec in self.ambiguous_tags:
+            return self.ambiguous_tags[spec]
         return [i for i in self.tree.tag_members(spec) if identifier(i)]
 
     def consumers(self, item):
@@ -270,30 +383,13 @@ class RecipeIndex(GameIndex):
             yield from self.by_input.get(key, ())
 
     def meta(self, recipe: Recipe) -> dict:
-        raw = self.details.get(recipe.recipe_id, {})
-        meta = {}
-        if type(raw.get("cleanroom")) is bool:
-            meta["cleanroom"] = raw["cleanroom"]
-        if raw.get("partial") is True:
-            meta["details_incomplete"] = True
-        for field in ("temperature", "circuit", "amps"):
-            value = number(raw.get(field))
-            if value is not None and (field != "circuit" or value <= 32):
-                meta[field] = value
-        conditions = raw.get("conditions")
-        if isinstance(conditions, list):
-            meta["conditions"] = [
-                s
-                for s in conditions[:32]
-                if isinstance(s, str) and re.fullmatch(r"!?[a-zA-Z0-9_./:-]{1,128}", s)
-            ]
-        catalysts = raw.get("catalysts")
-        if isinstance(catalysts, list):
-            meta["catalysts"] = [
-                s
-                for s in catalysts[:32]
-                if isinstance(s, str) and _spec(re.sub(r"^\d{1,9}x ", "", s))
-            ]
+        meta = dict(self.details.get(recipe.recipe_id, {}))
+        meta.pop("fluids", None)
+        if "circuit" not in meta and any(
+            value.split("x ", 1)[-1] == "gtceu:programmed_circuit"
+            for value in meta.get("catalysts", ())
+        ):
+            meta["circuit_unknown"] = True
         if (
             self.ae2_rule
             and "cleanroom" not in meta
@@ -321,8 +417,14 @@ class RecipeIndex(GameIndex):
         limits = []
         if self.failed:
             limits.append(f"{self.failed} recettes non exportées par EMI.")
+        if self.ambiguous:
+            limits.append(f"{len(self.ambiguous)} identifiants EMI contradictoires écartés.")
+        if self.details_partial:
+            limits.append(f"{self.details_partial} compléments EMI incomplets.")
+        if self.catalog.version != 3 or self.failed is None:
+            limits.append("Ancien export EMI sans preuve complète de génération.")
         if self.skipped:
-            limits.append(f"{self.skipped} lignes EMI trop longues ignorées.")
+            limits.append(f"{self.skipped} lignes EMI invalides ou trop longues ignorées.")
         if not self.details:
             limits.append("Ancien export EMI. Conditions et catalyseurs incomplets.")
         if not self.machine_of:
@@ -333,6 +435,15 @@ class RecipeIndex(GameIndex):
 @lru_cache(maxsize=12288)
 def parsed(line: str) -> Recipe | None:
     if re.search(r"\d{13}", line):
+        return None
+    body = line.partition(" | ")[2].partition(" | ")[0]
+    left, _, right = body.partition(" => ")
+    if left and any(
+        not re.fullmatch(r"(?:[0-9]{1,12}x )?\S+(?: \([0-9]{1,3}%\))?", token)
+        for token in left.split(" + ")
+    ):
+        return None
+    if right and len(outputs(line)) != len(right.split(" + ")):
         return None
     row = parse_recipe(line)
     if (
@@ -360,18 +471,20 @@ def dimension_marker(recipe: Recipe, spec: str) -> bool:
 
 def ingredients(index: RecipeIndex, recipe: Recipe):
     """Ne pas multiplier un catalyseur et ne pas compter un double affichage EMI."""
-    keep = {}
+    keep = Counter()
     facts = index.meta(recipe)
     for value in facts.get("catalysts", ()):
         n, sep, spec = value.partition("x ")
-        keep[spec if sep else n] = int(n) if sep else 1
+        keep[spec if sep else n] += int(n) if sep else 1
     for part in recipe.inputs:
         if dimension_marker(recipe, part.spec):
             continue
         if part.spec == "gtceu:programmed_circuit" and "circuit" in facts:
             continue
         if part.spec not in keep:
-            yield part, part.consumed
+            # Un moule recyclé est la matière détruite. Le suffixe d'outil
+            # reconnu par CraftTree ne lui confère pas d'usage illimité.
+            yield part, recipe.category in _RECYCLING_TYPES or part.consumed
     for spec, amount in keep.items():
         if amount > 0 and spec != "gtceu:programmed_circuit" and not dimension_marker(recipe, spec):
             yield Ingredient(spec, amount), False
@@ -400,9 +513,13 @@ _RECYCLING_TYPES = {
     "gtceu:arc_furnace_recycling": "gtceu:arc_furnace",
 }
 
+# EMI distingue le broyage des minerais sans modifier le type natif
+# du Macerator ni les règles de consommation des outils.
+_DISPLAY_TYPES = {**_RECYCLING_TYPES, "gtceu:ore_crushing": "gtceu:macerator"}
+
 
 def _native_category(recipe):
-    kind = _RECYCLING_TYPES.get(recipe.category)
+    kind = _DISPLAY_TYPES.get(recipe.category)
     if kind and recipe.recipe_id.startswith(kind + "/"):
         return kind
     return recipe.category
@@ -457,6 +574,14 @@ def machine_fit(recipe, facts, machine):
         "blockers": blockers,
         "unknown": unknown,
     }
+    state = machine.get("s")
+    if state in ("WORKING", "WAITING", "SUSPEND", "IDLE"):
+        row["state"] = state
+        current = machine.get("rc")
+        if state == "WORKING" and isinstance(current, dict) and identifier(current.get("id")):
+            row["busy_with_other_recipe"] = current["id"] != recipe.recipe_id
+    if recipe.category == "gtceu:gas_collector":
+        unknown.append("dimension")
     if machine.get("f") == 0:
         blockers.append("unformed")
     if machine.get("on") == 0 or machine.get("s") == "SUSPEND":
@@ -486,6 +611,8 @@ def machine_fit(recipe, facts, machine):
             unknown.append("circuit")
         elif row["circuit"] != facts["circuit"]:
             blockers.append("circuit")
+    elif facts.get("circuit_unknown"):
+        unknown.append("circuit")
     if facts.get("cleanroom"):
         clean = machine.get("clean")
         ready = clean.get("ready") if isinstance(clean, dict) else None
@@ -510,37 +637,224 @@ def machine_fit(recipe, facts, machine):
     return row
 
 
-def _input_rows(index, recipe, stock, batches):
-    # Affecter d'abord les entrées à choix restreint. Un stock ne couvre qu'une demande.
-    slots = []
-    for part, consumed in ingredients(index, recipe):
-        members = index.members(part.spec)
-        slots.append((members, part, consumed))
-    used = Counter()
-    for members, part, consumed in sorted(slots, key=lambda x: len(x[0])):
-        need = part.quantity * (batches if consumed else min(batches, 1))
-        evidence = {}
-        for key in sorted(members, key=lambda k: -stock.get(k, 0)):
-            take = min(need - sum(evidence.values()), max(0, stock.get(key, 0) - used[key]))
-            if take:
-                evidence[key] = take
-                used[key] += take
-            if sum(evidence.values()) >= need:
+def _assign(options, needs, stock):
+    """Réaffecter les variantes communes sans multiplier le stock par le nombre de tags."""
+    choices = [
+        sorted({k for k in members if stock.get(k, 0) > 0}, key=lambda k: (-stock[k], k))
+        for members in options
+    ]
+    free = {k: stock[k] for members in choices for k in members}
+    assigned = [Counter() for _ in choices]
+    users = defaultdict(set)
+    budget = 32_768
+
+    def path(slot, visited):
+        # Chercher une augmentation dans le graphe résiduel. Un besoin déjà
+        # couvert peut changer de variante uniquement si son total est préservé.
+        nonlocal budget
+        for key in choices[slot]:
+            budget -= 1
+            if budget <= 0:
+                return None
+            if free[key]:
+                return free[key], [(slot, key)]
+        for key in choices[slot]:
+            if key in visited:
+                continue
+            visited.add(key)
+            for other in sorted(users[key]):
+                if other in visited:
+                    continue
+                visited.add(other)
+                found = path(other, visited)
+                if found:
+                    capacity, route = found
+                    return min(capacity, assigned[other][key]), [(slot, key), *route]
+        return None
+
+    for slot, goal in enumerate(needs):
+        while goal and budget > 0:
+            found = path(slot, {slot})
+            if not found:
                 break
+            capacity, route = found
+            amount = min(goal, capacity)
+            goal -= amount
+            previous = None
+            for current, key in route:
+                if previous is not None:
+                    assigned[current][previous] -= amount
+                    if not assigned[current][previous]:
+                        del assigned[current][previous]
+                        users[previous].remove(current)
+                assigned[current][key] += amount
+                users[key].add(current)
+                previous = key
+            free[previous] -= amount
+    return assigned, budget <= 0
+
+
+def installed_tools(index, recipe, observed):
+    """Catalyseurs observés dans un même poste, sans débit du stock général."""
+    required = [part for part, consumed in ingredients(index, recipe) if not consumed]
+    if not required:
+        return {}
+    members = [index.members(part.spec) for part in required]
+    if any(key in index.fluids for choices in members for key in choices):
+        return {}
+    needs = [part.quantity for part in required]
+    matches = {}
+    facts = index.meta(recipe)
+    for machine in installed(index, recipe, observed):
+        if not machine.get("ei") or machine.get("items_partial"):
+            continue
+        fit = machine_fit(recipe, facts, machine)
+        if fit["blockers"] or not fit["position"]:
+            continue
+        contents = {k: v for k, v in quantities(machine["ei"]).items() if k not in index.fluids}
+        assigned, clipped = _assign(members, needs, contents)
+        if not clipped and all(sum(a.values()) == n for a, n in zip(assigned, needs)):
+            matches[tuple(fit["position"])] = [k for counts in assigned for k in counts]
+    return matches
+
+
+def _input_rows(index, recipe, stock, batches, *, equipped=False, target=None, seed=0):
+    slots = sorted(
+        ((index.members(p.spec), p, used) for p, used in ingredients(index, recipe)),
+        key=lambda slot: len(slot[0]),
+    )
+    needs = [
+        p.quantity * (batches if used and not (seed and p.spec == target) else min(batches, 1))
+        for _, p, used in slots
+    ]
+    ambiguous = [
+        part.spec in index.ambiguous_tags or len({key in index.fluids for key in members}) > 1
+        for members, part, _ in slots
+    ]
+    choices = [
+        []
+        if conflict or (equipped and not used)
+        else [k for k in members if k != target or seed and p.spec == target]
+        for (members, p, used), conflict in zip(slots, ambiguous)
+    ]
+    assigned, clipped = _assign(choices, needs, stock)
+    for (members, part, consumed), need, evidence, conflict in zip(
+        slots, needs, assigned, ambiguous
+    ):
+        local = need if equipped and not consumed and not conflict else 0
         line = {
             "spec": part.spec,
             "quantity": need,
             "consumed": consumed,
             "covered": dict(evidence),
-            "unconfirmed": need - sum(evidence.values()),
+            "unconfirmed": need - local - sum(evidence.values()),
         }
+        if local:
+            line["already_equipped"] = local
+        if seed and consumed and part.spec == target and batches > 1:
+            line["recycled_from_batches"] = seed * (batches - 1)
+            line["quantity"] += line["recycled_from_batches"]
+        if clipped:
+            line["allocation_partial"] = True
+        if conflict:
+            line["unit_conflict"] = True
         if len(members) != 1 or members[0] != part.spec:
             line.update(options=members[:12], option_count=len(members))
         else:
             line["stock_seen"] = stock.get(part.spec)
-        if part.spec in index.fluids or members and all(m in index.fluids for m in members):
+        if not conflict and (
+            part.spec in index.fluids or members and all(m in index.fluids for m in members)
+        ):
             line["unit"] = "mB"
         yield line
+
+
+def _seed_batches(index, recipe, target, known, need, seed, guaranteed):
+    """Seul Production décide du nombre de cycles en présence d’une amorce."""
+    unit = (
+        material.Resource("fluid", target, "mB")
+        if target in index.fluids
+        else material.Resource("item", target, "item")
+    )
+    projection = material.Recipe(
+        recipe.recipe_id,
+        recipe.category,
+        (material.Ingredient((material.Amount(unit, seed),)),),
+        (material.Output(material.Amount(unit, guaranteed)),),
+    )
+    ledger = planner.StockLedger(
+        (planner.StockSource("conditional", (material.Amount(unit, known),)),) if known else ()
+    )
+    result = planner.plan(
+        material.Catalog(1, (projection,)), material.Amount(unit, known + need), ledger
+    )
+    return result.steps[0].batches
+
+
+def _stock_batches(index, recipe, stock, batches, rows, *, target, seed, equipped):
+    """Lots entiers finançables par l'indice de stock, bornés par la demande."""
+    if batches == 0:
+        return 0
+    if (
+        batches is None
+        or not rows
+        or any(row.get("unit_conflict") or row.get("allocation_partial") for row in rows)
+    ):
+        return None
+    missing = [row for row in rows if row["unconfirmed"]]
+    if not missing:
+        return batches
+    if any(not any(k in stock for k in index.members(row["spec"])) for row in missing):
+        # Une clé absente du relevé ne prouve pas une quantité nulle.
+        return None
+    if batches == 1:
+        return 0
+    if all("options" not in row for row in rows):
+        # CraftTree regroupe les lignes du même ID. Les outils et l'amorce
+        # restent nécessaires même pour un seul lot.
+        if any(not row["consumed"] or row["spec"] == target for row in missing):
+            return 0
+        return min(
+            (row["quantity"] - row["unconfirmed"]) // (row["quantity"] // batches)
+            for row in missing
+        )
+    if sum(row.get("option_count", 1) for row in rows) > 256 or batches > 10_000_000:
+        return None
+    # Quand deux tags visent la même pile, ramener chaque quantité au
+    # prorata de son affectation initiale perd des solutions. Réaffecter
+    # pour le lot testé. Au plus 24 essais pour une requête MCP valide.
+    low, high = 0, batches
+    while high - low > 1:
+        mid = (low + high) // 2
+        test = list(
+            _input_rows(index, recipe, stock, mid, equipped=equipped, target=target, seed=seed)
+        )
+        if any(row.get("allocation_partial") for row in test):
+            return None
+        if any(row["unconfirmed"] for row in test):
+            high = mid
+        else:
+            low = mid
+    return low
+
+
+def _yields(index, produced, batches):
+    """Somme sur les lignes d'un même produit. Une chance arrondie n'est pas garantie."""
+    guaranteed, mean = Counter(), Counter()
+    for entry in produced:
+        key = entry["item"]
+        if entry["chance"] == 1 and not entry.get("rounded_to_100"):
+            guaranteed[key] += entry["amount"]
+        mean[key] += entry["amount"] * entry["chance"]
+    return [
+        {
+            "item": key,
+            "unit": "mB" if key in index.fluids else "item",
+            "minimum": guaranteed[key] * batches,
+            "mean": round(average * batches, 6),
+        }
+        for key, average in mean.items()
+    ]
 
 
 def _comparison(index, recipe, line, target, need, stock, observed, detail):
@@ -553,8 +867,17 @@ def _comparison(index, recipe, line, target, need, stock, observed, detail):
     )
     average = sum(o["amount"] * o["chance"] for o in produced if o["item"] == target)
     batches = (need + guaranteed - 1) // guaranteed if guaranteed else None
-    rows = list(_input_rows(index, recipe, stock, batches if batches is not None else 1))
+    if not need:
+        batches = 0
+    seed = sum(p.quantity for p, used in ingredients(index, recipe) if used and p.spec == target)
+    if seed and need:
+        batches = (
+            _seed_batches(index, recipe, target, stock.get(target, 0), need, seed, guaranteed)
+            if guaranteed > seed
+            else None
+        )
     candidates = [m for m in observed if _fits_tier(recipe, m) and m.get("f") != 0]
+    equipped = installed_tools(index, recipe, candidates)
 
     def station_rank(pair):
         machine, fit = pair
@@ -564,12 +887,21 @@ def _comparison(index, recipe, line, target, need, stock, observed, detail):
             state == "WORKING" and isinstance(active, dict) and active.get("id") == recipe.recipe_id
         )
         activity = 0 if same or state == "IDLE" else 2 if state in ("WORKING", "WAITING") else 1
-        return len(fit["blockers"]), len(fit["unknown"]), activity, fit["position"] or []
+        return (
+            len(fit["blockers"]),
+            len(fit["unknown"]),
+            activity,
+            tuple(fit["position"] or ()) not in equipped,
+            fit["position"] or [],
+        )
 
-    _, best = min(
-        ((m, machine_fit(recipe, facts, m)) for m in observed),
-        key=station_rank,
-        default=(None, None),
+    fits = [(m, machine_fit(recipe, facts, m)) for m in observed]
+    _, best = min(fits, key=station_rank, default=(None, None))
+    available = [m for m, fit in fits if not fit["blockers"] and not fit["unknown"]]
+    has_tools = bool(best and tuple(best["position"] or ()) in equipped)
+    cycles = batches if batches is not None else 1
+    rows = list(
+        _input_rows(index, recipe, stock, cycles, equipped=has_tools, target=target, seed=seed)
     )
     ticks = recipe.duration
     amps = facts.get("amps")
@@ -588,16 +920,60 @@ def _comparison(index, recipe, line, target, need, stock, observed, detail):
         "total_eu": duration * eut if duration is not None and eut is not None else None,
         "mean_per_min": round(1200 * average / ticks, 6) if ticks else None,
         "machines_seen": len(candidates),
+        "condition_matches": len(available),
+        "idle_matches": sum(m.get("s") == "IDLE" for m in available),
+        "equipped_matches": len(equipped),
         "best_machine": best,
         "missing_inputs": sum(bool(r["unconfirmed"]) for r in rows),
         "consumed_items": sum(
-            r["quantity"] for r in rows if r["consumed"] and r.get("unit") != "mB"
+            r["quantity"]
+            for r in rows
+            if r["consumed"] and r.get("unit") != "mB" and not r.get("unit_conflict")
         ),
         "consumed_mb": sum(r["quantity"] for r in rows if r["consumed"] and r.get("unit") == "mB"),
         **facts,
     }
+    if any(row.get("unit_conflict") for row in rows):
+        result["unit_conflict"] = True
+    if cycles > 1:
+        # Production ne réinjecte que les amorces de la cible. Un autre
+        # contenant retourné exigerait de prouver sa variante et son retour.
+        returned = {
+            entry["item"]
+            for entry in produced
+            if entry["item"] != target and entry["chance"] == 1 and not entry.get("rounded_to_100")
+        }
+        if returned:
+            common = sorted(
+                {
+                    key
+                    for row in rows
+                    if row["consumed"]
+                    for key in index.members(row["spec"])
+                    if key in returned
+                }
+            )
+            if common:
+                result["returned_inputs_not_credited"] = common
+    if not facts.get("details_incomplete"):
+        funded = _stock_batches(
+            index, recipe, stock, batches, rows, target=target, seed=seed, equipped=has_tools
+        )
+        if funded is not None:
+            result.update(
+                stock_batches_for_request=funded,
+                stock_net_output=funded * (guaranteed - seed),
+                stock_output_unit="mB" if target in index.fluids else "item",
+            )
+    if seed:
+        result.update(startup_required=seed, net_per_batch=guaranteed - seed)
+        if guaranteed <= seed:
+            result["conditions_unverified"] = ["no_net_growth"]
     if recipe.category == "gtceu:gas_collector":
         result["conditions_unverified"] = ["dimension"]
+        result["dimension_markers"] = [
+            p.spec for p in recipe.inputs if dimension_marker(recipe, p.spec)
+        ]
     if recipe.category.endswith("_recycling"):
         # Le tri alphabétique pourrait sacrifier un moule ou un hatch avant
         # une plaque du métal recherché. Ne pas inférer leur valeur en EU.
@@ -615,7 +991,15 @@ def _comparison(index, recipe, line, target, need, stock, observed, detail):
         readiness = "probabilistic"
     elif best is None and recipe.category not in ALWAYS_AVAILABLE:
         readiness = "machine_unconfirmed"
-    elif result.get("conditions_unverified") or best and (best["blockers"] or best["unknown"]):
+    elif (
+        facts.get("details_incomplete")
+        or facts.get("circuit_unknown")
+        or result.get("conditions_unverified")
+        or best
+        and (best["blockers"] or best["unknown"])
+        or not best
+        and (facts.get("conditions") or facts.get("cleanroom"))
+    ):
         readiness = "conditions"
     elif result["missing_inputs"]:
         readiness = "missing_inputs"
@@ -626,6 +1010,7 @@ def _comparison(index, recipe, line, target, need, stock, observed, detail):
         result.update(
             inputs=rows,
             outputs=produced,
+            yields=_yields(index, produced, cycles),
             input_basis="lot unique" if batches is None else "total",
             installed=[
                 {"machine": m["b"], "position": position(m.get("p"))} for m in candidates[:4]
@@ -651,6 +1036,8 @@ def query(
     if item.startswith("#"):
         ids = sorted(set(index.members(item)))
         limits.append("Membres visibles dans EMI, listes de variantes parfois raccourcies.")
+        if item in index.ambiguous_tags:
+            limits.append("Tag homonyme d’objet et de fluide. Registre à confirmer dans EMI.")
     elif item not in index.by_output and item not in index.by_id:
         words = re.findall(r"[a-z0-9]+", item.lower())
         ids = [i for i in index.items if identifier(i) and words and all(w in i for w in words)]
@@ -660,6 +1047,7 @@ def query(
     if ids is not None:
         return {
             "summary": f"{len(ids)} identifiants visibles dans EMI.",
+            "catalog": index.coverage(),
             "observations": [
                 {"item": i, "recipes": len(index.by_output.get(i, ())), "stock_seen": stock.get(i)}
                 for i in ids
@@ -707,12 +1095,18 @@ def query(
                 station,
                 recycling,
                 row.get("recycling_input") == "review",
+                -min(need, row.get("stock_net_output", 0)),
             ),
             "time": row["total_ticks"],
             "energy": row["total_eu"],
             "yield": -row["mean_per_batch"],
             "machines": station,
-            "cost": (not row["guaranteed_per_batch"], row["consumed_items"], row["consumed_mb"]),
+            "cost": (
+                bool(row.get("unit_conflict")),
+                not row["guaranteed_per_batch"],
+                row["consumed_items"],
+                row["consumed_mb"],
+            ),
         }
         value = order.get(sort, row["missing_inputs"])
         return (
@@ -726,18 +1120,29 @@ def query(
         )
 
     rows.sort(key=priority)
+    if any(row.get("unit_conflict") for row in rows):
+        limits.append(
+            "Unités ambiguës. Les lignes concernées restent hors des coûts en objets et en mB."
+        )
+    if any(row.get("returned_inputs_not_credited") for row in rows):
+        limits.append(
+            "Coût brut prudent. Les retours intermédiaires hors cible ne sont pas réaffectés "
+            "entre lots sans preuve de variante et de récupération."
+        )
     if any(row.get("recycling_input") for row in rows):
         limits.append(
             "Le recyclage consomme l’objet d’origine. Vérifier son usage avant de sacrifier un équipement."
         )
     limits.append(
-        "Calcul indicatif sur les quantités observées. NBT, conditions, bonus et cadence réelle à vérifier."
+        "Lots indicatifs sur les seuls ID observés, bornés par la demande. "
+        "Vérifier NBT, droits, conditions, bonus et cadence réelle."
     )
     summary = f"{len(rows)} recettes pour {quantity} × {target}."
     if known is not None:
         summary += f" Déjà observé × {known}, reste à couvrir × {need}."
     return {
         "summary": summary,
+        "catalog": index.coverage(),
         "observations": rows,
         "diagnosis": [],
         "limitations": limits,
@@ -804,8 +1209,6 @@ def diagnose(index: RecipeIndex, machine: dict, item: str = "") -> dict:
             continue
         facts = index.meta(recipe)
         fit = machine_fit(recipe, facts, machine)
-        if recipe.category == "gtceu:gas_collector":
-            fit["unknown"].append("dimension")
         rows.append(
             {
                 "recipe": recipe.recipe_id,
@@ -875,12 +1278,16 @@ def diagnose(index: RecipeIndex, machine: dict, item: str = "") -> dict:
                     "correction": "Vérifier le mode actif et les autres traitements desservis par ce poste.",
                 }
             )
-        if "circuit" in best and best["circuit"] != machine.get("ci"):
+        if (
+            best.get("circuit_unknown")
+            or "circuit" in best
+            and best["circuit"] != machine.get("ci")
+        ):
             diagnosis.append(
                 {
                     "cause": "Integrated Circuit à vérifier",
                     "confidence": "possible",
-                    "expected": best["circuit"],
+                    "expected": best.get("circuit"),
                     "observed": number(machine.get("ci")),
                 }
             )

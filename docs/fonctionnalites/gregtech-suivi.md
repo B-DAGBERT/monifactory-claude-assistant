@@ -86,6 +86,10 @@ et [Suivi et reprise](../emi-transferts.md#suivi-et-reprise).
 
 ## Diagnostic MCP
 
+Pour comparer la cadence installée et une extension, `production` calcule le plafond à 20 TPS et refait le contrôle électrique de chaque branche proposée. Une Diode inconnue, une recette absente ou une réserve inaccessible empêchent d’assurer le gain. Vérifier [les départs échelonnés](../mcp/energie.md) sans déclencher Envoyer.
+
+`start_comparison.first_cycle` vérifie les départs et fins de cycles sans relance. Garder séparé le régime continu. Les écarts de tampons ne prouvent aucun envoi.
+
 Les outils `machines`, `power` et `multiblocks` interprètent les états et les mesures de la [collecte](../mcp/collecte.md). Une dernière recette ne prouve aucun lancement actuel. [Calculs et limites](../mcp/energie.md) · `tests.test_mcp_power`.
 
 Les [motifs GT](../../monifactory_assistant/mcp_server/reasons.py) distinguent entrées et sorties. Le [calcul de recharge](../../monifactory_assistant/mcp_server/power_charging.py) vérifie séparément les chemins communs. Contrôler avec `tests.test_mcp_electricity` et `tests.test_mcp_v2.Diagnosis`.

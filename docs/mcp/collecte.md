@@ -8,8 +8,8 @@ aucun clic, n’envoie aucun paquet et ne prolonge jamais un rayon de sélection
 
 Le JAR `shared.90` et le [script client 24](../../jeu/assistant_ia.js)
 marquent les relevés aussi dans le mode historique, sans déplacer les fichiers.
-Le [script serveur 15](../../serveur/assistant_ia_serveur.js) conserve les mesures
-GregTech de la version 14. Sur serveur dédié, seul son administrateur peut le mettre à jour.
+Le [script serveur 16](../../serveur/assistant_ia_serveur.js) conserve les mesures
+GregTech des versions 14 et 15. Sur serveur dédié, seul son administrateur peut le mettre à jour.
 En solo, le JAR lit lui-même les réseaux ME sur le thread du serveur intégré.
 Le premier relevé automatique ME attend 20 s en solo pour laisser les chunks
 et les nœuds AE2 se charger. Une ouverture du menu peut toujours lancer un premier
@@ -134,7 +134,7 @@ Les positions `p` suivent l’ordre `[x, y, z]`. Les six bits de face vont de
 ## AE2 et droits de lecture
 
 [PatternsMe](../../mod/src/main/java/fr/assistantia/PatternsMe.java) en solo et
-le script serveur 15 en multijoueur vérifient le bloc de découverte chargé,
+le script serveur depuis la version 15 en multijoueur vérifient le bloc de découverte chargé,
 la dimension, les droits du monde, les claims FTB et le propriétaire GregTech
 le cas échéant. Le script vérifie de nouveau le point d’accès et la grille
 avant publication. La perte de connexion en cours de relevé invalide son envoi.
@@ -160,14 +160,87 @@ confondre variantes ou unités.
 Les providers doivent être autorisés individuellement. Les limites sont de
 400 providers et 2 000 patterns. `providers[].g` désigne la grille et
 `patterns[].pv` les index de providers de cette trame uniquement.
+
+Le serveur 16 déduplique les patterns à l'intérieur d'une grille. Le même
+pattern installé sur deux grilles garde deux lignes et deux soldes distincts.
+Il faut pouvoir représenter toutes les entrées, alternatives et sorties sans
+lire le contenu des tags. Le script écarte le pattern entier en présence d'une
+clé à NBT, d'une clé de type inconnu, de quantités ou d'unités incompatibles,
+ou au-delà de 32 entrées, six alternatives par entrée ou huit sorties. Il ne
+publie alors aucune de ses lignes et n'accorde aucune priorité de stock à ses
+clés. `patterns_omis` compte les occurrences écartées lors de la lecture et les
+lignes retirées pour respecter la taille du message. `tronque` et
+`stock_partiel` passent à vrai. Aucune conclusion d'absence ou de complétude
+n'est alors possible. Les versions antérieures et le JAR solo `shared.90`
+ne donnent pas cette garantie sur les patterns.
+
 `reseaux[g].cpus` comprend les Crafting CPU dont tous les blocs sont chargés
 et autorisés, jusqu’à 16 clusters et 64 blocs par cluster. `cpus_partial`
 signale un dépassement, un refus ou une API indisponible. Chaque ligne donne
 `p`, `sample_ms`, `busy`, `active`, `bytes` et `coprocessors`. Si AE2 expose
 la tâche, `job` contient `id`, `amount`, `total`, `progress` et `elapsed_ms`.
+Le serveur 16 omet la tâche et signale `cpus_partial` quand sa sortie porte
+un tag ou que l'API ne permet pas de vérifier la clé.
 La progression concerne le travail global, y compris les intermédiaires.
 Elle ne prouve ni réception du résultat, ni cause d’attente. Le relevé ne
 demande aucun autocraft et n’extrait ni nom de CPU, ni auteur, ni NBT libre.
+
+## Continuité des observations avec le serveur 16
+
+Les nouveaux champs sont facultatifs. Chaque identifiant est un entier compris entre 1 et
+2⁵³ − 1. Comparer uniquement à monde, connexion, dimension et droits compatibles.
+Une absence interdit d'affirmer la continuité d'un objet. L'identifiant change aussi
+si le jeu recrée l'objet après déchargement. Cela ne prouve pas une intervention du joueur.
+
+| Champ                                                            | Source et signification                                                                                                                                                                                                  |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `monde.blocs[].m.machine_epoch`, `base.machines[].machine_epoch` | Même instance Java de `MetaMachine` à cette position. Un autre bloc du même modèle reçoit un nouveau numéro.                                                                                                             |
+| `active_ticks` à côté de `machine_epoch`                         | `RecipeLogic.getTotalContinuousRunningTime()` depuis le début de la séquence de travail. Sur GTCEu 7.5.3, la sortie de `WORKING` remet le compteur à zéro. Un changement de recette sans arrêt ne sépare pas les durées. |
+| `reseaux[].grid_epoch`                                           | Même objet `Grid` malgré un changement d'ordre des grilles. Le nombre de nœuds et le rang dans le tableau ne prouvent pas l'identité.                                                                                    |
+| `reseaux[].cpus[].cpu_epoch`, `job.job_epoch`                    | Même cluster dans cette grille à cette position, puis même tâche fournie par `craftingLogic.getJob()`. Deux commandes identiques successives ont deux tâches distinctes. Le code ne lit ni lien, ni auteur de tâche.     |
+
+Le parcours des grilles du serveur dédié conserve uniquement les identités autorisées
+lors des deux lectures successives. Après la lecture du stock, une dernière passe contrôle
+les CPU et providers retenus, toujours par pas soumis au budget de 4 ms. Les points d'accès
+aux grilles sont revérifiés avant l'envoi. Un refus pendant cette passe écarte la trame entière.
+Pour invalider l'ancien cache, le serveur 16 renvoie dans la même connexion et dimension
+un témoin vide avec le numéro de demande, `droits_indisponibles=true`, `masques=1`,
+`tronque=true` et `stock_partiel=true`. Ce témoin ne contient ni position, ni grille, ni
+stock, ni CPU, ni détail d'erreur. Le même signal couvre un contrôle de droits indisponible
+ou un parcours sans aucune grille accessible après un refus. Le nombre 1 représente le
+refus global, sans indiquer combien de blocs sont protégés.
+
+La vérification reste étalée sur plusieurs ticks. Un ancien fichier peut subsister
+si le voisinage est vide sans refus, si le paquet se perd ou si la connexion change.
+Sans nouvelle trame, le client ne sait pas dater une révocation intervenue entre deux demandes.
+Les patterns solo du JAR `shared.90` et les scripts jusqu'à la version 15 restent sans ces identités.
+
+Le script garde des clés faibles et compare les objets par identité au moyen des collections
+Java autorisées par KubeJS. Les numéros partent d'une nouvelle valeur aléatoire au chargement.
+Jusqu'à huit connexions et 4 096 positions de machines par connexion sont suivies.
+Un contrôle tous les 200 ticks libère les entrées inactives depuis plus de 7 200 ticks.
+Au-delà des plafonds, ou si les classes Java sont absentes, les relevés restent disponibles
+sans la preuve supplémentaire. Les mêmes limites de taille des trames continuent de s'appliquer.
+
+Sur GTCEu 7.5.3, `getTransferRate()` d'une Pump Cover ou d'une Conveyor Cover donne son réglage.
+`ItemPipeBlockEntity.getTransferred()` sert à la répartition des destinations et peut diminuer.
+Le script ne sollicite pas `getTransferredItems()`, qui met à jour l'état interne du compteur.
+Un masque de faces de réception de Fluid Pipe ne permet pas de chiffrer une arrivée d'Ethylene.
+
+### Installation et retour arrière pour l'administrateur
+
+1. Vérifier la version du pack et les prérequis Forge, KubeJS, FTB Chunks et GregTech.
+   Pour ME, vérifier la version AE2 embarquée et les droits sur les nœuds utilisés.
+2. Sauvegarder le script existant **hors** de `kubejs/server_scripts`. Vérifier l'empreinte
+   SHA-256 de l'archive puis de son unique entrée `kubejs/server_scripts/assistant_ia_serveur.js`
+   après extraction dans un répertoire temporaire. Deux archives étiquetées 15 ont existé.
+   Seule la variante de `fb670dd` contient le calcul `canauxLibres` repris par la version 16.
+3. Après autorisation, remplacer uniquement ce fichier puis recharger les scripts ou
+   redémarrer le serveur. Contrôler `monde.v`, `base.version_serveur` et
+   `patterns_me.version_serveur` sur des trames distantes nouvelles. Vérifier les erreurs
+   et les champs réellement présents. En cas d'écart, restaurer le fichier sauvegardé,
+   contrôler son empreinte et recharger de nouveau. Si le script était absent, retirer
+   uniquement le nouveau fichier avant rechargement.
 
 ## Vérifier les changements de collecte
 
@@ -185,9 +258,11 @@ une Diode réglée à 2 A et une Diode sans API de lecture. Il couvre un filtre
 simple, une Cleanroom à 94 %, une hatch en défaut et des pièces protégées.
 Le [banc AE2](../../tests/js/serveur_patterns.js) vérifie que les nœuds
 interdits ne sont pas interrogés, que les CPU partiellement protégés restent
-masqués et qu’une déconnexion ou une révocation pendant le parcours supprime
-l’envoi. Le scénario `ambigus` confronte une clé d’objet et une clé de fluide du même
-nom ainsi qu’une variante à NBT. Ces scénarios sont simulés. Le test Forge doit être réalisé en plus
+masqués, qu'une déconnexion interrompt l'envoi et que la révocation d'un droit ne
+laisse passer que le témoin vide. Le scénario `ambigus` confronte une clé d’objet
+et une clé de fluide du même nom ainsi qu’une variante à NBT. Les scénarios
+`incomplets`, `variantes`, `tache-nbt` et `deux-grilles` vérifient les omissions
+et l'isolation du stock. Ces scénarios sont simulés. Le test Forge doit être réalisé en plus
 sur une copie muette, avec une génération de catalogue neuve et un dossier
 d’exports initialement vide.
 
@@ -269,3 +344,99 @@ la version 15 dans `monde` et dans les nouveaux relevés distants, les erreurs
 par source et les preuves de droits. Restaurer le fichier précédent puis le
 recharger en cas d’écart. Le programme d’installation du MCP n’effectue
 aucune de ces opérations sur un serveur distant.
+
+## Essais V3 du 19 décembre 2026 sur trois copies solo
+
+Chaque lancement repart d'une copie du pack 0.13.8 sans export, avec audio coupé,
+profil de test et connexions distantes bloquées. Le banc simule uniquement le battement
+de présence de l'interface Python. Des scripts locaux comptent les ticks, lisent les FPS
+et demandent la fermeture normale de la copie. Aucun geste de fabrication, transfert,
+interaction de menu ni changement de bloc. Le registre confirme Minecraft 1.20.1,
+Forge 47.4.13, GTCEu 7.5.3, AE2 15.4.10-cosmolite.36, EMI 1.1.22 et
+KubeJS 2001.6.5-build.16. Le JAR `shared.90` et les scripts client 24 et serveur 16
+sont vérifiés sur disque et dans les relevés.
+
+Le premier lancement a terminé l'export de 134 290 recettes. Il manquait en revanche
+les identifiants des 19 machines. Dans le Rhino du pack, les constructeurs à capacité
+entière de `WeakHashMap` et `IdentityHashMap` recevaient une carte nulle. Un essai
+sur deux objets distincts de valeur égale reproduit ce défaut. La version corrigée
+construit chaque carte depuis une entrée unique de type `Map` et distingue les objets.
+Le banc Node.js et le Rhino hors jeu ne suffisaient pas à reproduire cette surcharge.
+
+Sur la seconde copie, le collecteur a lu 25 chunks, 19 machines et 10 câbles en 649 ms.
+Les 29 horodatages appartiennent à cette fenêtre. Les 19 identités de machine distinctes
+concordent entre base et proximité. Dix postes fournissent le compteur de ticks continus.
+Le MCP voit les deux grilles autorisées de sept et six nœuds, sans CPU ni provider.
+Les six exports personnels partagent la portée de connexion.
+
+Le manifeste est apparu 226,9 s après le lancement de la seconde copie.
+Il réunit neuf parties de la même génération, 134 286 recettes et
+21 998 compléments. Aucune recette en échec, aucune ligne ignorée, aucun complément
+marqué partiel. L'index MCP valide la génération mais relève **42 identifiants
+contradictoires**. Ainsi, `generation_complete=true` et `complete=false` sont compatibles.
+
+Deux clients stdio neufs ont reçu les douze réponses sans erreur de protocole.
+Ces essais portent sur le code Python disponible au moment de chaque lancement.
+La relecture à horloge contrôlée des six captures est distincte du test natif.
+`game_status` signale
+le décalage entre les trames. `history` retrouve l'identité de la machine interrogée.
+Sur six captures, les 19 identités restent inchangées entre les lectures et entre
+les deux sources. `patterns`, `transport` et `mining` restent à `UNKNOWN` pour les
+demandes sans correspondance exploitable dans ce montage.
+
+Quatre fenêtres de 26 s comparent le collecteur local d'historique MCP, après export et
+sans déplacement. Les producteurs du jeu restent actifs. Les mêmes scripts de mesure
+observent les FPS une fois par seconde environ et datent chaque groupe de 20 ticks serveur.
+
+| Collecteur MCP | Lectures FPS / serveur | FPS médians | FPS moyens | TPS observés |
+| -------------- | ---------------------: | ----------: | ---------: | -----------: |
+| Arrêté         |                26 / 26 |          10 |        9,9 |       20,000 |
+| Actif          |                26 / 26 |          10 |        9,8 |       19,994 |
+| Actif          |                26 / 26 |          10 |        9,8 |       20,001 |
+| Arrêté         |                26 / 26 |          10 |        9,8 |       19,982 |
+
+La cadence d'affichage basse de la copie, les fenêtres courtes et l'absence de gestes
+limitent cette comparaison. L'effet causal sur une partie active, le coût des producteurs
+Forge et KubeJS eux-mêmes et la latence de Discussion restent non mesurés.
+
+Les deux premières copies se sont arrêtées normalement, code 0. Aucune erreur dans les trois
+journaux KubeJS de chaque copie. Chacune a produit 148 événements Forge de niveau ERROR,
+sans mention de l'assistant dans ces événements. Les six événements supplémentaires
+par rapport au lancement V2 se répartissent entre quatre erreurs de résolution de noms
+et deux erreurs de chargement de données Placebo. Le réseau distant était bloqué.
+Le serveur intégré de la seconde copie a signalé un retard de 4 530 ms pendant le
+chargement, avant la comparaison. Aucune mesure ne permet d'en attribuer la cause.
+
+### Contrôle après les corrections des patterns et du refus de droits
+
+Sur la troisième copie, le script serveur est identique à l'unique fichier de
+l'archive 16 après extraction. Le manifeste apparaît 204,6 s après lancement,
+avec 134 310 recettes et 22 008 compléments sur neuf parties. Aucun échec, aucune
+ligne ignorée ni aucun complément partiel. La relecture des deuxième et troisième
+générations retrouve dans chacune 42 identifiants contradictoires de l'espace
+`toomanyrecipeviewers`. Ils sont absents de l'index par identifiant, des compléments
+et des index par catégorie, entrée et sortie. Aucun de ces deux catalogues ne
+permet donc de conclure à l'exhaustivité des recettes.
+
+Le relevé couvre 25 chunks sur 459 ms, dont 19 machines et 10 câbles avec
+horodatages dans cet intervalle. Les deux captures concordent sur les 19
+identités entre base et proximité. Dix machines exposent `active_ticks`. Les
+deux grilles restent autorisées, sans CPU ni provider. Les douze outils MCP 3.0
+ont répondu sur stdio, dont six observations dans `history`. Le serveur intégré
+signale un retard de 3 014 ms au chargement. Sur 148 événements Forge de niveau
+ERROR, aucun ne mentionne l'assistant. KubeJS ne signale aucune erreur.
+Fermeture de la copie avec code 0.
+
+Hors jeu, le Rhino du pack a traité des tableaux Java de simulation. Il a retenu
+le pattern simple et écarté celui avec une entrée à NBT et celui avec une sortie à NBT.
+Les cinq témoins de refus issus du banc serveur ont remplacé le fichier précédent
+dans une relecture des méthodes `PatternsMe.transmettre`, `publier`, `nommer` et
+du rédacteur `Ecritures` avec dépendances Minecraft simulées. Une ancienne
+connexion et une autre dimension ont chacune été rejetées dans les cinq cas.
+
+Le parcours ME distant reste **PENDING**. La copie solo utilise le lecteur Forge pour ME.
+Le banc Node.js du script serveur vérifie séparément le changement de tâche à sortie
+identique, le changement de CPU, le tri des grilles, le refus après lecture d'un CPU ou
+d'un provider, la reconnexion, le rechargement du script, les plafonds et le repli sans
+collections Java. Pour les machines, il vérifie un remplacement à la même position
+et une perte de droit suivie d'un retour d'accès.

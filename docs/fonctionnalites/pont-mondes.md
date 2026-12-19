@@ -38,4 +38,6 @@ Rejouer une déconnexion et une reconnexion dans une copie pour vérifier le rej
 
 ## Diagnostic MCP
 
+La V3 vérifie la session en sortie et les trames de droits même lorsqu’elles manquaient au début. Le [script 16](../mcp/collecte.md) associe des identités locales aux postes et aux tâches accessibles. Après perte de droits, une nouvelle mesure est nécessaire pour rétablir la continuité.
+
 Le client 24 conserve le marquage de connexion du client 23 avec le JAR `shared.90` et déclare les versions chargées. Le script serveur 15 isole les erreurs par joueur et canal. Le MCP distingue les sources périmées, masquées et contradictoires. Rejouer aussi `tests.test_mcp_v2.Telemetry`. [Collecte et tests](../mcp/collecte.md) et [lecture des preuves](../../monifactory_assistant/mcp_server/snapshots.py). Tester aussi `tests.test_mcp_server.ScopeTests`.

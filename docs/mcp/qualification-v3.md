@@ -1,0 +1,201 @@
+# Qualification du MCP Monifactory V3
+
+## Contrôle avant publication du 19 décembre 2026 · Lecteur 3.1
+
+**Verdict global PARTIAL.** Une lecture en partie active a confirmé le lecteur 3.1, le JAR `shared.90`, le script client 24 et le script dédié 12. La version 12 permet une observation partielle. Des erreurs de lecture des ingrédients et l’absence d’identités de postes et de preuves AE2 limitent le diagnostic. La [migration du seul script KubeJS vers la version 16](installation.md#migration-v3-du-lecteur-local) et les essais sur le serveur dédié avec cette version restent **PENDING**, de même que Windows et Mac Intel.
+
+Le lecteur pouvait exclure un Macerator compatible avec la catégorie EMI `gtceu:ore_crushing`. Le [test de régression](../../tests/test_mcp_v31_ore_crushing.py) reproduit le défaut et vérifie aussi le rejet d’un bloc, d’un préfixe ou d’un mode incompatible. Après correction, la relecture locale retrouve les machines compatibles sur les deux recettes témoins. Ce contrôle ne mesure aucun débit en jeu.
+
+Sur Mac Apple Silicon, les 1 383 tests de la suite intégrale et les 73 scénarios du dépôt passent sans échec ni test ignoré. Les 289 tests MCP passent dans l’environnement de l’assistant et dans celui du SDK isolé. Ces suites se recouvrent.
+
+Les deux oracles ont conservé leurs résultats. Le premier valide 18 cas sur 18. Le second retrouve les 12 calculs attendus et les 6 inconnues justifiées. L’empreinte SHA-256 du lecteur corrigé, calculée comme dans le tableau ci-dessous, est `a8895d522af795d2e372eb541149526261f808b2e2d306bc08fa4befa1ada3ac`.
+
+## Première qualification du 19 décembre 2026 · Lecteur 3.1 avant le correctif de broyage
+
+**Verdict global PARTIAL.** Le lecteur et les bancs locaux passent sur Mac Apple Silicon. Le [guide de relevé](mesures-v3.md) distingue les contrôles avec le joueur, les capacités du script dédié et les données qui restent indisponibles. L’archive 3.0 conserve le premier passage, les scénarios A à O, les versions natives et les commandes de reproduction. La [comparaison avec la V2](comparaison-v2-v3.md) sépare les deux campagnes.
+
+| Lot                 | Local | Verdict du lot | Preuve et portée restante                                                                                                                                                                    |
+| ------------------- | ----- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 · Référence       | PASS  | PASS           | 77 empreintes vérifiées avant reprise. Cinq captures, 90 fichiers, appels, horloges et attentes conservés.                                                                                   |
+| 1 · Observations    | PASS  | PASS           | Les douze noms et appels usuels V2 sont préservés. `game_status.readiness` sépare version déclarée, provenance et présence des compteurs et identités.                                       |
+| 2 · Matières        | PASS  | PARTIAL        | Bornes par unité, mêmes sacs et grilles comptés une fois, amorces, moules, tags et lots. Réservations, transfert réel, variantes et alias non publiés restent inconnus.                      |
+| 3 · Chaînes         | PASS  | PARTIAL        | 96 comparaisons de circulation, pertes, temps de tour, tampons sur deux scans. Boucles imbriquées et livraison attribuable par destination non résolues.                                     |
+| 4 · Investissements | PASS  | PARTIAL        | Recherche de paliers, alternative avec moins de postes, panier commun et marge propre à chaque option. Place, coûts de pose, énergie réelle et optimum entre tiers non établis.              |
+| 5 · Électricité     | PASS  | PARTIAL        | Premier cycle, relances continues, contrôle des hatches et de la branche. Mesures de puissance admise, recharge et réserve accessible nécessaires sur site.                                  |
+| 6 · AE2             | PASS  | PARTIAL        | Tâche et manque simulés de bout en bout avec deux grilles, puis révocation. Qualification d’une tâche réelle sur le serveur dédié en attente.                                                |
+| 7 · Historique      | PASS  | PARTIAL        | Pénuries et erreurs vérifiées sur 61 minutes virtuelles. Veille, remise à zéro, lacunes et changement de session testés. Mesure prospective personnelle et deux journées réelles en attente. |
+| 8 · Priorités       | PASS  | PARTIAL        | Une action de baisse par cause et projet IV chiffré sur un panier unique. Le contexte de demande et le coût complet de toutes les actions ne sont pas observables.                           |
+| 9 · Validation      | PASS  | PARTIAL        | Suites, oracles, sondes et comparaison sur entrées communes. Effet causal sur les FPS et TPS et conversation intégrale avec modèle non mesurés.                                              |
+| 10 · Installation   | PASS  | PARTIAL        | Transport Codex neuf et profils réversibles, relecture des deux dernières copies solo. Jeu personnel actif, serveur dédié et autres plateformes en attente.                                  |
+| 11 · Bilan          | PASS  | PASS           | Guides, tableau de décision, rapport privé, contre-exemples indépendants et vérification après corrections.                                                                                  |
+
+Le verdict local concerne les contrôles exécutés. **PENDING** pour le jeu personnel actuel, le serveur dédié visé, Windows et Mac Intel. La copie solo reste **PARTIAL**. Aucun nouveau lancement de Minecraft pour cette reprise Python. Les trois essais en jeu précédents et leurs limites sont détaillés dans [la collecte](collecte.md). La relecture des deux derniers jeux de fichiers avec 3.1 a vérifié la découverte et les réponses des douze outils. Sur la dernière génération, 134 310 lignes sur neuf fragments, 22 008 compléments et aucun échec d’export. Les 42 identifiants contradictoires restent écartés. Les deux grilles solo autorisées ne montrent aucun CPU ni provider. La connexion à une partie active reste UNKNOWN sur le poste de qualification.
+
+### Défauts corrigés et cas discriminants
+
+- [Stock et recettes](recettes.md) · Une même grille pouvait majorer la borne haute. Les compteurs de grille concordants, les poches et le backpack sont rapprochés dans leur portée. Une unité ambiguë empêche le cumul. Les lots réaffectent les tags partagés, conservent les amorces et distinguent moules et retours. En l’absence de journal, `mining` conserve le stock de l’ID demandé.
+- [Capacité et réseau](energie.md) · Les supports d’un anneau ne peuvent circuler plus vite que leur temps de tour. Une cuve incohérente ne finance aucune amorce. Une branche insuffisante ne conserve plus un point de fonctionnement fictif. Les charges du poste réactivé et du nouveau hatch sont vérifiées séparément. Le test du premier cycle compare aussi l’intégration par événements à un décompte tick par tick.
+- [Trames AE2](../../tests/test_mcp_v3_continuity.py) · Le script serveur et le script client exécutés sous Node avec dépendances simulées, la publication de fichier simulée et le transport stdio réel permettent d’isoler la grille. Pour un 16k ME Storage Component, le chemin 16k → 4k → 1k laisse trois 1k à couvrir malgré le stock de l’autre grille. Un zéro exige un compteur typé complet. Après refus, l’ancienne preuve est rejetée et les détails disparaissent. Un CPU dupliqué à l’identique dans une grille ne compte qu’une fois et reste partiel. Une attribution contradictoire empêche la conclusion.
+- [Historique et audit](../../tests/test_mcp_v3_reprise.py) · Une dernière livraison pouvait manquer dans le calcul précédant l’écriture de l’échantillon. La lecture courante est intégrée et les retours en arrière sont filtrés. Les états de formation booléens, un poste remplacé et les variations d’ordre sur 49 postes sont testés. Une tendance irrégulière ne justifie aucun horizon. Le panier IV garde les unités et partage une seule allocation entre coque et composants.
+- La contre-revue a notamment reproduit la double attribution de CPU, le point de fonctionnement au-delà d’une limite, la formation booléenne, la trame tardive, la sélection sous permutation et le contenu de cuve impossible. Une première correction trop stricte sur deux lignes de CPU identiques a échoué sur un test préexistant. La règle a été affinée, puis toute la suite rejouée.
+
+### Résultats finaux
+
+| Contrôle                           |    V2 |   3.0 |                3.1 |
+| ---------------------------------- | ----: | ----: | -----------------: |
+| Suite intégrale                    | 1 229 | 1 323 | 1 382 en 243,473 s |
+| MCP, environnement de l’assistant  |   147 |   229 |     288 en 9,991 s |
+| MCP, SDK isolé                     |     — |   229 |     288 en 8,948 s |
+| Collecte élargie, mêmes 23 modules |   217 |   229 |    229 en 29,381 s |
+| Indicateurs visuels                |     7 |     7 |       7 en 1,464 s |
+| Scénarios du dépôt                 |    73 |    73 |     73 en 54,657 s |
+
+Aucun échec ni test ignoré sur ces passages finaux. Les suites se recouvrent. Les 59 ajouts depuis 3.0 comprennent 16 tests de mobilisation, 12 de recyclage, 10 de continuité et 21 de reprise. Par rapport à la V2, 141 tests MCP et 12 tests producteurs supplémentaires. `check`, `doctor`, les deux oracles, le banc standard, le banc de 61 minutes et la compilation hors ligne avec JDK 17 ont abouti. La tâche de test Gradle n’a aucune source de test. Les essais Rhino et Java sont lancés par les suites Python. Reproduction avec les [commandes antérieures](#reproduction-et-effectifs) et [les contrôles complémentaires](tests.md#rejouer-la-version-31).
+
+Les 22 exemples JSON des guides d’énergie, de recettes et d’outils ont été validés par le schéma et envoyés au serveur stdio sur un montage isolé. Aucun rejet de contrat. Vingt réponses UNKNOWN et deux ESTIMATED selon les données disponibles sur ce montage. Les valeurs métier sont évaluées séparément par les oracles. Ruff sur 250 fichiers, Prettier, les quatre contrôles de syntaxe Node, les liens locaux des guides touchés et `git diff --check` passent.
+
+Un processus Codex neuf voit 3.1, `history.mode` et `audit.iv_target`. Les douze appels passent sans inférence. L’ancien processus du fil consulté annonce encore 3.0. Dans un profil isolé, deux installations, une mise à jour, deux retours arrière et deux désinstallations ont préservé le témoin et restauré les octets initiaux. La configuration réelle est inchangée. Aucun déploiement, remplacement dans le jeu, commit, tag ou push.
+
+### Empreintes de la reprise
+
+| Élément                                                                      | SHA-256                                                            |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| MCP 3.1, noms puis contenus des fichiers Python du dossier par ordre lexical | `008ca8cfe1bc85450e4af6095e52c4025ff3116610a38638aac248ecbf9657ed` |
+| Nouvelle construction locale de shared.90                                    | `8ba441d269a53fb1bad54509c0191843355a38aed86cc65f0642519d60736cd9` |
+| Archive prête pour l’administrateur `Monifactory-serveur-16.zip`             | `89e38f6dac98949da97a1686b375d16c05658d89cd4c77132c8f662ed00f1cd9` |
+| Unique script extrait et comparé au dépôt                                    | `0c82dd53f6605c7b8001da6fff61ddfa4430dd38dc2ef515b8aa2385d4644a2d` |
+
+Sur les 509 entrées du JAR, seul le manifeste diffère de la version déjà sur disque. Le JAR cible et le script client 24 conservent les empreintes indiquées dans l’archive. La [migration du serveur](installation.md#migration-v3-du-lecteur-local) demeure une opération séparée. Le retour au lecteur antérieur requiert la restauration des sources sauvegardées et un client neuf. Le retour arrière du profil Codex ne rétablit que la configuration.
+
+## Archive de la qualification 3.0
+
+**19 décembre 2026 · PARTIAL.** Le lecteur 3.0 est utilisable sur le Mac Apple Silicon vérifié. Les tests fonctionnels et le transport local passent. Sur la copie solo, les producteurs aboutissent jusqu’au MCP et l’export EMI est terminé. Les livraisons réelles par destination, l’accès à une tâche complète sur le serveur dédié et la réalisation d’un plan dans la partie personnelle restent à mesurer.
+
+## Décision par lot
+
+| Lot                 | Verdict | Résultat et réserve                                                                                                                                               |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0 · Référence       | PASS    | Source V2 figée avant modification, cinq entrées datées vérifiées, catalogue, horloges, paramètres et attentes séparés. Pas de connexion personnelle confirmée.   |
+| 1 · Observations    | PASS    | Portée et révisions revalidées, génération contrôlée, trames incompatibles écartées. Capacités V16 optionnelles.                                                  |
+| 2 · Matières        | PARTIAL | Bornes d’unicité, règles communes, tags et unités contrôlés. Les réservations, la disponibilité réelle et certaines variantes restent inconnues.                  |
+| 3 · Chaînes         | PARTIAL | Bifurcations, regroupements, coproduits et retours simples couverts. Boucles multistades indécidables, pas de compteurs de livraison par destination.             |
+| 4 · Investissements | PARTIAL | Quantités, horizons, contraintes, dimensionnement entier et allocation du panier vérifiés au même tier. Optimalité hors modèle, pose et raccordement non établis. |
+| 5 · Électricité     | PARTIAL | Calculs de charge et de réserve sur branches connues. Distribution, demande exacte et puissance admise restent à mesurer sur site.                                |
+| 6 · AE2             | PARTIAL | Simulation par grille, preuves de droits, première dépendance et témoin de refus vérifiés. Pas de CPU ni de provider sur les grilles de la copie.                 |
+| 7 · Historique      | PARTIAL | Projection et rejets de fenêtres vérifiés. Pas de validation prospective réelle ni de comparaison automatique avec hier.                                          |
+| 8 · Priorités       | PARTIAL | Classement et premières conditions IV. Coûts et gains ne sont pas prouvables pour toutes les alertes.                                                             |
+| 9 · Validation      | PARTIAL | Suites automatisées, oracles, cas réservés et mesures locales réussis. Effet causal sur le jeu et latence avec modèle non isolés.                                 |
+| 10 · Installation   | PARTIAL | Nouveau client local validé. Trois copies solo fermées. Archive serveur contrôlée et non déployée.                                                                |
+| 11 · Bilan          | PASS    | Guides, comparaison, preuves privées, revue contradictoire et contrôles après corrections.                                                                        |
+
+| Environnement                                                                           | Verdict |
+| --------------------------------------------------------------------------------------- | ------- |
+| macOS Apple Silicon, Python 3.12.16 et SDK MCP 1.30.0, stdio et nouveau processus Codex | PASS    |
+| Minecraft 1.20.1 solo isolé sur ce Mac                                                  | PARTIAL |
+| Jeu actif sur l’instance personnelle                                                    | PENDING |
+| macOS Intel                                                                             | PENDING |
+| Windows                                                                                 | PENDING |
+| Serveur dédié visé                                                                      | PENDING |
+
+## Point de départ et empreintes
+
+Branche `main`, HEAD `cc6f952b2e6cea22bf359c06baf6df2ea650fe66` à l’ouverture. Aucun changement suivi à ce stade. Le dossier local hors suivi préexistant a été préservé. `41d6dc0` introduit la V2, `fb670dd` les canaux encore disponibles et `cc6f952` les instructions d’installation personnelle. Le contrôle Git final laisse les modifications de travail non indexées. Aucun commit, tag, push ou déploiement.
+
+| Élément contrôlé                                                                                                | SHA-256                                                            |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Archive serveur 15 issue de `41d6dc0`                                                                           | `e72d6a1f9f9ccc137af4947408fae85b03341077c8b6f7ce9f4db3344f930598` |
+| Fichier serveur 15 avant canaux libres                                                                          | `19da7f49765c30d5abe08fc8f3bf07869ccba40647bd483e8eaf93f634fa6498` |
+| Archive serveur 15 avec canaux libres                                                                           | `13aa00f02856c17a6a6e9921e0d801ba3ba7730d89a5503ff46a21cb203280b4` |
+| Script 15 du HEAD, avec `canauxLibres`                                                                          | `37898e3620b15fed2fe519363acc62f2cbd84c4f9eedcbdcee1d439d21a93386` |
+| `Monifactory-serveur-16.zip`                                                                                    | `89e38f6dac98949da97a1686b375d16c05658d89cd4c77132c8f662ed00f1cd9` |
+| Unique fichier extrait `kubejs/server_scripts/assistant_ia_serveur.js`                                          | `0c82dd53f6605c7b8001da6fff61ddfa4430dd38dc2ef515b8aa2385d4644a2d` |
+| JAR `shared.90` reconstruit localement                                                                          | `9993953bd5d552f188b1e049dd27b916f67446c77f80f00d43496c4943e5653a` |
+| JAR `shared.90` unique sur le poste cible                                                                       | `17842a6b45c031069be301577e832e6d919be00962ffab01b968e89875036bfd` |
+| Script client 24 sur disque                                                                                     | `0cd919dab329641e45bb47aba6204892d07843f2124a00dfdd035b63635886b3` |
+| Serveur MCP 3.0, concaténation des noms UTF-8 et contenus de chaque fichier Python du dossier par ordre lexical | `1d9f13a3864fb7d558d8d237d078e9b14b1d0b971e8611697bc8fa354a1b0039` |
+
+Les deux JAR ont les mêmes entrées et seul le manifeste diffère par l’horodatage de construction. Aucun changement client ou Java à installer. L’instance principale n’avait pas de script serveur. Les sources Python du dossier de travail sont directement utilisées par le MCP installé. La sauvegarde antérieure permet un retour au code V2, la commande de retour arrière du profil ne restaure que le bloc TOML. Voir [installation](installation.md). Le TOML réel est identique avant et après. Le serveur a été exercé sans inférence avec le transport qu’utilise Discussion. Les réponses inconnues hors partie sont attendues. Un ancien processus conserve potentiellement la V2.
+
+## Ce qui a changé
+
+| Point d’entrée               | Modification et preuve                                                                                                                                                                    |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `game_status`, `machines`    | Versions chargées, identités, âges, erreurs filtrées, états et conditions. `health.py`, `inspection.py`, `snapshots.py`.                                                                  |
+| `stock`, `recipes`, `mining` | Unités et bornes, variantes, chance et amorces, stock avant extraction selon l’intention. `stock.py`, `recipes.py`, lecteur commun `game/recipes.py`.                                     |
+| `production`, `transport`    | Cycles, postes, buffers, directions et liens possibles, dimensionnement et investissement. `chains.py`, `throughput.py`, `line_graph.py`, `capacity.py`, `investment.py`, `transport.py`. |
+| `power`, `multiblocks`       | Départs, réserves, pointe et limites. `power.py`, `electrical.py`, `multiblocks.py`.                                                                                                      |
+| `patterns`                   | Vérification de grille et attribution unique du stock des dépendances. `patterns.py`, `autocraft.py`, script serveur 16.                                                                  |
+| `history`, `audit`           | Estimation sur intervalle compatible, conditions IV et priorités datées. `history.py`, `forecast.py`, `priorities.py`.                                                                    |
+| Contrats et accès            | `contracts.py`, `service.py`, `server.py`, `providers/codex.py`. Aucun droit d’action ajouté.                                                                                             |
+
+## Matrice et corrections
+
+Les [cas historiques A à O](qualification-v2.md#scénarios-rejoués) ont été repris avec les mêmes attentes. Les 18 assertions de l’oracle antérieur passent dans les deux versions. La [comparaison](comparaison-v2-v3.md) détaille les neuf questions, leurs contre-exemples, les cas réservés et les performances.
+
+| Cas   | Précondition et attendu                                                                                      | Résultat                                                                                                                                                                        |
+| ----- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A à F | Diodes 1/2/4/16 A, 16k ME Storage Component, Cleanroom, démarrages, rendement statistique et routes filtrées | PASS des contrôles V2. Une Diode limitante annule désormais toute autonomie amont irréalisable.                                                                                 |
+| G     | Trames incomplètes, déconnexion, monde, concurrence, annulation et reprise                                   | PASS local. Autres plateformes PENDING.                                                                                                                                         |
+| H     | 39 tiroirs, casier à plusieurs cases, recouvrement, ME et variantes                                          | PASS. Deux fixtures plaçaient un tiroir dans un Circuit Assembler. Déplacement des tiroirs fictifs de huit blocs, assertions conservées, test explicite de la collision ajouté. |
+| I à L | 54 générateurs presque pleins, sortie isolée, 32→36 A simulés sur 32 A, Diode sans charge                    | PASS. Une erreur de recette ne doit pas masquer une pointe simulable sur des ports connus. Confiance réduite. Aucun danger immédiat déduit.                                     |
+| M     | Deux groupes de Macerators distincts, lavage et centrifugation                                               | PASS. Démonstration ci-dessous.                                                                                                                                                 |
+| N     | Synthèse de Tungsten Steel, refroidissement, circuits et conditions des postes                               | PASS des contrôles automatisés. Première production et cadence IV en jeu PENDING.                                                                                               |
+| O     | Relecture des fichiers par les douze outils, couverture, erreurs et reprise                                  | PASS local, données privées séparées. La copie native ne qualifie pas le serveur distant.                                                                                       |
+
+### Démonstration synthétique M
+
+À 20 TPS, le premier cycle transforme un minerai en deux produits en 100 ticks, soit 24 unités finales/min par poste. Le lavage traite un produit en 50 ticks avec 100 mB, soit 24/min. Les deux derniers cycles traitent chacun un produit en 100 ticks, soit 12/min. Le minimum de 4×24, 4×24, 8×12, 8×12 vaut 96. Un ajout isolé laisse au moins trois contraintes identiques. Pour 120/min les plafonds entiers imposent 5, 5, 10 et 10 postes, donc 1+1+2+2 ajouts. C’est une borne nécessaire et atteinte pour ces quatre groupes dédiés.
+
+Le besoin passe de 48 à 60 minerais/min et de 9 600 à 12 000 mB/min. Le gain nominal atteint 24/min ou 25 %. À 10 000 mB/min au total, 100/min sont possibles dans le modèle. Avec 2 000 mB/min prioritaires, la limite est 80. Sans priorité, 6 000 mB de réserve couvrent trois minutes à la cible, puis 100/min. Sur cinq minutes, plafond moyen 112/min. Une étape disparue devient un apport externe explicite. Une alimentation nulle borne la cadence à zéro. Un budget de cinq ajouts atteint au plus 108/min. L’énumération indépendante et les résultats réservés sont distincts.
+
+### Défauts avérés pendant la campagne
+
+- Ordre des sorties, coproduits aléatoires et repli EMI. Le lecteur vérifie toutes les quantités connues et les catalyseurs avant de compléter un cycle. Le stock utilise les allocations communes et les tests de variantes ont vérifié 74 088 affectations exhaustives sur petits cas.
+- Une moyenne de 8 EU/t pouvait autoriser un cycle de 32 EU/t. La borne instantanée est désormais appliquée. Les besoins à la cible et au plafond installé sont séparés. Le poste sélectionné reste l’ancre de l’extension. Une limite de 256 lignes de transport est signalée.
+- Une révocation publiée après une première sonde absente pouvait échapper à la revalidation. La surveillance inclut le fichier absent, invalide ou trop ancien. Un retrait pendant le scan AE2 publie un témoin vide. Un conflit de stock d’entrée suspend la projection. Voir [les cinq cas rejoués](collecte.md).
+- Une initialisation SQLite concurrente pouvait rendre une erreur technique. Une lecture précoce annonce une indisponibilité puis reprend après création du schéma. Série temporaire de dix ouvertures par version, cinq erreurs V2 et aucune en V3 après correction. La première mesure à froid sans historique a été interrompue, puis refaite avec une première trame commune pour les chronométrages.
+- Un changement de circuit séparé par un relevé incomplet, une remise à zéro et des fenêtres mal couvertes bloquent la comparaison. L’audit conserve la date de la source réelle et ne transforme pas le texte libre en preuve de maintenance.
+- Rhino choisissait le mauvais constructeur Java de carte malgré les tests Node. La seconde puis la troisième copie confirment les identifiants sur 19/19 machines. [Résultats détaillés des trois copies](collecte.md), avec export EMI, incidents Forge, grille et limites.
+
+La revue indépendante a cherché des contre-exemples au calcul des investissements, aux mesures de flux et aux preuves d’accès. Les cas corrigés ont été rejoués. Les deux dernières réserves, témoin de retrait et qualification abusive des champs absents, ont été levées pour les essais réalisés. Les flux non mesurés et les environnements manquants conservent leur statut.
+
+## Reproduction et effectifs
+
+Utiliser Python 3.12 avec le SDK préparé, Node et le JDK 17. Le Mac vérifié utilisait le JDK 17.0.21.1. Les tests de Discussion nécessitent le bouclage local. Les suites se recouvrent.
+
+```sh
+python -m monifactory_assistant.commands.mcp check
+python -m monifactory_assistant.commands.mcp doctor
+python -m unittest discover -s tests -p 'test_mcp*.py' -v
+python -m unittest tests.test_visual_indicators tests.test_visual_access tests.test_visual_measurements -v
+python -m unittest discover -s tests -v
+python -m monifactory_assistant.commands.scenarios tous
+python -m tests.benchmarks.mcp_oracle
+python -m tests.benchmarks.mcp_v3_oracle
+python -m tests.benchmarks.mcp
+python -m ruff check .
+python -m ruff format --check .
+npm run format:check
+node --check jeu/assistant_ia.js
+node --check serveur/assistant_ia_serveur.js
+bash mod/gradlew -p mod --offline --console=plain -Dnet.minecraftforge.gradle.check.certs=false build checkJavaFormat
+git diff --check
+```
+
+La commande Gradle locale suppose les dépendances en cache. En environnement neuf, suivre les [commandes de développement](../developpement.md). Pour la collecte élargie, ajouter `tests` au chemin d’import de la session de test puis lancer la commande suivante.
+
+```sh
+python -m unittest -v tests.test_bridge_resilience tests.test_bridge_world_scope tests.test_change_only_exports tests.test_collecte_variantes tests.test_gregtech_reflexion tests.test_kubejs_exports tests.test_kubejs_rhino tests.test_logout_world_references tests.test_mcp_export tests.test_me_export_bus tests.test_patterns tests.test_server_base tests.test_server_patterns tests.test_storage_memory tests.test_storage_snapshots tests.test_upstream_parity tests.test_visual_access tests.test_visual_indicators tests.test_visual_measurements tests.test_world_freshness tests.test_world_identity tests.test_world_routing tests.test_world_save_recovery
+```
+
+| Suite                     | V2    | Dernier résultat V3                                                                                                                                                                |
+| ------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Découverte intégrale      | 1 229 | 1 323 réussis en 245,015 s, aucun ignoré                                                                                                                                           |
+| Tests MCP                 | 147   | 229 dans l’environnement de l’assistant et 229 dans celui du SDK                                                                                                                   |
+| Collecte élargie          | 217   | 229 réussis en 29,355 s, même sélection de 23 modules                                                                                                                              |
+| Tests visuels             | 7     | 7 réussis                                                                                                                                                                          |
+| Scénarios du dépôt        | 73    | 73 réussis, aucun échec ni test ignoré                                                                                                                                             |
+| Format et intégrité       | PASS  | Ruff, Prettier, syntaxe JavaScript, Gradle et diff                                                                                                                                 |
+| Installation et transport | PASS  | Profil temporaire avec MCP témoin inchangé, installation, mise à jour, désinstallation, retour arrière puis désinstallation. Douze outils sur client stdio et processus Codex neuf |
+
+Les 94 ajouts à la suite intégrale correspondent à 82 tests MCP et 12 tests des producteurs (deux pour la base, dix pour les patterns). Un ciblage intermédiaire de 228 tests de collecte avait omis `test_collecte_variantes`, retrouvé dans la trace de référence de 217. Le dernier passage inclut ce module. Le JAR a été assemblé et réobfusqué. Gradle n’a pas de tests Java dans sa tâche `test`, les bancs Java et Rhino sont lancés par les tests du dépôt. Les deux tâches facultatives de packaging `jarJar` sont désactivées. L’avertissement de compatibilité future de Gradle 9 reste ouvert.

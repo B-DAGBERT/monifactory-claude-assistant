@@ -1,6 +1,19 @@
 # Qualification initiale du MCP Monifactory (V1)
 
-Ce bilan est historique. Voir la [qualification V2](qualification-v2.md) pour les résultats actuels et la [comparaison](comparaison-v1-v2.md) pour les mesures sur entrées identiques.
+Ce bilan est historique. Voir la [qualification V3](qualification-v3.md), la [comparaison V2 et V3](comparaison-v2-v3.md) ainsi que la [qualification V2](qualification-v2.md).
+
+## Rejouer la version 3.1
+
+Exécuter les [commandes de qualification](qualification-v3.md#reproduction-et-effectifs) avec le JDK 17, puis les contrôles complémentaires depuis la racine. Les modules de test utilisent des montages isolés. Le dernier banc avance une horloge synthétique durant 61 minutes virtuelles et vérifie aussi les échéances invalidées par une clé absente.
+
+```sh
+python -m unittest -v tests.test_mcp_v3_mobilisable tests.test_mcp_v3_recycling tests.test_mcp_v3_continuity tests.test_mcp_v3_reprise
+python -m tests.benchmarks.mcp_v3_oracle
+python -m tests.benchmarks.mcp_v31_windows
+node --check tests/js/serveur_patterns.js
+```
+
+Rejouer les tests MCP dans l’environnement du SDK. Garder les sorties de jeu locales et comparer les résultats aux [critères et dénominateurs](comparaison-v2-v3.md). La procédure de [mesure en jeu](mesures-v3.md) explique les contrôles supplémentaires.
 
 **18 décembre 2026 · PARTIAL**. Le serveur est installé et utilisable sur le Mac Apple Silicon vérifié. Les appels Codex et les observations sur une copie de jeu sont réels. La couverture native varie avec les versions et les permissions. Les valeurs des cas A à F ci-dessous décrivent des montages de test.
 

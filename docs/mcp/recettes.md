@@ -204,6 +204,98 @@ Voir aussi [EMI](../fonctionnalites/emi.md),
 [Production](../fonctionnalites/production-projets.md) et
 [Réseau ME](../fonctionnalites/reseau-me.md).
 
+## Vérifier les quantités en V3
+
+Pour contrôler si huit RAM suffisent au calcul d’un lot, commencer par `stock`.
+
+```json
+{ "item": "gtceu:ram_chip", "quantity": 8, "detail": "detailed" }
+```
+
+Sans filtre de source ni de position, un ID exact expose les grandeurs suivantes.
+
+| Champ                                    | Interprétation                                                                                                                                                                                                           |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `observations`                           | Quantités par source, avec unité, date et exclusion lorsqu’elles sont connues. Dans `source=personal`, `backpack_included` fait déjà partie du total.                                                                    |
+| `physically_unique`                      | Quantité par ID dans une seule vue physique dédupliquée exploitable. Inconnue si plusieurs vues peuvent désigner les mêmes unités ou si seule une grille ME est disponible.                                              |
+| `observed_bounds`                        | Borne basse et borne haute de l’union des vues admissibles, uniquement si leurs unités sont connues et concordantes. Ces bornes supposent le stock stable pendant les relevés. Elles ne couvrent que les vues observées. |
+| `available_for_calculation`              | Indice conditionnel V2 `planning_hint` utilisé pour comparer les recettes. Un transfert entre deux dates ou une variante NBT peut l’invalider.                                                                           |
+| `production_observed`                    | Projection prudente du moteur commun de Production, avec priorité aux poches en l’absence de révision de transfert commune.                                                                                              |
+| `reserved`, `unreserved`, `transferable` | Inconnus tant que les réservations, les variantes et les droits de transfert ne sont pas attestés sur la même révision.                                                                                                  |
+
+Exemple synthétique avec 10 objets portés dont 3 dans un backpack, un Double Chest
+contenant 3 328 objets et deux grilles ME typées qui en voient 3 328 et 500.
+Les moitiés du coffre comptent une seule fois. La borne basse vaut 3 328, la
+haute 7 166 si les quatre vues sont indépendantes. Le plan retient 3 328 et
+laisse 672 objets à confirmer pour une demande de 4 000. Le contenu des
+machines et les anciennes observations restent séparés. Une clé de pattern
+ne s’ajoute jamais au cache ME de sa grille. Une ancienne grille sans unités
+peut fournir un indice par ID, sans établir de volume en mB ni de borne physique.
+Le serveur ne devine jamais le volume d’une cellule ou d’un drum à partir du nom.
+
+Pour vérifier le rendement du lot et les outils, interroger `recipes`.
+
+```json
+{ "item": "gtceu:flawless_diamond_gem", "quantity": 4, "detail": "detailed" }
+```
+
+Lire `condition_matches`, `idle_matches`, `equipped_matches` et le détail du
+meilleur poste. Ces compteurs dépendent des conditions publiées. Ils ne
+garantissent ni la commande du poste ni son alimentation. Une lentille
+compatible déjà observée dans le poste retenu couvre la ligne
+`already_equipped`. Elle ne rejoint jamais le stock général. Pour les tags
+concurrents, l’affectation des variantes préserve les quantités déjà couvertes
+et cherche les échanges possibles dans une limite de 32 768 visites par
+comparaison. `allocation_partial` signale la limite. Le choix de variantes
+pour un arbre entier reste celui d’une branche conditionnelle.
+
+`yields` agrège les lignes par ID de sortie. `minimum` exclut les sorties
+aléatoires et `mean` utilise les probabilités arrondies de l’export. Le calcul
+porte sur `batches` opérations ou sur un seul lot si la cible est uniquement
+probabiliste. Une recette qui consomme puis rend la cible indique
+`startup_required` et `net_per_batch`. Avec une amorce et deux sorties
+garanties pour une unité consommée, il faut deux cycles pour passer
+d’une à trois unités. `recycled_from_batches` décrit les réutilisations internes.
+Une boucle sans gain garanti ne fournit pas de nouvelle unité.
+
+### Coût d’une extension
+
+Le calcul de [coût matériel](../../monifactory_assistant/mcp_server/investment.py)
+réunit tous les postes d’une solution dans une seule demande au planificateur
+de Production. Les deux étapes qui emploient un même type de machine partagent
+le même stock. `gross` regroupe les postes demandés, `covered` ceux déjà
+affectés sur stock et `remaining` le nombre encore à obtenir. Toutes ces
+quantités sont en objets. `materials` regroupe les apports externes sur
+la branche choisie, y compris les manques. `unconfirmed` indique le solde
+après l’affectation unique des postes, des composants et des intermédiaires.
+Les objets et les fluides conservent leurs unités. `steps` donne les recettes
+et nombres de lots. Le coût exclut la pose et le raccordement. Comparer les
+effectifs `*_count` aux listes rendues, en tenant compte de `details_limited`
+et des plafonds de l’enveloppe.
+
+### Contrôler une génération EMI
+
+Le manifeste seul annonce un nombre de lignes. Après indexation,
+`catalog.generation_verified` confirme la concordance des fragments de
+version 3 et du manifeste. `generation_complete` exige aussi un nombre de
+lignes conforme, zéro échec déclaré et aucune ligne écartée pour son format
+ou sa taille. `complete` exige en plus des compléments disponibles sans
+erreur déclarée et des identifiants univoques. Une génération entière peut
+donc contenir plusieurs variantes d’un même ID. `ambiguous_ids` compte ces
+conflits, écartés du calcul. Les valeurs d’une ancienne génération restent
+historiques. Aucun de ces indicateurs ne confirme le pack distant actuel.
+
+Pendant un export, le groupe publié reste lisible tant que son manifeste et
+ses fragments restent valides. Une bascule vers des fragments absents, mélangés,
+illisibles ou des compléments sans ligne correspondante invalide l’index.
+La requête suivante réessaie sans restaurer de fichiers.
+
+Rejouer les tests des [quantités V3](../../tests/test_mcp_v3_materials.py)
+avec `python -m unittest -v tests.test_mcp_v3_materials tests.test_mcp_stock_v2 tests.test_mcp_recipes`.
+Le contrôle indépendant des variantes couvre les 74 088 combinaisons de
+trois choix non vides parmi trois ID, de besoins de 1 à 2 par entrée et de
+stocks de 0 à 2 par ID.
+
 ## Mesures des lots 3, 5 et 8
 
 Mesures locales sur Mac, sous charge, avant pagination, validation du protocole
@@ -245,3 +337,15 @@ Pour le démarrage IV, l’audit privilégie le Mixer puis le refroidissement du
 Dans GTCEu 7.5.3, `RecyclingRecipes` utilise le type de machine ordinaire et une catégorie EMI distincte pour Macerator, Extractor et Arc Furnace. La compatibilité avec un type natif différent de la catégorie exige à la fois la catégorie connue, le préfixe de recette du bon type, un bloc listé dans le catalogue et le mode natif correspondant. Un mode actif différent reste un obstacle. Une simple terminaison `_recycling` ne suffit pas.
 
 Pour une poussière, le tri par stock préfère, à couverture et compatibilité égales, une forme simple du matériau à la destruction d’un autre objet. `recycling_input=material_form` signale cette correspondance. `review` exige d’examiner l’objet sacrifié. Le classement ne décide jamais de consommer un moule ou une pièce. La projection Production continue d’écarter le recyclage automatique. À obstacles et conditions inconnues égaux, un poste IDLE ou déjà sur la recette demandée est préféré à un poste occupé par une autre recette. Voir `tests.test_mcp_stock_v2.InstalledRoutes`.
+
+Le broyage de minerai s’affiche dans EMI sous `gtceu:ore_crushing`. Le lecteur le rapproche du type natif `gtceu:macerator` si le préfixe de recette, le bloc du catalogue et le mode de la machine concordent. Cette correspondance ne classe pas la recette en recyclage. Voir le [test de broyage](../../tests/test_mcp_v31_ore_crushing.py).
+
+## Mobiliser une quantité avec le lecteur 3.1
+
+- `stock` distingue les sacs inclus dans le total Forge et les poches de la même trame. Une même grille identifiée compte une fois. Les contrôleurs et autres vues susceptibles de dupliquer un stockage portent une réserve explicite. Pour une quantité demandée Q et des bornes d’union L et H, `unconfirmed_bounds` va de max(0, Q − H) à max(0, Q − L). Les bornes supposent le stock stable. En cas d’unités incompatibles, consulter `observed_bounds_by_unit`. Les étiquettes, réservations et droits de déplacement absents ne sont pas déduits.
+- `recipes` calcule `stock_batches_for_request`, `stock_net_output` et `stock_output_unit` quand les entrées sont connues. Le nombre de lots est borné par la demande, hors rendement aléatoire. Le calcul commun réaffecte les options de tags à chaque essai, dans la limite de 256 options et 24 essais. Une amorce de la cible reste nécessaire au premier cycle. Les moules et autres outils réutilisables sont nécessaires une fois. `returned_inputs_not_credited` liste les autres retours dont la réutilisation n’est pas acquise.
+- `production` borne les anneaux simples à lot constant par le temps de tour et le nombre de lots amorcés. La consommation nette de support tient compte des pertes. Un même support ne peut être présent à deux étapes du tour à la fois. Une boucle complexe ou une variante indécidable limite l’analyse. Comparer `simulation.fewer_stations`, le panier principal, leurs amorces, leurs besoins par minute et leurs limites électriques. Ne jamais additionner deux simulations.
+- `patterns` peut s’appuyer sur un zéro explicite du compteur exact et complet de la bonne grille. Vérifier `first_gap.stock_basis` et le chemin. Une autre grille, une clé absente ou un CPU contradictoire ne lèvent aucune incertitude sur une commande réelle.
+- Avec `mining`, préciser `intent=obtain` pour examiner le stock même sans journal de filons. Pour une demande de minage, exiger un scan du minerai correspondant et vérifier date et dimension.
+
+Voir les contrôles de [mobilisation](../../tests/test_mcp_v3_mobilisable.py), de [recyclage](../../tests/test_mcp_v3_recycling.py) et de [reprise](../../tests/test_mcp_v3_reprise.py).

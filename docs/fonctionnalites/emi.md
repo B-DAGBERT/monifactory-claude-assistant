@@ -90,6 +90,10 @@ si ME en possède un et la perte du relevé ME lors d’une nouvelle connexion.
 
 ## Diagnostic MCP
 
+Le lecteur V3 traite les compléments au passage du lecteur commun `game.recipes.RecipeIndex.catalog_lines`. Il vérifie la génération et les totaux avant publication, puis exclut les ID contradictoires. Les tests de reprise et de variantes figurent dans [la qualification](../mcp/qualification-v3.md).
+
+En 3.1, les lots calculés à partir du stock distinguent les amorces, les outils réutilisables et les retours incertains. Le [test du Macerator](../../tests/test_mcp_v31_ore_crushing.py) vérifie la correspondance entre la catégorie EMI de broyage et le type natif de la machine. Voir [les conventions de calcul](../mcp/recettes.md).
+
 Le script client 23 ajoute des informations facultatives aux parties du catalogue local. [L’index en lecture seule](../../monifactory_assistant/mcp_server/recipes.py) sert aux diagnostics de recettes, patterns et production. [Champs et limites](../mcp/recettes.md) · `tests.test_mcp_export` et `tests.test_mcp_recipes`.
 
 Le client 24 publie également les versions chargées. Les marqueurs de dimension du Gas Collector restent des conditions. Vérifier les stocks indicatifs et la projection des recettes avec `tests.test_mcp_stock_v2` et `tests.test_mcp_v2.InstalledLines`.

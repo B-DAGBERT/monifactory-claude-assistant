@@ -13,13 +13,13 @@ Tous acceptent `detail` parmi `summary`, `normal` (défaut) et `detailed`, `limi
 | `stock`       | `source` parmi `all`, `personal`, `me`, `container`, `machine`, `history`. `item`, `position` et `quantity` facultatifs.                                                                                          | `{"item":"gtceu:diamond_dust","quantity":1000}`                                                       |
 | `recipes`     | `item` obligatoire, texte anglais, ID ou #tag. `quantity` et `sort` parmi `stock`, `time`, `energy`, `cost`, `machines` et `yield`.                                                                               | `{"item":"gtceu:exquisite_diamond_gem","quantity":100,"sort":"time"}`                                 |
 | `power`       | `position` facultative, sinon tous les réseaux. `simulation` peut fixer ampères, charges EU/t, simultanéité, réserve et production.                                                                               | `{"position":[10,65,20],"simulation":{"amps":[{"position":[9,65,20],"amps":4}],"simultaneous":true}}` |
-| `patterns`    | `item` facultatif, sortie ou recette exacte. Compare entrées, providers et dépendances visibles, signale les CPU accessibles.                                                                                     | `{"item":"ae2:cell_component_16k"}`                                                                   |
+| `patterns`    | Sortie ou recette exacte facultative. Pour une sortie, quantité additionnelle à examiner sur chaque grille autorisée.                                                                                             | `{"item":"ae2:cell_component_16k","quantity":2}`                                                      |
 | `multiblocks` | `position` de contrôleur ou de pièce facultative, `simulation` pour les entrées, les dimensions extérieures et la propreté.                                                                                       | `{"simulation":{"compare_cleanroom":true,"size":[9,7,9],"cleanliness":0}}`                            |
 | `transport`   | `position` de départ ou bloc visé, `kind` parmi `item` et `fluid`, `item` facultatif, `depth` de 1 à 128, par défaut 48 sauts par segment.                                                                        | `{"position":[10,64,5],"kind":"item","item":"gtceu:raw_diamond"}`                                     |
-| `production`  | `item` exact obligatoire et `quantity` (1 par défaut).                                                                                                                                                            | `{"item":"gtceu:titanium_ingot","quantity":1000}`                                                     |
-| `mining`      | `item` facultatif, nom de matériau, par exemple `diamond` ou `iron`.                                                                                                                                              | `{"item":"diamond","limit":5}`                                                                        |
-| `audit`       | Aucun. Machines par tier, états, multiblocs, progression, déficits par réseau et activité AE2 accessible.                                                                                                         | `{"detail":"summary"}`                                                                                |
-| `history`     | `position` ou cible réelle, `seconds` de 1 à 3 600 (60).                                                                                                                                                          | `{"position":[10,65,20],"seconds":900,"detail":"detailed"}`                                           |
+| `production`  | Un produit exact, une position ou le poste visé. Quantité finie ou cadence. Voir les hypothèses V3.                                                                                                               | `{"item":"gtceu:graphite_dust","target_per_min":120,"detail":"detailed"}`                             |
+| `mining`      | Matériau anglais et intention mine ou obtain. Les anciens scans restent historiques.                                                                                                                              | `{"item":"diamond","intent":"obtain","limit":5}`                                                      |
+| `audit`       | De 1 à 10 interventions, trois par défaut. Réseaux, équipements, progression et activité AE2 accessible.                                                                                                          | `{"detail":"detailed","actions":3}`                                                                   |
+| `history`     | Position ou cible, de 1 à 3 600 secondes, 60 par défaut. Filtre item ou bilan autonome.                                                                                                                           | `{"position":[10,65,20],"seconds":900,"detail":"detailed"}`                                           |
 
 Les valeurs de `audit.network_checks` concernent des réseaux distincts, classés par déficit modélisé puis par nombre de charges inconnues. L’ancre `anchor` sert de position à `power`. Les compteurs `meters` portent sur des mouvements de réserves. Les tâches occupées `me.busy_seen` ne démontrent aucun blocage. Sans le catalogue EMI, `patterns` montre les CPU et les associations accessibles avec une compatibilité inconnue.
 
@@ -64,4 +64,101 @@ Le résultat structuré est limité à 6 000, 14 500 ou 32 000 octets UTF-8 en J
 
 `patterns` différencie contenu visible dupliqué et solutions distinctes par grille. Le champ `trend` d’un CPU n’est fourni que pour des échantillons comparables. `transport.interruptions` conserve au plus dix exemples. Le nombre total de coupures observées est `interruptions_seen`. `mining` expose la quantité au scan complet, le centre connu le plus proche et les variantes disponibles en stock quand elles sont observées.
 
-`history.periods` sépare proximité et base. Avec quatre échantillons, les moitiés de la fenêtre sont comparées. Les intervalles de plus de 7,5 s restent sans mesure. Les arrêts comptés sont des transitions observées. Les variations nettes de réserves sont en EU par seconde écoulée. L’autonomie `seconds_at_net_draw` suppose une baisse sans remontée avec couverture continue de l’intervalle entre le premier et le dernier point. Voir les [limites](limites-connues.md).
+`history.periods` sépare proximité et base. Avec quatre échantillons, les moitiés de la fenêtre sont comparées. Les intervalles de plus de 7,5 s restent sans mesure. Les arrêts comptés sont des transitions observées. Les variations nettes de réserves sont en EU par seconde écoulée. Le ratio historique `seconds_at_net_draw` suppose une baisse sans remontée avec couverture continue de l’intervalle entre le premier et le dernier point. Voir les [limites](limites-connues.md).
+
+## V3 · Cibles, contraintes et preuves
+
+La négociation stdio annonce `3.1`. Les douze noms et les appels V2 restent admis. Lire `status`, `scope`, `sources`, `source_skew_ms`, `limitations`, `truncated` et les dates avant les chiffres. Une preuve relie les paramètres au contenu, aux diagnostics et aux révisions des sources. Pour paginer, conserver les filtres et le niveau de détail. Après changement de révision, reprendre sans curseur et sans réutiliser l’ancienne preuve.
+
+### Dimensionner une ligne
+
+Exemple pour `production` sur des identifiants fictifs.
+
+```json
+{
+  "item": "test:dust",
+  "target_per_min": 120,
+  "horizon_minutes": 5,
+  "keep_tier": true,
+  "max_additions": 6,
+  "max_eut": 1024,
+  "stock_only": false,
+  "avoid_dimension": "test:moon",
+  "supplies": [
+    {
+      "item": "test:water",
+      "unit": "mB",
+      "per_min": 10000,
+      "priority_per_min": 2000,
+      "buffer": 6000
+    }
+  ],
+  "detail": "detailed"
+}
+```
+
+- Choisir `item`, `position` ou `use_target=true`. Une sortie unique peut être inférée du poste. Préciser `item` si nécessaire. Position et viseur s’excluent. Le poste sélectionné est distingué des totaux de tous les postes au même cycle. Contrôler sa branche avant toute pose.
+- `quantity` est une quantité finie. `target_per_min` est une cadence de 0,001 à 10 millions, en objets ou mB par minute. Ne pas les combiner. `horizon_minutes` de 1 à 1 440 donne le minimum moyen pour une quantité, ou un plafond temporaire pour une cadence. Les contraintes suivantes nécessitent une cadence.
+- Au plus 32 apports externes ou intermédiaires, une seule enveloppe par ID participant au calcul. `unit` vaut `item` ou `mB`. Les débits compris entre 0 et un milliard sont des hypothèses. La priorité s’impute une fois sur le total. La réserve `buffer` de 0 à 10¹² comprend uniquement le volume utilisable. Tout apport externe non borné est supposé suffisant. Les postes producteurs imposent aussi leur propre plafond.
+- `max_additions` de 0 à 256 vaut 64 par défaut. Zéro autorise la reprise conditionnelle de postes inactifs compatibles. `stock_only` borne les ajouts aux blocs finis vus par ID après prise en compte des amorces. Leur réservation, le transport, les composants dérivés et l’installation restent à confirmer. `avoid_dimension` peut écarter la dimension observée. Les autres mondes ne sont jamais sondés. `keep_tier` vaut vrai par défaut. Même à faux, la recherche actuelle ne sait comparer que les cycles observés au même tier. Lire `other_tiers_searched`.
+- `max_eut` de 0 à 10¹² porte sur la ligne. Un cycle trop puissant interdit la production. Le bilan en EU/t moyens borne la cadence. Si la pointe simultanée des postes nécessaires dépasse le plafond, `needs_scheduling` impose de vérifier l’échelonnement et la cible reste indéterminée. La marge de la branche est évaluée séparément.
+- `production_graph` indique les cycles, coproduits garantis, amorces, stock intermédiaire, autres consommateurs, liens et branches non résolues. `buffers` rapporte jusqu’à douze entrées et sorties visibles, y compris au repos. `simulation` compare l’existant, la reprise, l’ajout isolé et les ajouts groupés. Les besoins et gains principaux décrivent le plafond. `operating_point` donne les besoins à la cible si l’arrondi à des machines entières donne davantage. `target_met` concerne le modèle uniquement. Le gain réalisé et la faisabilité physique restent inconnus. Les coûts détaillés volumineux continuent dans les lignes paginées `investment_*`.
+- Si une catégorie est coupée pour tenir dans 6 000, 14 500 ou 32 000 octets, essayer `detailed` ou cibler le poste. Un curseur ne récupère que la suite des observations.
+
+### Bilan autonome et comparaison réelle
+
+Appel de `history` sans position ni `seconds` pour une hypothèse constante.
+
+```json
+{
+  "item": "test:feed",
+  "simulation": {
+    "unit": "item",
+    "usable": 12000,
+    "consumed_per_min": 300,
+    "received_per_min": 100
+  }
+}
+```
+
+Le stock utilisable et la capacité facultative `capacity` sont des entiers de 0 à 10¹². La capacité doit au moins contenir le stock. Mêmes bornes de débits que les apports ci-dessus. Les soldes à 15, 30 et 60 minutes distinguent manque cumulé et débordement.
+
+Sur un emplacement réel, les variations sont nettes. Trois mesures ou plus sur au moins six secondes, sans écart supérieur à 7,5 s et avec des vitesses à ±20 % du solde moyen sont nécessaires à une projection. Une bascule de circuit, un compteur qui recule en marche, des trous ou une sortie bloquée suspendent la comparaison d’activité. `working_sample_delta_points` compare des fractions de relevés actifs, sans mesure de pièces produites.
+
+### Contrôles complémentaires
+
+Pour `power`, exemple de trois départs différés, à des positions fictives. Les autres charges déjà actives restent comptées. Ne pas combiner `starts` avec `simultaneous=true`. Jusqu’à 16 départs de 0 à 72 000 ticks. L’alimentation acceptée et la réserve exploitable sont des hypothèses, à confirmer sur le même trajet.
+
+```json
+{
+  "simulation": {
+    "supply_eut": 14000,
+    "reserve_eu": 352000,
+    "starts": [
+      { "position": [1, 2, 0], "delay_ticks": 0 },
+      { "position": [2, 2, 0], "delay_ticks": 40 },
+      { "position": [5, 2, 0], "delay_ticks": 80 }
+    ]
+  }
+}
+```
+
+`patterns.autocraft` simule une nouvelle commande. Suivre `first_gap.path`, `providers` et `cpu` dans la même grille. `stock_conflict` écarte les comptes incompatibles. Les champs `blocked_job` et `result_returned` restent inconnus sans preuve spécifique. `mining` avec `intent=obtain` privilégie les stocks visibles. Avec `mine`, le journal des filons est prioritaire. `audit` permet de remonter d’une intervention à sa preuve, si elle tient dans la réponse. L’ordre ne suppose aucun objectif réactivé.
+
+## V3.1 · Mesures locales et simulation
+
+Avec `game_status`, vérifier `readiness` et `coverage`. Les capacités dépendent des champs présents. La version recommandée pour le serveur dédié est 16. Voir [les mesures et les délais de collecte](mesures-v3.md).
+
+| Outil     | Exemple                                                             | Résultat et limites                                                                                                                                                                                   |
+| --------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `history` | `{"mode":"shortages","seconds":60}`                                 | Stockages locaux en baisse menacés à 60 min, sans cumul. De 6 à 60 s, filtre `item` possible.                                                                                                         |
+| `history` | `{"mode":"yesterday"}`                                              | Deux fenêtres de 60 s au même emplacement, sans `position` ni `item`. Un appel ordinaire par position sur au moins 60 s renvoie aussi `yesterday` si disponible.                                      |
+| `history` | `{"mode":"validation","item":"gtceu:graphite_dust","seconds":3600}` | Écarts observés après les prévisions. Position et ID facultatifs. `score` par horizon uniquement avec un ID. La durée filtre les dates de vérification.                                               |
+| `history` | `{"mode":"buffers","item":"gtceu:ethylene"}`                        | Deux derniers scans de base, en 600 s par défaut. ID obligatoire, position facultative. Chaque variation situe le poste, l’unité, le côté et les deux dates.                                          |
+| `audit`   | `{"detail":"detailed","iv_target":"gtceu:iv_macerator"}`            | `iv_project` chiffre un projet unique pour un ID `gtceu:iv_*`. Les huit premiers manques sont intégrés. Au-delà, suivre les lignes `iv_project_gap`. Ne pas y additionner le scénario de coque seule. |
+
+Le mode `position` reste la valeur par défaut. Les modes spécialisés excluent `simulation`. La limite habituelle de 1 à 3 600 secondes s’applique à `validation` et `buffers`. Si `forecast_eligible=false`, ne pas annoncer d’autonomie sur la seule foi de `seconds_at_net_draw`. Même quand une tendance est admise, le stock utilisable après réservations reste inconnu.
+
+Dans `audit`, une baisse locale régulière donne au plus une intervention `stock_draw` pour cette cause. Vérifier le détail avec `shortages`. L’absence de risque chiffrable ne garantit aucun stock.
+
+En détail, `production` peut montrer `buffer_changes` pour une quantité et `simulation.fewer_stations` pour une cadence. Cette seconde option réduit le budget d’au moins un ajout, avec son propre panier et sa propre vérification électrique. Si elle est abrégée, réutiliser son `max_additions`. Une branche insuffisante suspend le point de fonctionnement et le gain. `startup_unconfirmed` indique les amorces non couvertes. `production_graph.recycling` expose le support, les pertes et le plafond d’un anneau résolu. Ni le délai réel de transport ni la réception ne sont mesurés.

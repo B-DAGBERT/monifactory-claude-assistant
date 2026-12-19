@@ -4,7 +4,7 @@
 
 Utiliser le [guide de l’assistant](../installation.md) avec Python 3.12, Git, le JDK 17 et Codex connecté au compte du poste. Garder un checkout local de confiance. Le serveur s’exécute depuis ses sources. Un changement de ce dossier peut changer le code exécuté par Codex.
 
-Installer le mod et le script client par le lanceur habituel. La collecte étendue nécessite le JAR `shared.90` et le script client 24 pour le diagnostic des versions chargées. Sur un serveur dédié, le propriétaire du serveur doit déployer `serveur/assistant_ia_serveur.js` version 15 pour les nouvelles preuves. Une collecte plus ancienne conserve une couverture partielle. Pour la V2, relancer le processus MCP dans une nouvelle conversation et vérifier `game_status.compatibility`. Le serveur Python lit les sources de ce dépôt. Si ses dépendances ne changent pas, le même environnement convient. Le lanceur MCP ne le téléverse pas. Les fonctionnalités locales restent utilisables sans cet accès.
+Installer le mod et le script client par le lanceur habituel. La collecte étendue nécessite le JAR `shared.90` et le script client 24 pour le diagnostic des versions chargées. Sur un serveur dédié, le propriétaire du serveur doit déployer `serveur/assistant_ia_serveur.js` version 16 pour les nouvelles preuves de continuité et la notification de refus AE2. Le script 15 reste lisible. Une collecte plus ancienne conserve une couverture partielle. Pour la V3, relancer le processus MCP dans une nouvelle conversation et vérifier `game_status.compatibility`. Le serveur Python lit les sources de ce dépôt. Si ses dépendances ne changent pas, le même environnement convient. Le lanceur MCP ne le téléverse pas. Les fonctionnalités locales restent utilisables sans cet accès.
 
 ## macOS Apple Silicon ou Intel
 
@@ -58,3 +58,16 @@ Dans un nouveau fil Codex Desktop, vérifier la liste du serveur **monifactory**
 - **MCP indisponible** — Discussion conserve sa collecte habituelle, ses protections et son contexte. Les permissions individuelles des autres outils Codex restent en vigueur.
 
 Références officielles [configuration MCP de Codex](https://developers.openai.com/codex/mcp/) et [API locale app-server](https://developers.openai.com/codex/app-server/).
+
+## Migration V3 du lecteur local
+
+Le verrou du SDK est inchangé. Avec un MCP déjà configuré sur ce dossier, un nouveau client suffit après mise à jour des sources. Contrôler la version MCP dans `game_status.compatibility.mcp`, y compris hors partie, la présence de `production.target_per_min` ainsi que de `history.mode` et `audit.iv_target` en 3.1 dans `tools/list` et le résultat de `doctor`. Un ancien processus peut conserver les contrats précédents. Pour un poste neuf, conserver les lanceurs Mac et Windows ci-dessus.
+
+Ne pas installer le script de serveur dédié dans les mods ni dans les scripts client. La V3 du lecteur ne requiert aucun changement de JAR ou de client par rapport à `shared.90` et au script 24. Si le propriétaire autorise ultérieurement la migration du serveur, utiliser la procédure suivante.
+
+1. Vérifier la compatibilité avec Minecraft 1.20.1, Forge 47.4.13, le pack Monifactory 0.13.8, GTCEu 7.5.3, AE2 15.4.10-cosmolite.36 et KubeJS 2001.6.5-build.16. Prévoir une fenêtre de maintenance, sauvegarder hors du dossier des scripts le fichier en place et noter son empreinte. Préserver les données de jeu.
+2. Préparer hors serveur le [script du dépôt](../../serveur/assistant_ia_serveur.js) à la révision validée par le propriétaire. L’archive facultative `Monifactory-serveur-16.zip` contient ce même fichier sous son chemin de destination `kubejs/server_scripts/assistant_ia_serveur.js`. Si elle est utilisée, vérifier son empreinte et son unique entrée avant extraction en dossier temporaire. Dans les deux cas, vérifier le SHA-256 du script avec le tableau de [qualification](qualification-v3.md). Sur Mac, `shasum -a 256` prend le fichier à vérifier en argument. Sous Windows, utiliser `Get-FileHash -Algorithm SHA256`.
+3. Sur autorisation, serveur arrêté, remplacer uniquement ce fichier à la racine du serveur en respectant le chemin. Redémarrer normalement. Vérifier absence d’erreur KubeJS liée au script, numéro chargé, dates, identités des postes, droits AE2, témoin vide de refus, canaux et fonctionnement avec un client ancien. L’absence de grille autorisée empêche de qualifier le parcours ME.
+4. Si nécessaire, arrêter le serveur, restaurer le script sauvegardé, vérifier son empreinte, redémarrer puis contrôler la version réellement chargée. Ne pas conserver une seconde copie active sous `server_scripts`. Deux versions 15 ont existé. Le résultat des canaux et les empreintes permettent de les distinguer.
+
+Cette procédure décrit une opération distincte, non réalisée pendant la qualification locale.

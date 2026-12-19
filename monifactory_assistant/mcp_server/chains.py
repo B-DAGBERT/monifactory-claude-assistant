@@ -24,9 +24,11 @@ from monifactory_assistant.production.recipes import (
 from .patterns import providers_for, survey_of
 from .recipes import (
     RecipeIndex,
+    _input_rows,
     identifier,
     ingredients,
     installed,
+    installed_tools,
     machines,
     number,
     outputs,
@@ -72,6 +74,7 @@ class _GuaranteedTree(CraftTree):
                     or "(100%)" in line
                     or recipe.category.endswith("_recycling")
                     or recipe.category == "gtceu:gas_collector"
+                    or self.index.details.get(recipe.recipe_id, {}).get("details_incomplete")
                     or not recipe.inputs
                     or any(i.spec.endswith(":unknown_ingredient") for i in recipe.inputs)
                 ):
@@ -87,8 +90,18 @@ class _GuaranteedTree(CraftTree):
     def prefer(self, item, ancestors, active_ids):
         """Une branche alimentée prime sur une recette qui exige de nouveaux intermédiaires."""
         available = []
+        growth = []
         for recipe in self.recipes_for(item):
             if self._consumed_members(recipe) & (ancestors | {item}):
+                seed = sum(i.quantity for i in recipe.inputs if i.spec == item and i.consumed)
+                if seed and not self._consumed_members(recipe).intersection(ancestors):
+                    guaranteed = sum(
+                        out["amount"]
+                        for out in outputs(self.lines[recipe.recipe_id])
+                        if out["item"] == item and out["chance"] == 1
+                    )
+                    if guaranteed > seed:
+                        growth.append(recipe)
                 continue
             coverage = []
             for part in recipe.inputs:
@@ -113,38 +126,18 @@ class _GuaranteedTree(CraftTree):
                     recipe,
                 )
             )
-        return min(available, key=lambda x: x[0])[1] if available else self.best(item, ancestors)
+        if available:
+            return min(available, key=lambda x: x[0])[1]
+        # Le planificateur commun sait réinjecter la sortie garantie d’une
+        # boucle à gain strict. Sans amorce disponible il expose un manque.
+        return self.best(item, ancestors) or min(growth, key=lambda r: r.recipe_id, default=None)
 
 
 def _amounts(rows):
     return [{"item": a.resource.id, "amount": a.quantity, "unit": a.resource.unit} for a in rows]
 
 
-def _installed_tools(index, recipe, observed):
-    """Un outil déjà dans son poste n'est ni à fabriquer ni à créditer au stock commun."""
-    required = [
-        (part, index.members(part.spec))
-        for part, consumed in ingredients(index, recipe)
-        if not consumed
-    ]
-    matches = {}
-    if not required:
-        return matches
-    for machine in installed(index, recipe, observed):
-        available = quantities(machine.get("ei"))
-        matched = []
-        for part, members in required:
-            chosen = next((key for key in members if available[key] >= part.quantity), None)
-            if chosen is None:
-                break
-            available[chosen] -= part.quantity
-            matched.append(chosen)
-        else:
-            matches[tuple(machine.get("p", ()))] = matched
-    return matches
-
-
-def _projection(index, tree, target, quantity, observed):
+def _projection(index, tree, target, quantity, observed, *, bundle=None):
     """Aucune écriture ni attestation. Les IDs sans variante forment une hypothèse de calcul."""
 
     def resource(item):
@@ -162,12 +155,16 @@ def _projection(index, tree, target, quantity, observed):
         and identifier(rc.get("id"))
     }
     recipes, selected, choices, skipped = {}, {}, {}, set()
-    queue = deque([(target, frozenset())])
+    roots = sorted(bundle) if bundle else [target]
+    queue = deque((item, frozenset()) for item in roots)
     seen = set()
-    if tree.owned.stock.get(target, 0) >= quantity:
+    if all(
+        tree.owned.stock.get(key, 0) >= amount
+        for key, amount in (bundle or {target: quantity}).items()
+    ):
         queue.clear()
     else:
-        tree.solve(target)
+        tree.solve(*roots)
     while queue and len(seen) < MAX_STEPS:
         item, ancestors = queue.popleft()
         if item in seen or item in NATURAL_RESOURCES:
@@ -184,9 +181,27 @@ def _projection(index, tree, target, quantity, observed):
         rid = candidate.recipe_id
         facts = index.meta(candidate)
         inputs = []
-        already_equipped = _installed_tools(index, candidate, observed)
-        for part, consumed in ingredients(index, candidate):
+        already_equipped = installed_tools(index, candidate, observed)
+        parts = list(ingredients(index, candidate))
+        assigned = {}
+        if any(not identifier(part.spec) for part, _ in parts):
+            rows = list(
+                _input_rows(index, candidate, tree.owned.stock, 1, equipped=bool(already_equipped))
+            )
+            if any(row.get("unit_conflict") for row in rows):
+                skipped.add(item)
+                continue
+            # CraftTree regroupe les occurrences du même tag. Répartir les
+            # variantes couvertes avant de laisser Production débiter le stock.
+            assigned = {row["spec"]: row["covered"] for row in rows if not row["unconfirmed"]}
+        for part, consumed in parts:
             if not consumed and already_equipped:
+                continue
+            if variants := assigned.get(part.spec):
+                inputs.extend(
+                    Ingredient((Amount(resource(key), amount),), not consumed)
+                    for key, amount in variants.items()
+                )
                 continue
             choice = tree.pick_member(part.spec, part.quantity)
             if not identifier(choice):
@@ -221,9 +236,24 @@ def _projection(index, tree, target, quantity, observed):
     supply = tuple(
         Amount(resource(i), n) for i, n in tree.owned.stock.items() if identifier(i) and number(n)
     )
+    if bundle:
+        # Une racine privée réunit les postes dans une seule demande au planificateur.
+        # La variante interne ne peut être fournie par le stock public projeté par ID.
+        goal = Amount(Resource("item", "assistantia:investment", "item", "internal"), 1)
+        rid = "assistantia:investment"
+        while rid in recipes:
+            rid += "_"
+        recipes[rid] = Recipe(
+            rid,
+            "assistantia:investment",
+            tuple(Ingredient((Amount(resource(key), bundle[key]),)) for key in roots),
+            (Output(goal),),
+        )
+    else:
+        goal = Amount(resource(target), quantity)
     conditional = plan(
         Catalog(1, tuple(recipes.values())),
-        Amount(resource(target), quantity),
+        goal,
         StockLedger((StockSource("conditional", supply),)),
         recipe_choices=choices,
         max_steps=MAX_STEPS,
@@ -391,7 +421,7 @@ def query(
     for step in result.steps:
         recipe = selected[step.recipe_id]
         candidates = list(installed(index, recipe, observed))
-        tooling = _installed_tools(index, recipe, observed)
+        tooling = installed_tools(index, recipe, observed)
         facts = index.meta(recipe)
         ticks = recipe.duration
         products = _amounts(step.outputs)

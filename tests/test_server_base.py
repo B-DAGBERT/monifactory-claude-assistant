@@ -79,8 +79,8 @@ class ServerBaseSurveyTests(unittest.TestCase):
         self.assertIn("assistant_ia_base", self.sent["canaux"])
         self.assertNotIn("assistant_ia_reseau", self.sent["canaux"])
         self.assertNotIn("assistant_ia_reseau", source)
-        self.assertRegex(source, r"(?m)^const VERSION_SERVEUR = 15$")
-        self.assertEqual(self.frame["version_serveur"], 15)
+        self.assertRegex(source, r"(?m)^const VERSION_SERVEUR = 16$")
+        self.assertEqual(self.frame["version_serveur"], 16)
         self.assertFalse((ROOT / "tests/js/serveur_reseau.js").exists())
 
     def test_packet_carries_the_survey_number_request_and_pages(self):
@@ -188,6 +188,32 @@ class ServerBaseSurveyTests(unittest.TestCase):
 
     def test_multi_tick_survey_never_crosses_a_reconnection(self):
         self.assertEqual(run("reconnexion")["envois"], [])
+
+    def test_native_continuity_stops_at_replacement_and_on_permission_loss(self):
+        scans = [
+            {tuple(m["p"]): m for m in r["trame"]["machines"]}
+            for r in run("identites")["releves"].values()
+        ]
+        pos = (3, 64, 0)
+        first, same, replaced, hidden, restored = scans
+        self.assertNotIn(pos, hidden)
+        self.assertEqual(first[pos]["active_ticks"], 171)
+        self.assertNotIn("active_ticks", first[3, 64, 4])
+        token = first[pos]["machine_epoch"]
+        self.assertTrue(0 < token < 2**53)
+        self.assertEqual(same[pos]["machine_epoch"], token)
+        self.assertNotEqual(replaced[pos]["machine_epoch"], token)
+        self.assertNotEqual(restored[pos]["machine_epoch"], replaced[pos]["machine_epoch"])
+        self.assertEqual(first[3, 64, 4]["machine_epoch"], restored[3, 64, 4]["machine_epoch"])
+        self.assertNotIn("machine_epoch", self.machines[pos])
+        self.assertNotIn("active_ticks", self.machines[pos])
+
+    def test_optional_machine_identity_budget_keeps_original_survey(self):
+        sent, survey = only_survey("identites-limite")
+        self.assertEqual(sent["console"], [])
+        machines = survey["trame"]["machines"]
+        self.assertEqual(len(machines), len(self.machines))
+        self.assertEqual(sum("machine_epoch" in m for m in machines), 2)
 
     def test_native_reason_keys_survive_translation_and_omit_free_text(self):
         _, survey = only_survey("diagnostics")

@@ -61,11 +61,34 @@ class Recipes(Page):
 
 class Patterns(Page):
     item: Id | None = None
-
-
-class Production(Page):
-    item: Id
     quantity: Count = 1
+
+
+Rate = Annotated[float, Field(ge=0, le=1_000_000_000, allow_inf_nan=False)]
+
+
+class Supply(BaseModel):
+    """Total commun à tous les consommateurs de la ressource, avant priorité."""
+
+    item: Id
+    unit: Literal["item", "mB"]
+    per_min: Rate
+    priority_per_min: Rate = 0
+    buffer: int = Field(default=0, ge=0, le=10**12)
+
+
+class Production(Located):
+    item: Id | None = None
+    quantity: Count = 1
+    target_per_min: float | None = Field(default=None, ge=0.001, le=10_000_000, allow_inf_nan=False)
+    horizon_minutes: int | None = Field(default=None, ge=1, le=1440)
+    supplies: list[Supply] = Field(default_factory=list, max_length=32)
+    max_eut: int | None = Field(default=None, ge=0, le=10**12)
+    max_additions: int = Field(default=64, ge=0, le=256)
+    stock_only: bool = False
+    keep_tier: bool = True
+    avoid_dimension: Id | None = None
+    use_target: bool = False
 
 
 class Transport(Located):
@@ -76,10 +99,27 @@ class Transport(Located):
 
 class Mining(Page):
     item: Term = ""
+    intent: Literal["mine", "obtain"] = "mine"
+
+
+class Balance(BaseModel):
+    unit: Literal["item", "mB"]
+    usable: int = Field(ge=0, le=10**12)
+    received_per_min: Rate
+    consumed_per_min: Rate
+    capacity: int | None = Field(default=None, ge=0, le=10**12)
 
 
 class History(Located):
+    mode: Literal["position", "shortages", "yesterday", "validation", "buffers"] = "position"
     seconds: int = Field(default=60, ge=1, le=3600)
+    item: Id | None = None
+    simulation: Balance | None = None
+
+
+class Audit(Page):
+    iv_target: Id | None = None
+    actions: int = Field(default=3, ge=1, le=10)
 
 
 TOOLS = {
@@ -105,7 +145,7 @@ TOOLS = {
     ),
     "patterns": (
         Patterns,
-        "Contrôler les patterns AE2, providers, machines cibles, doublons, CPU observés et dépendances par ID de sortie.",
+        "Contrôler par grille les patterns, providers, CPU, blocages et dépendances d'une quantité de sortie AE2.",
     ),
     "multiblocks": (
         Structures,
@@ -117,19 +157,19 @@ TOOLS = {
     ),
     "production": (
         Production,
-        "Planifier une quantité par ID EMI, comparer aux derniers cycles installés, débits et goulots théoriques.",
+        "Quantité par ID EMI ou poste. Comparer les ajouts pour target_per_min à 20 TPS, apports et contraintes explicités.",
     ),
     "mining": (
         Mining,
         "Trouver les filons GregTech mémorisés dans la dimension active par matériau anglais, triés par état et distance.",
     ),
     "audit": (
-        Page,
-        "Relevé global, priorités, stocks, arrêts groupés et risques électriques.",
+        Audit,
+        "Optimiser la base. Trois actions prioritaires si justifiées, preuves et contrôles. IV en détail. iv_target facultatif pour une machine gtceu:iv_*.",
     ),
     "history": (
         History,
-        "États, arrêts, énergie et stocks par position, 1 à 3600 s. Intervalles et lacunes.",
+        "Position sur 1 à 3600 s, mode shortages pour pénuries à 15/30/60 min ou yesterday pour comparer à hier, validation pour les écarts mesurés, buffers avec item pour les tampons. Simulation séparée.",
     ),
 }
 
@@ -140,7 +180,53 @@ def parse(name, arguments):
     raw = json.dumps(arguments, allow_nan=False)
     if len(raw) > 24000:
         raise ValueError("Requête trop grande.")
-    return TOOLS[name][0].model_validate_json(raw, strict=True, extra="forbid")
+    q = TOOLS[name][0].model_validate_json(raw, strict=True, extra="forbid")
+    if name == "production":
+        if not (q.item or q.position or q.use_target) or q.position and q.use_target:
+            raise ValueError("Indiquer un produit ou un poste.")
+        if q.target_per_min is not None and "quantity" in arguments:
+            raise ValueError("Quantité et cadence sont des objectifs distincts.")
+        if q.target_per_min is None and (
+            q.supplies
+            or q.stock_only
+            or q.max_eut is not None
+            or q.avoid_dimension
+            or "max_additions" in arguments
+            or "keep_tier" in arguments
+        ):
+            raise ValueError("Les contraintes demandent une cadence cible.")
+        if len({s.item for s in q.supplies}) != len(q.supplies):
+            raise ValueError("Une enveloppe commune par ressource.")
+    if name == "history" and q.mode == "buffers":
+        if not q.item or q.simulation:
+            raise ValueError("ID requis pour comparer les tampons.")
+        if "seconds" not in arguments:
+            q.seconds = 600
+    elif name == "history" and q.mode != "position":
+        if (
+            (q.position and q.mode != "validation")
+            or q.simulation
+            or (q.mode == "yesterday" and (q.item or q.seconds != 60))
+            or (q.mode == "shortages" and not 6 <= q.seconds <= 60)
+        ):
+            raise ValueError("Mode global incompatible avec ce filtre ou cette durée.")
+    if name == "history" and q.simulation:
+        b = q.simulation
+        if q.position or "seconds" in arguments or b.capacity is not None and b.usable > b.capacity:
+            raise ValueError("Bilan incompatible avec la fenêtre ou la capacité.")
+    if (
+        name == "audit"
+        and q.iv_target
+        and (
+            q.detail != "detailed"
+            or not q.iv_target.startswith("gtceu:iv_")
+            or q.iv_target == "gtceu:iv_"
+        )
+    ):
+        raise ValueError("ID GregTech IV et détail requis.")
+    if name == "patterns" and not q.item and "quantity" in arguments:
+        raise ValueError("Indiquer une sortie AE2.")
+    return q
 
 
 def schema(model):

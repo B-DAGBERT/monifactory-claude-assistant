@@ -141,6 +141,8 @@ class Snapshot:
         self.limits = []
         self.conflicts = []
         self.revoked = False
+        self.skew_ms = None
+        self._surveys = None
         self.scope = None
         self.mode = None
         self.key = None
@@ -171,7 +173,7 @@ class Snapshot:
             raise Unavailable("Catalogue modifié pendant le calcul.")
         if self.scope:
             active = self.reader.identity()
-            state, _ = self.reader.read("etat")
+            state, stamp = self.reader.read("etat")
             if (
                 active != (self.scope, self.mode)
                 or not self.scope.accepts(state)
@@ -183,13 +185,30 @@ class Snapshot:
                     "Monde, session, joueur ou dimension modifiés. Relancer la lecture."
                 )
             current = now_ms()
+            if digest(stamp) != self.sources["etat"].revision:
+                # La même connexion ne suffit pas si le viseur, la poche ou le menu a changé.
+                for field in (
+                    "x",
+                    "y",
+                    "z",
+                    "cible",
+                    "ecran",
+                    "inventaire",
+                    "en_main",
+                    "machine_ouverte",
+                    "coffre_ouvert",
+                    "version_script",
+                    "version_mod",
+                ):
+                    if self.state.get(field) != state.get(field):
+                        raise Replaced("État du joueur remplacé pendant le calcul.")
             for name, src in self.sources.items():
                 if name in WINDOW and WINDOW[name] and src.status in ("RECENT", "LIVE"):
                     timestamps = [src.observed_ms, src.coverage.get("received_ms")]
                     if any(t and current - t >= WINDOW[name] for t in timestamps):
                         raise Replaced("Observation périmée pendant le calcul.")
             for path, stamp in self.observed_files.values():
-                if capture_stamp(path) != stamp:
+                if capture_stamp(scope_file(path.parent, path.name)) != stamp:
                     raise Replaced("Observation remplacée pendant le calcul. Relancer la lecture.")
 
     def catalog(self):
@@ -211,7 +230,7 @@ class Snapshot:
                 t,
                 self.now - t if t and t <= self.now else None,
                 digest(index.stamps),
-                {"parts": len(index.catalog.parts), "failed": index.failed, "scope": "EMI local"},
+                {**index.coverage(), "scope": "EMI local"},
             )
             self._catalog = index
         return self._catalog
@@ -223,6 +242,15 @@ class Snapshot:
         if not self.scope or name in HISTORIES and self.mode != "isolated":
             return {}
         try:
+            if name in ("monde", "base", "patterns_me"):
+                # Même absente ou périmée, une sonde peut publier un refus avant le rendu.
+                try:
+                    path = scope_file(self.reader.directory, name + ".json")
+                    self.observed_files[name] = (path, capture_stamp(path))
+                except (OSError, ValueError):
+                    if name != "patterns_me":
+                        self.revoked = True
+                    raise
             data, stamp = self.reader.read(name, self.scope)
             self.now = now_ms()
             history = name in HISTORIES
@@ -331,7 +359,7 @@ class Snapshot:
                 and personal_inventory(self.state, data, self.now) is self.state
             ):
                 raise Unavailable("Inventaire non synchronisé ou autre joueur.")
-            if name != "etat" and not history:
+            if name != "etat":
                 self.observed_files[name] = self.reader.cache[name][0]
             self.frames[name] = data
         except (
@@ -353,6 +381,8 @@ class Snapshot:
 
     def surveys(self):
         # Un refus du serveur de proximité révoque aussi les anciennes vues de la base.
+        if self._surveys is not None:
+            return self._surveys
         world = self.get("monde")
         if not self.scope:
             return {}, {}
@@ -360,7 +390,31 @@ class Snapshot:
         if self.revoked:
             self.limits.append("Accès révoqué ou incertain. Vues de base et ME suspendues.")
             return {}, {}
-        return world, base
+        if base and world:
+            local = {
+                tuple(p): b
+                for b in world["blocs"]
+                if isinstance(b, dict) and (p := position(b.get("p"))) and identifier(b.get("b"))
+            }
+            for m in base["machines"]:
+                other = local.get(tuple(m["p"]))
+                if other and (
+                    other["b"] != m["b"]
+                    or (
+                        isinstance(other.get("m"), dict)
+                        and other["m"].get("machine_epoch")
+                        and m.get("machine_epoch")
+                        and other["m"]["machine_epoch"] != m["machine_epoch"]
+                    )
+                ):
+                    self.conflicts.append(
+                        "Bloc remplacé entre monde et base. Graphe de base écarté."
+                    )
+                    self.sources["base"].status = "CONFLICT"
+                    base = {}
+                    break
+        self._surveys = world, base
+        return self._surveys
 
     def me(self):
         self.surveys()
@@ -411,11 +465,13 @@ class Snapshot:
 
     def time_check(self):
         dates = [
-            s.observed_ms
+            s.coverage.get("received_ms", s.observed_ms)
             for s in self.sources.values()
             if s.observed_ms and s.status in ("LIVE", "RECENT")
         ]
-        if len(dates) > 1 and max(dates) - min(dates) > 15000:
+        if len(dates) > 1:
+            self.skew_ms = max(dates) - min(dates)
+        if self.skew_ms and self.skew_ms > 15000:
             self.limits.append("Relevés décalés de plus de 15 s. Aucun bilan simultané attesté.")
 
 

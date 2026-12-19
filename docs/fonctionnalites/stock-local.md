@@ -45,6 +45,10 @@ Dans une copie du pack, déplacer la même pile entre poches, sac et tampon. Com
 
 ## Diagnostic MCP
 
+Le calcul MCP V3 publie des bornes d’unicité lorsque les vues peuvent se recouvrir. Une réservation inconnue reste inconnue. Rejouer `test_mcp_v3_materials` et le scénario du tampon pour un changement du calcul partagé. Voir [les simulations](../mcp/recettes.md).
+
+Les quantités `backpack_included` et `outside_backpack` viennent de la même trame. Consulter les bornes par unité avant toute estimation de manque. Voir [les tests de mobilisation](../../tests/test_mcp_v3_mobilisable.py).
+
 L’outil `stock` partage les [observations de Production](../../monifactory_assistant/production/knowledge.py). Chercher par exemple `{"item":"#gtceu:circuits/hv"}` pour les variantes EMI ou `{"item":"gtceu:ram_chip","quantity":8}` pour confronter un besoin au stock. Une position de l’une ou l’autre moitié d’un Double Chest retrouve la même ligne avec les deux `positions` quand le regroupement est attesté ou déduit. Une recherche par tag conserve les variantes distinctes.
 
 Pour un ID exact, sans filtre de source ni de position, lire les champs suivants.

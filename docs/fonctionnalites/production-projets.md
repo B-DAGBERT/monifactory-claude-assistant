@@ -33,6 +33,10 @@ Dans une copie du pack, calculer depuis un coffre ouvert, déplacer un objet pui
 
 ## Diagnostic MCP
 
+Le [dimensionnement V3](../mcp/outils.md) calcule des cycles entiers et un seul panier de postes via `production.planner.plan`. Les ressources affectées ne sont jamais réservées en jeu. Les calculs restent extérieurs aux projets en pause, sans reprise ni modification d’objectif.
+
+En 3.1, comparer les achats limités, les amorces des boucles simples et les paniers IV indépendamment. Les [tests de recyclage](../../tests/test_mcp_v3_recycling.py) vérifient les limites du calcul.
+
 L’outil `production` emploie le planificateur et CraftTree pour une simulation sans réservation. [Calcul et limites](../mcp/recettes.md) · [Chaînes](../../monifactory_assistant/mcp_server/chains.py) · `tests.test_mcp_recipes`.
 
 La [comparaison des cadences](../../monifactory_assistant/mcp_server/throughput.py) regroupe les postes actifs et les intrants communs. La simulation de capacité ne crée aucune réservation. Rejouer `tests.test_mcp_v2.InstalledLines` et `tests.test_mcp_stock_v2`.

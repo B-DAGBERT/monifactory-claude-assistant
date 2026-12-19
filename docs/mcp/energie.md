@@ -102,6 +102,42 @@ Avec trois trajets de 1, 2 et 3 câbles à 3 EU perdus par ampère et par bloc, 
 besoin à la sortie de la Diode atteint environ 5 776,933 EU/t. Le débit réellement
 livré dépend du jeu et des tampons en amont.
 
+## V3 · Marge commune pour une extension
+
+Quand `production` simule une cadence, le [calcul de marge](../../monifactory_assistant/mcp_server/power.py)
+utilise la même trame que le plan. Il alimente d'abord les charges chiffrées,
+puis teste tous les ajouts ensemble sur le flot résiduel. Un nouveau poste
+suppose un raccordement aux mêmes arrivées que son modèle. Un poste IDLE
+remis en service conserve ses propres limites d'entrée, hatches compris.
+Chaque poste consomme sa part de la capacité commune une seule fois.
+La simulation accepte jusqu'à 64 positions regroupées sur 16 réseaux.
+
+Dans le scénario A à 4 A, les trois machines demandent 5 760 EU/t sur
+8 192 EU/t. Un ajout de 1 920 EU/t tient dans la marge de 2 432 EU/t.
+Deux ajouts sur cette même Diode exigent 3 840 EU/t et dépassent la marge
+de 1 408 EU/t. Le second ajout impose donc une nouvelle étude de la branche.
+
+Lire `simulation.power` dans le résultat de `production`.
+
+- `conditional` indique un flot nominal possible sous les hypothèses de
+  raccordement et d'alimentation. Contrôler les faces déduites, la place,
+  le transport et la puissance durable avant tout investissement.
+- `limited` signale une insuffisance sur le modèle. Lire `limiting_segments`,
+  `requested_eut`, `routable_eut` et `shortfall_eut`. Si une partie de la
+  distribution reste inconnue, `shortfall_lower_eut` peut déjà exclure la
+  proposition sur un tronçon chiffrable, même en négligeant les pertes.
+- `unknown` demande une mesure complémentaire. Suivre `issues`, la position
+  ou l'ancre de réseau. Une liaison manquante, des pertes, une charge non
+  chiffrée, une Diode sans réglage ou une tension contradictoire peuvent
+  empêcher d'établir la marge. Un excès moyen observé garde son alerte
+  locale dans `power`.
+
+Les moyennes de courant et les mouvements de réserve gardent leur fenêtre
+de mesure de 20 ticks. `generation.active_recipe_eut` décrit des recettes
+en cours. La puissance acceptée par le réseau reste inconnue
+(`generation.accepted_eut`). Un débit ou un partage entre branches parallèles
+exige une observation de livraison.
+
 ## Diagnostics V2 des branches électriques
 
 Commencer par `audit`, puis appeler `power` avec la position `device` d'une
@@ -227,6 +263,79 @@ deux puis huit remplacements dans cet ordre, les demandes théoriques valent
 48 000 EU/t de production, la réserve de 832 000 EU masque le déficit de
 8 320 EU/t pendant 100 ticks au mieux.
 
+### V3 · Deux Electric Blast Furnaces et un Vacuum Freezer
+
+L'option `simulation.starts` de `power` isole de 1 à 16 consommateurs d'un
+même réseau. Chaque `position` est celle du poste ou de son Controller.
+`delay_ticks` est un entier de 0 à 72 000, par défaut 0. Une position
+n'apparaît qu'une fois. Ne pas combiner cette liste avec
+`simultaneous=true`, qui sélectionne toutes les dernières recettes.
+Les autres machines déjà en marche gardent leur demande. Un poste en marche
+ne peut être retardé. Les remplacements de `demand` restent possibles,
+avec un coût positif pour chaque départ ciblé.
+
+Exemple sur trois des huit machines du montage D, aux positions fictives
+des [tests V3](../../tests/test_mcp_v3_networks_power.py).
+
+```json
+{
+  "position": [1, 2, 0],
+  "simulation": {
+    "starts": [
+      { "position": [1, 2, 0] },
+      { "position": [2, 2, 0], "delay_ticks": 40 },
+      { "position": [5, 2, 0], "delay_ticks": 80 }
+    ],
+    "supply_eut": 14000,
+    "reserve_eu": 352000
+  }
+}
+```
+
+Le calcul suppose une alimentation de 14 000 EU/t et une réserve amont
+de 352 000 EU **déjà mobilisable sur cette voie**. Chaque cycle continue à
+plein régime. Le modèle ne crédite aucune recharge pendant un excédent initial.
+
+| Début en ticks | Demande en EU/t | Déficit d'apport en EU/t | Réserve restante en EU au début |
+| -------------: | --------------: | -----------------------: | ------------------------------: |
+|              0 |           7 680 |                        0 |                         352 000 |
+|             40 |          15 360 |                    1 360 |                         352 000 |
+|             80 |          21 760 |                    7 760 |                         297 600 |
+
+`start_comparison` compare l'état `current`, le départ `simultaneous`
+des trois postes et les `phases` décalées. En simultané, la réserve couvre
+352 000 / 7 760, soit environ 45,36 ticks. En décalé, les 40 ticks à
+1 360 EU/t laissent 297 600 EU. Le temps total atteint environ
+80 + 297 600 / 7 760 = 118,35 ticks, soit **118 ticks entiers** et environ
+5,92 secondes à 20 TPS. Le décalage reporte la pénurie. Il reste à couvrir
+7 760 EU/t en continu. Vérifier également `empty_buffers_peak_eut` sur la
+ligne de réseau. Ce pic suppose tous les tampons vides et acceptants.
+
+Si `details_limited` est vrai, les calculs incluent tous les départs.
+Le mode `summary` affiche au plus trois phases, dont la dernière, et trois
+contrôleurs en donnant priorité aux blocages. Le mode `normal` affiche
+toutes les phases et jusqu'à huit contrôleurs. Choisir `detailed` pour
+voir les contrôles de tous les postes ciblés.
+
+`all_starts_covered` concerne au moins un tick entier de fonctionnement de
+l'ensemble dans cette hypothèse. Si `reserve_limits` contient
+`distribution`, la réserve amont ne peut compenser une limite de ligne.
+Une lacune sur le trajet ou les charges peut aussi suspendre le calcul.
+Dans le cas A à 1 A, même avec 84 800 EU en amont et un apport supposé de
+1 200 EU/t, la Diode ne livre au mieux que 2 048 des 5 760 EU/t requis.
+La V3 écarte les 100 ticks de réserve calculés auparavant pour la seule
+part acheminable. Les tampons des appareils conservent leur borne
+optimiste distincte.
+
+Dans `multiblocks`, `last_recipe_check` confronte la dernière recette
+aux hatches, à la formation, à la maintenance, aux bobines et à la
+Cleanroom quand le receveur est identifié. Le même contrôle accompagne les
+départs ciblés dans `controller_checks`. Une incompatibilité observée donne
+`admissible=false`. Sinon la valeur reste inconnue. Vérifier les éléments de
+`unknown`, notamment le tier de la recette avant overclock, les intrants
+et l'énergie livrée. Une charge hypothétique ne valide ni une recette, ni
+la disponibilité en jeu.
+
 ## Cleanroom
 
 `multiblocks` rapporte la formation native, les pièces effectivement observées,
@@ -278,7 +387,7 @@ normales. Le nombre de défauts de maintenance réduit le gain.
 ## Reproduire les contrôles
 
 ```sh
-python -m unittest -v tests.test_mcp_power tests.test_mcp_electricity
+python -m unittest -v tests.test_mcp_power tests.test_mcp_electricity tests.test_mcp_v3_networks_power
 ```
 
 Les règles des [multiblocs](../../monifactory_assistant/mcp_server/multiblocks.py)
@@ -290,3 +399,16 @@ ont été comparées avec le bytecode du JAR local GTCEu 7.5.3 pour Minecraft 1.
 `EnergyNetHandler`. Les tests synthétiques contrôlent le calcul Python. La lecture
 des masques en jeu et le débit effectivement transféré demandent une qualification
 séparée dans une copie.
+
+### V3.1 · Un cycle de chaque poste
+
+`start_comparison.first_cycle` simule une exécution de chaque recette sélectionnée, sans relance ni crédit de recharge, les autres charges restant continues. Le calcul change de charge à chaque début et fin. Il vérifie de nouveau le réseau quand la distribution simultanée est insuffisante. Une durée inconnue, une recette modifiée par hypothèse, un cycle déjà en cours ou une limite de calcul donne `issues`. Un déficit local reste bloquant même avec une réserve amont.
+
+Pour le [montage D](../../tests/test_mcp_v3_continuity.py), deux postes à 7 680 EU/t et un à 6 400 EU/t travaillent chacun 64 ticks. Supposer un apport constant de 14 000 EU/t et une réserve accessible de 352 000 EU.
+
+| Départs en ticks | Fin |      Pointe | Réserve nécessaire |     Manque |
+| ---------------- | --: | ----------: | -----------------: | ---------: |
+| 0, 0, 0          |  64 | 21 760 EU/t |         496 640 EU | 144 640 EU |
+| 0, 40, 80        | 144 | 15 360 EU/t |          34 560 EU |       0 EU |
+
+Avec les départs décalés, les deux recouvrements de 24 ticks consomment 24 × (1 360 + 80) EU de réserve. Si les cycles se répètent sans arrêt, les trois postes finissent par tirer 21 760 EU/t ensemble. Après 40 ticks à 1 360 EU/t de déficit, le solde de 297 600 EU couvre 38 ticks entiers à 7 760 EU/t. Le régime continu atteint donc 118 ticks depuis le premier départ. Vérifier la puissance réellement admise, les pointes de recharge, les hatches et chaque tronçon avant toute décision. `production` suspend `operating_point` en cas de branche insuffisante.

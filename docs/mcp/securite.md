@@ -16,7 +16,7 @@ Le compte système, le checkout, l’interpréteur, l’instance configurée et 
 
 Le serveur peut écrire l’historique technique et son verrou dans `.runtime/mcp/samples-…`, après le premier appel connecté. Les trames SQLite conservent une clé de portée pseudonymisée, une date et des mesures de machines dont l’identifiant, la position, les états, l’énergie, la progression et un extrait des entrées et sorties. Les requêtes SQL sont internes et paramétrées. L’historique exige une machine encore visible. Les trous entre deux observations restent des trous.
 
-La rétention logique est d’une heure et au plus 24 Mio de contenu de trames, hors pages SQLite, index et journal. La purge intervient à l’ouverture du collecteur et aux insertions. Des données peuvent rester physiquement sur disque quand le serveur est arrêté. Les positions et les quantités restent privées même sans nom de joueur. Les empreintes de monde ne sont pas un chiffrement.
+Pour les trames et les erreurs de prévision, la rétention logique est d’une heure et au plus 24 Mio de contenu de trames, hors pages SQLite, index et journal. La purge intervient à l’ouverture du collecteur et aux insertions. Des données peuvent rester physiquement sur disque quand le serveur est arrêté. Les positions et les quantités restent privées même sans nom de joueur. Les empreintes de monde ne sont pas un chiffrement.
 
 ## Installation et retrait
 
@@ -29,3 +29,17 @@ En cas d’anomalie, désactiver le serveur dans Codex ou utiliser `uninstall`, 
 Une preuve expire aussi pendant un appel. Le serveur recontrôle la session et les versions des sources à la sortie. Un remplacement permet un seul nouvel essai dans la même portée. Un masque physique retire les observations correspondantes. Un refus AE2 ne retire pas les droits indépendants sur un coffre physique. Les mesures historiques restent soumises à la visibilité actuelle et à la continuité d’identité.
 
 L’historique ajoute des quantités par ID de stockage visible et une projection fermée des CPU autorisés. Les échantillons ne contiennent ni texte libre des erreurs, ni NBT, ni inventaire intégral du réseau ME. Les positions et volumes restent des données locales privées. Les fichiers de comparaison et sauvegardes ne sont jamais des fixtures à publier. Rejouer `tests.test_mcp_v2` et `tests.test_mcp_server`.
+
+## V3 · Changement d’autorisation en cours de lecture
+
+Les révisions des fichiers de droits sont surveillées dès la tentative de lecture. L’apparition d’un refus pendant un calcul invalide aussi une vue qui avait commencé avec un fichier absent. Les contrôles sont répétés sur les pages suivantes. Un accès AE2 perdu suspend les quantités ME et la comparaison de tâche. La proximité FTB et le droit d’un nœud ME sont deux autorisations distinctes.
+
+Un script 16 qui constate le retrait pendant son scan envoie un témoin vide pour remplacer la vue cliente dans la même session. Aucun contenu de grille ni tag n’est transmis dans ce refus. Une clé de pattern à variante non représentable entraîne l’omission de ce pattern et des indicateurs de troncature. Le cache ne peut pas apprendre une révocation qui n’a pas encore été signalée par le jeu, notamment avec un ancien serveur ou sans nouveau scan.
+
+Les réponses contiennent des positions, ressources et repères temporels privés, même quand les identifiants de portée sont opaques. Conserver les captures nécessaires localement pour la durée de la qualification, puis éliminer les doublons créés pour l’essai. Ne pas partager les rapports personnels, trames, configurations ou sauvegardes. Une projection de stock, un historique ou un calcul de charge ne confère aucun droit d’action.
+
+## V3.1 · Portée des comparaisons
+
+Le collecteur conserve en mémoire au plus 64 prévisions de baisse nouvelles par minute, chacune avec trois échéances. Une interruption du collecteur, un changement de session, une perte de visibilité ou un trou de plus de 7,5 s interrompt les validations concernées. Les comparaisons terminées ne sont relues que pour les ID encore visibles du même stockage dans cette session. Une clé disparue n’est jamais assimilée à un stock nul.
+
+La table SQLite `activity` contient uniquement des empreintes de portée, de connexion, de poste et de configuration, des horodatages, des nombres d’observations et un indicateur de sortie en attente. Elle exclut les coordonnées en clair, les contenus des coffres, les recettes en clair et les tâches ME. Ces empreintes sont pseudonymes. La rétention est bornée à 36 h et 2 Mio de charges utiles pour toute l’installation concernée. La purge intervient à l’ouverture et à l’écriture des résumés. La lecture exige la même installation, le même monde, la même dimension, le même joueur et une autorisation courante sur le poste. Une révocation physique constatée par le collecteur efface les résumés de cette portée. Les journaux techniques et fichiers d’une installation arrêtée peuvent subsister sur disque.

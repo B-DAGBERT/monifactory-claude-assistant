@@ -414,6 +414,13 @@ const classes = {
   'dev.ftb.mods.ftblibrary.math.ChunkDimPos': ChunkDimPos
 }
 const Java = { loadClass: name => classes[name] || (() => { throw new Error('classe inconnue ' + name) })() }
+if (scenario.startsWith('identites')) {
+  Object.assign(classes, require('./identites_serveur'))
+  const origine = four.getRecipeLogic
+  four.getRecipeLogic = () => ({ ...origine(), getTotalContinuousRunningTime: () => 171 })
+  const or = turbine.getRecipeLogic
+  turbine.getRecipeLogic = () => ({ ...or(), getTotalContinuousRunningTime: () => 2 ** 53 })
+}
 
 // Les plafonds réduits d'un scénario remplacent les constantes du script.
 let source = fs.readFileSync(process.argv[2], 'utf8')
@@ -422,7 +429,9 @@ function plafond(nom, valeur) {
   if (!motif.test(source)) throw new Error('constante introuvable : ' + nom)
   source = source.replace(motif, 'const ' + nom + ' = ' + valeur)
 }
-if (scenario === 'pages') {
+if (scenario === 'identites-limite') {
+  plafond('SUIVI_MACHINES_MAX', 2)
+} else if (scenario === 'pages') {
   plafond('TAILLE_PARTIE', 400)
   plafond('BASE_PARTIES_PAGE', 3)
 } else if (scenario === 'degrade') {
@@ -473,7 +482,14 @@ function tourner(max, arret) {
     ticks.forEach(f => f({ server: { players: collection([connecte]) } }))
   }
 }
-if (scenario === 'autre-dimension') {
+if (scenario === 'identites') {
+  for (let n = 1; n <= 5; n++) {
+    if (n === 3) monde.get('3,64,0').entity = machine({...four})
+    level.mayInteract = (_, pos) => !(n === 4 && pos.x === 3 && pos.z === 0)
+    demander(n, OW)
+    tourner(3000, () => termines() >= n)
+  }
+} else if (scenario === 'autre-dimension') {
   // Une demande d'une autre dimension est ignorée, sans remplacer la demande valable en attente.
   demander(7, 'minecraft:the_nether')
   tourner(300, () => false)

@@ -38,6 +38,73 @@ def categories(values):
     return dict(counts)
 
 
+def readiness(world=None, base=None, me=None, conflict=False):
+    """Séparer version déclarée, producteurs présents et champs effectivement vus."""
+    from .patterns import _cpu_status
+
+    version = number((world or {}).get("v"))
+    result = {
+        "server_16": "conflict"
+        if conflict
+        else "unknown"
+        if not version
+        else "older"
+        if version < 16
+        else "reported"
+        if version == 16
+        else "different",
+        "base_server": number((base or {}).get("version_serveur")),
+        "patterns_server": number((me or {}).get("version_serveur")),
+        "identified_jobs_seen": None,
+        "providers_reported": None,
+        "cpu_coverage_complete": None,
+        "active_tick_counters": None,
+        "next_checks": [],
+    }
+    checks = result["next_checks"]
+    if not world:
+        checks.append("nearby_survey")
+    if not base:
+        checks.append("base_survey")
+    if not me:
+        checks.append("authorized_me_survey")
+    if conflict:
+        checks.append("matching_versions")
+        return result
+    if version and version < 16:
+        checks.append("server_16_for_identity")
+    if base:
+        result["active_tick_counters"] = sum(
+            number(m.get("active_ticks")) is not None for m in base["machines"]
+        )
+        if any(not number(m.get("machine_epoch")) for m in base["machines"]):
+            checks.append("machine_identity")
+    if me:
+        cpus, _ = _cpu_status(me, None, {})
+        complete = not (
+            cpus["cpus_partial"] or cpus["cpus_truncated"] or me.get("tronque") or me.get("erreurs")
+        )
+        result["cpu_coverage_complete"] = complete
+        if isinstance(me.get("providers"), list):
+            result["providers_reported"] = len(me["providers"])
+        if complete:
+            result["identified_jobs_seen"] = sum(
+                bool(
+                    cpu.get("active")
+                    and cpu.get("busy")
+                    and cpu.get("grid_epoch")
+                    and cpu.get("cpu_epoch")
+                    and cpu.get("job", {}).get("job_epoch")
+                )
+                for cpu in cpus["crafting_cpus"]
+            )
+        if not result["identified_jobs_seen"]:
+            checks.append("active_job_identity")
+        else:
+            checks.append("second_sample_same_job")
+    return result
+
+
 def producers(s):
     world, base = s.surveys()
     me = s.me()
@@ -56,7 +123,11 @@ def producers(s):
         and re.fullmatch(r"[a-zA-Z0-9._+-]{1,60}", pack[k])
     }
     versions = dict(client=client, server=server, mod=mod)
-    mismatch = [k for k, v in versions.items() if v is not None and v != EXPECTED[k]]
+    mismatch = [
+        k
+        for k, v in versions.items()
+        if v is not None and v != EXPECTED[k] and not (k == "server" and v == 16)
+    ]
     status = "unknown" if None in versions.values() else "matched"
     if mismatch:
         status = (
@@ -80,20 +151,26 @@ def producers(s):
                 "failed": number(manifest.get("ratees")),
                 "parts": number(manifest.get("parties")),
                 "indexed": bool(s.reader.index and s.reader.index.valid()),
+                "complete": None,
+                "generation_verified": None,
             }
+            if catalog["indexed"]:
+                catalog.update(s.catalog().coverage())
+            s.observed_files["recettes_info"] = s.reader.cache["recettes_info"][0]
             s.sources["recettes_info"] = Source(
                 "recettes_info.json",
                 "HISTORICAL",
                 t,
                 max(0, s.now - t),
                 digest(stamp),
-                {"manifest_only": True},
+                {"manifest_only": not catalog["indexed"]},
             )
     except (OSError, ValueError, TypeError, RecursionError):
         pass
     ms = base.get("machines", [])
     return {
         "connected": True,
+        "readiness": readiness(world, base, me, status == "conflict"),
         "compatibility": {
             **versions,
             "mcp": __version__,
@@ -101,11 +178,29 @@ def producers(s):
             "expected": EXPECTED,
             "status": status,
             "different": mismatch,
+            "supported_server": [15, 16],
+            "recommended_server": 16,
         },
         "collection_errors": errors,
         "catalog": catalog,
         "coverage": {
             "machines": len(ms) if base else None,
+            "dated_stations": sum(bool(number(m.get("sample_ms"))) for m in ms) if base else None,
+            "station_identities": sum(bool(number(m.get("machine_epoch"))) for m in ms)
+            if base
+            else None,
+            "grid_identities": sum(bool(number(g.get("grid_epoch"))) for g in me.get("reseaux", []))
+            if me
+            else None,
+            "working_with_recipe": sum(
+                m.get("s") == "WORKING"
+                and isinstance(m.get("rc"), dict)
+                and not m["rc"].get("partial")
+                for m in ms
+            )
+            if base
+            else None,
+            "delivery_counters": None,
             "diodes_with_setting": sum(
                 number(m.get("amps")) is not None for m in ms if "diode" in m["b"]
             )

@@ -53,6 +53,10 @@ Dans une copie du pack, vérifier deux machines du même type et une d’un autr
 
 ## Diagnostic MCP
 
+En V3, `audit.actions` borne les interventions de 1 à 10. Les positions et révisions suivent la sonde d’origine. Une sortie isolée et son risque de reconnexion partagent la même action. Les trames incompatibles suspendent le graphe global. Voir [le diagnostic](../mcp/diagnostic.md).
+
+Le [guide de relevé](../mcp/mesures-v3.md) précise les délais et la portée. Comparer deux scans de cuves avec `history` en mode `buffers`, ou deux fenêtres d’activité avec `yesterday`.
+
 Les outils `audit`, `machines`, `transport` et `history` utilisent les [trames attribuées](../mcp/collecte.md). [Inspection](../../monifactory_assistant/mcp_server/inspection.py) sépare motifs d’attente, limites de couverture et mesures historiques. Voir `tests.test_mcp_server`.
 
 En V2, contrôler `coverage_scope`, `waiting_outputs` et les diagnostics topologiques. Les périodes non observées restent explicites dans [les tendances](../../monifactory_assistant/mcp_server/trends.py). Rejouer `tests.test_mcp_v2` et `tests.test_mcp_electricity`.

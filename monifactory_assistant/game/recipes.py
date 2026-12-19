@@ -117,7 +117,7 @@ class RecipeIndex:
             raise ValueError("Le manifeste des recettes a changé pendant la lecture")
         self.publish_provider_catalog(recipes_dir, lines, machine_lines)
 
-    def catalog_lines(self, manifest_path):
+    def catalog_lines(self, manifest_path, *, visit_part=None):
         """Les recettes des seules parties annoncées par le manifeste."""
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if not isinstance(manifest, dict):
@@ -144,6 +144,8 @@ class RecipeIndex:
             lines = data.get("recettes")
             if not isinstance(lines, list) or any(not isinstance(line, str) for line in lines):
                 raise ValueError("Partie du catalogue recettes invalide")
+            if visit_part is not None:
+                visit_part(data)
             count += len(lines)
             yield from lines
         if count != total:

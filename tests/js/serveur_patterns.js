@@ -5,6 +5,7 @@
 // Usage : node serveur_patterns.js <script serveur> <fichier de sortie JSON> [normal|vide|autre-dimension]
 const fs = require("fs"), vm = require("vm")
 const scenario = process.argv[4] || 'normal'
+const demande = scenario === 'identites-demande' || scenario === 'identites-demande-retrait'
 // Une ArrayList Java : copie d'une collection, lue par indice ou par itérateur.
 class ArrayList {
   constructor(x) { this.items = Array.from(x.items || x) }
@@ -53,9 +54,10 @@ function pattern(definition, recette, entrees, sorties) {
 const maceration = () => pattern('ae2:processing_pattern', null,
   [entree(['minecraft:iron_ore', 'minecraft:deepslate_iron_ore'], 1, 1)],
   [pile('gtceu:crushed_iron_ore', 2)])
+const planches = ['minecraft:oak_planks', 'minecraft:spruce_planks', 'minecraft:birch_planks', 'minecraft:jungle_planks',
+  'minecraft:acacia_planks', 'minecraft:dark_oak_planks', 'minecraft:mangrove_planks', 'minecraft:cherry_planks']
 const baton = pattern('ae2:crafting_pattern', 'minecraft:stick',
-  [entree(['minecraft:oak_planks', 'minecraft:spruce_planks', 'minecraft:birch_planks', 'minecraft:jungle_planks',
-    'minecraft:acacia_planks', 'minecraft:dark_oak_planks', 'minecraft:mangrove_planks', 'minecraft:cherry_planks'], 1, 2)],
+  [entree(scenario === 'variantes' ? planches : planches.slice(0, 6), 1, 2)],
   [pile('minecraft:stick', 4)])
 const acide = pattern('ae2:processing_pattern', null,
   [entree(['gtceu:sulfur_dust'], 1, 1), entree(['minecraft:water'], 1000, 1, true)],
@@ -80,6 +82,27 @@ function provider(x, patterns, icone, nom, priorite) {
   }
 }
 const visible = provider(3, [maceration(), baton], 'gtceu:lv_macerator', 'LV Macerator', 5)
+if (scenario === 'incomplets') {
+  const normal = entree(['test:entree'], 1, 1)
+  const resultat = pile('test:sortie', 1)
+  const rejet = (i,o) => pattern('ae2:processing_pattern', null, i, o)
+  cle('test:tag').hasTag = () => true
+  cle('test:tag').getTag = () => { throw Error('Ne jamais lire le contenu privé de la clé') }
+  delete cle('test:sans_api').hasTag
+  const incomplets = [
+    rejet([entree(['test:entree', 'test:tag'],1,1)],[resultat]),
+    rejet([normal],[pile('test:tag',1)]),
+    rejet([normal],[pile('test:sans_api',1)]),
+    rejet([entree(['test:fluide'], 1000, 1, true), null],[resultat]),
+    rejet([normal],[resultat, null]),
+    rejet(Array(33).fill(normal),[resultat]),
+    rejet([normal],Array(9).fill(resultat)),
+    rejet([{ getPossibleInputs: () => [pile('test:entree',1),pile('test:autre',2)], getMultiplier: () => 1 }], [resultat]),
+    rejet([entree(['test:entree'], 1, 0)],[resultat]),
+    rejet([normal],[pile('test:sortie',2 ** 53)])
+  ]
+  visible.getLogic = () => ({ getAvailablePatterns: () => collection([maceration(), ...incomplets, baton]) })
+}
 const protege = provider(5, [maceration()], 'gtceu:lv_macerator', 'LV Macerator', 0)
 const buffer = {
   getAvailablePatterns: () => collection([maceration(), acide]),
@@ -115,8 +138,37 @@ function grille(taille, classes) {
 }
 const cable = { name: 'CableBusBlockEntity' }, machineGt = { name: 'MEPatternBufferPartMachine' }
 const blocProvider = { name: 'PatternProviderBlockEntity' }, part = { name: 'PatternProviderPart' }
-const principal = grille(30, new Map([[cable, [{}]], [blocProvider, [visible, protege]], [machineGt, [buffer]], [part, []]]))
+const principal = grille(30, new Map([[cable, [{}]], [blocProvider, demande ? [visible] : [visible, protege]], [machineGt, [buffer]], [part, []]]))
 const petit = grille(3, new Map([[cable, [{}]]]))
+if (demande) {
+  // Deux grilles entièrement lisibles. Seule la seconde contient les 1k.
+  const c16 = pattern('ae2:processing_pattern', null, [
+    entree(['ae2:cell_component_4k'], 2, 1),
+    entree(['minecraft:glass'], 2, 1),
+    entree(['ae2:engineering_processor'], 1, 1),
+    entree(['gtceu:micro_processor_assembly'], 1, 1),
+    entree(['gtceu:polyethylene'], 144, 1, true)
+  ], [pile('ae2:cell_component_16k', 1)])
+  const c4 = pattern('ae2:processing_pattern', null, [entree(['ae2:cell_component_1k'], 3, 1)], [pile('ae2:cell_component_4k', 1)])
+  visible.getLogic = () => ({ getAvailablePatterns: () => collection([c16]) })
+  visible.getTerminalGroup = () => groupe('gtceu:ev_assembler', 'EV Assembler')
+  buffer.getAvailablePatterns = () => collection([c4])
+  stock.set('ae2:cell_component_4k', 1)
+  stock.set('minecraft:glass', 2)
+  stock.set('ae2:engineering_processor', 1)
+  stock.set('gtceu:micro_processor_assembly', 1)
+  stock.set('gtceu:polyethylene', 144)
+  petit.getStorageService = () => ({ getCachedInventory: () => ({
+    keySet: () => collection([cle('ae2:cell_component_1k')]), get: () => 99
+  }) })
+  petit.getCraftingService = () => ({ getCpus: () => ({ ...collection([]), size: () => 0 }) })
+}
+if (scenario === 'deux-grilles') {
+  const identique = provider(11, [maceration()], 'gtceu:lv_macerator', 'LV Macerator', 1)
+  Object.assign(petit,grille(3,new Map([[blocProvider,[identique]]])))
+  petit.getStorageService = () => ({ getCachedInventory: () => ({...compteur,get: () => 3}) })
+}
+if (scenario === 'tache-nbt') cle('minecraft:stick').hasTag = () => true
 function cpu(min, max, visible) {
   return {
     getLevel: () => level, isDestroyed: () => false,
@@ -127,15 +179,31 @@ function cpu(min, max, visible) {
     getJobStatus: () => {
       if (!visible) throw Error('Lecture interdite')
       return {
-        crafting: () => pile('minecraft:stick', 4), totalItems: () => 32, progress: () => 10,
+        crafting: () => demande ? pile('ae2:cell_component_16k', 1) : pile('minecraft:stick', 4), totalItems: () => 32, progress: () => 10,
         elapsedTimeNanos: () => 1350000000
       }
     }
   }
 }
 const cpus = [cpu(4, 5, false), cpu(6, 8, true), cpu(9, 90, false), cpu(64, 64, false)]
+let tache = {}, lecturesPrivees = 0, cpuLu = false
+if (scenario.startsWith('identites')) {
+  for (const c of cpus) {
+    const privee = c !== cpus[1]
+    const lireStatut = c.getJobStatus
+    c.getJobStatus = () => { cpuLu = true; return lireStatut() }
+    c.getGrid = () => principal
+    c.craftingLogic = {
+      getJob: () => {
+        if (privee) lecturesPrivees++
+        return tache
+      },
+      getLastLink: () => { throw Error('Aucune lecture des liens') }
+    }
+  }
+}
 principal.getCraftingService = () => ({
-  getCpus: () => ({ ...collection(cpus), size: () => cpus.length })
+  getCpus: () => demande ? { ...collection([cpus[1]]), size: () => 1 } : { ...collection(cpus), size: () => cpus.length }
 })
 let accesRefuses = 0
 const noeud = (g, x = 1) => ({
@@ -154,12 +222,13 @@ const chunks = scenario === 'vide' ? {} : {
 }
 const player = { level, getName: () => ({ getString: () => 'Ben' }), getX: () => 8.5, getY: () => 64, getZ: () => 8.5, sendData: (c, d) => sent.push([c, d]) }
 const Java = { loadClass: name => ({
+  ...(scenario.startsWith('identites') ? require('./identites_serveur') : {}),
   'java.util.ArrayList': ArrayList, 'net.minecraft.core.BlockPos': BlockPos,
   'com.gregtechceu.gtceu.common.machine.owner.MachineOwner': { canOpenOwnerMachine: (j,m) => !m.prive }
 })[name] || (() => { throw new Error('classe inconnue ' + name) })() }
 // Horloge simulée : chaque lecture avance d'une milliseconde, le budget par tick se fait sentir.
 let horloge = 1790000000000
-const ctx = { Java, console, Platform: { isLoaded: () => false }, Date: { now: () => ++horloge },
+const ctx = { Java, console, Platform: { isLoaded: () => scenario === 'ftb-indisponible' }, Date: { now: () => ++horloge },
   NetworkEvents: { dataReceived: (c, f) => { handlers[c] = f } }, ServerEvents: { tick: f => ticks.push(f) } }
 vm.createContext(ctx)
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx)
@@ -167,12 +236,63 @@ const dimension = scenario === 'autre-dimension' ? 'minecraft:the_nether' : 'min
 const data = { getInt: k => ({ n: 3 })[k], contains: k => k === 'n' || k === 'dimension', getString: k => k === 'dimension' ? dimension : '' }
 handlers['assistant_ia_patterns']({ data, player })
 let tours = 0
+const autorise = level.mayInteract
+if (scenario === 'identites-retrait-cpu') level.mayInteract =
+  (p, pos) => !(cpuLu && pos.x === 7) && autorise(p, pos)
+if (scenario === 'identites-retrait-provider' || scenario === 'identites-demande-retrait') level.mayInteract =
+  (p, pos) => !(stockLu && pos.x === 3) && autorise(p, pos)
+if (scenario === 'identites-retrait-grille') level.mayInteract =
+  (p, pos) => !(stockLu && pos.x === 1) && autorise(p, pos)
+let stockLu = false
+if (scenario === 'identites-retrait-provider' || scenario === 'identites-retrait-grille' || scenario === 'identites-demande-retrait') {
+  const cles = compteur.keySet
+  compteur.keySet = () => { stockLu = true; return cles() }
+}
 for (; tours < 400 && sent.length === 0; tours++) {
   if (scenario === 'retrait' && tours > 5) level.mayInteract = () => false
   let connecte = scenario === 'reconnexion' && tours > 5 ? {...player} : player
   ticks.forEach(f => f({ server: { players: [connecte] } }))
 }
 const sortie = { tours, envois: sent.length, accesRefuses }
+function lireSeries() {
+  return sent.map(([,d]) => JSON.parse(Array.from({length: d.n},(_,i) => d['p'+i]).join('')).reseaux)
+}
+if (scenario === 'identites') {
+  for (let n = 2; n <= 8; n++) {
+    if (n === 3) tache = {}
+    if (n === 4) cpus[1] = { ...cpus[1] }
+    level.mayInteract = (p, pos) => !(n === 5 && pos.x === 7) && n !== 7 && autorise(p, pos)
+    handlers['assistant_ia_patterns']({ data, player })
+    for (let i = 0; i < 625; i++) ticks.forEach(f => f({server:{players:[player]}}))
+  }
+  sortie.series = lireSeries()
+}
+if (scenario === 'identites-ordre') {
+  petit.size = () => 40
+  for (const courant of [player, {...player}]) {
+    handlers['assistant_ia_patterns']({ data, player: courant })
+    for (let n = 0; n < 625; n++) ticks.forEach(f => f({server:{players:[courant]}}))
+  }
+  sortie.series = lireSeries()
+}
+if (scenario === 'identites-borne') {
+  const ouvrir = i => ctx.suiviJoueur({}, 'Test-' + i, dimension) != null
+  sortie.nombre = Array.from({length: 12}, (_,i) => ouvrir(i)).filter(Boolean).length
+  for (let n = 0; n < 7500; n++) ticks.forEach(f => f({server:{players:[]}}))
+  sortie.libere = ouvrir(13)
+}
+if (scenario === 'identites-rechargement') {
+  // Le serveur recharge les scripts en conservant le joueur, le CPU et la tâche réels.
+  const recharge = { Java, console, Platform: ctx.Platform, Date: ctx.Date,
+    NetworkEvents: ctx.NetworkEvents, ServerEvents: ctx.ServerEvents }
+  ticks.length = 0
+  vm.createContext(recharge)
+  vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), recharge)
+  handlers['assistant_ia_patterns']({ data, player })
+  for (let n = 0; n < 400 && sent.length < 2; n++) ticks.forEach(f => f({server:{players:[player]}}))
+  sortie.series = lireSeries()
+}
+sortie.lecturesPrivees = lecturesPrivees
 if (sent.length > 0) {
   const [canal, d] = sent[0]
   let json = ''

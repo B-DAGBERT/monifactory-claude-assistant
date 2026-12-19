@@ -32,3 +32,10 @@ Les compareurs de [recettes](recettes.md) et de [réseaux électriques](energie.
 - **Rentabilité** — comparer `production.installed_line` et `history`. Une étape supplémentaire ne relève pas le plafond si une autre reste limitante. Contrôler d’abord l’intrant au débit maximal de la ligne.
 - **Accès IV** — demander `audit` détaillé. Reprendre chaque étape avec `recipes` et la quantité voulue, puis viser le contrôleur pour vérifier température, alimentation et environnement. Comparer les membres du tag de circuits, sans les compter comme autant de prérequis cumulatifs.
 - **Autocraft** — les grilles visibles et les CPU comparables bornent l’analyse. En cas d’identité ou de droits absents, aucune tâche ne peut être déclarée à l’arrêt. [Limites](limites-connues.md).
+
+## V3 · Une action avant un investissement
+
+1. Lire `audit`, son horodatage et les limites de couverture. Un poste IDLE n’autorise pas de diagnostic de panne. Si une reconnexion présente un risque, contrôler le câble commun, les injections et le courant avant tout changement. Ne pas additionner le gain d’une branche isolée et celui de son raccordement.
+2. Comparer `production` à budget nul puis avec le budget envisagé. Vérifier les intrants externes, les apports réservés, la place et la puissance sur les branches proposées. Relire le stock local si le coût reste partiel. Une quantité en machine ne constitue pas un stock libre.
+3. En cas d’arrêt AE2, demander la sortie exacte et sa quantité à `patterns`. Vérifier la première dépendance, les droits et la réception à la machine. Un CPU stable peut simplement attendre. Pour un fluide, rapprocher la cuve et les compteurs d’émission et de réception sur le même intervalle. Si seuls les niveaux existent, conserver l’attribution inconnue.
+4. Après un changement manuel, comparer deux fenêtres de même portée et demande avec `history`. Les trames brutes couvrent au plus une heure. Pour les relevés d’activité d’hier, voir [les fenêtres comparables](mesures-v3.md). Quand les états divergent entre proximité et base, utiliser la date individuelle et attendre des trames concordantes.

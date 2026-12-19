@@ -166,4 +166,8 @@ Dans une copie du pack, rejouer une explication vocale Production avec la captur
 
 ## Diagnostic MCP
 
+Avec le lecteur V3, demander `audit` pour le premier contrôle puis cibler l’outil nécessaire. Les sources normales de Discussion restent disponibles si le MCP est absent ou si la réponse est partielle. Vérifier le contrat d’un nouveau processus avec [doctor](../mcp/installation.md).
+
+La version 3.1 propose un projet IV ciblé et le suivi des pénuries. Un client existant peut conserver son schéma. Vérifier [les modes de history et audit](../mcp/outils.md) sur un nouveau client.
+
 Le [serveur local](../mcp/README.md) est facultatif. [Codex](../../monifactory_assistant/providers/codex.py) privilégie ses outils en lecture seule pour les questions de partie. Le contexte automatique et les autres permissions restent inchangés. Vérifier la découverte et un appel réel par `python -m monifactory_assistant.commands.mcp doctor`.

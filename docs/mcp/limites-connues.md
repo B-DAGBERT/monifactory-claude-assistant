@@ -1,4 +1,6 @@
-# Limites connues du MCP V2
+# Limites connues du MCP
+
+## Historique V2
 
 **Règle de lecture.** La priorité décrit l’impact. La confiance décrit les preuves. P0 correspond à un danger immédiat confirmé sur la télémétrie disponible, P1 à un blocage important, P2 à une limitation ou à un risque de production à examiner, P3 à une optimisation et INFO à un constat. Un signal `possible` ou `estimated` reste conditionnel. Une case absente ou `null` n’autorise pas à supposer zéro.
 
@@ -26,3 +28,22 @@
 - **PENDING** pour le serveur dédié avec le script 15, Windows, Mac Intel et les plateformes non exécutées. Le chemin Windows simulé ne constitue pas un essai d’installation natif.
 - Les profils de tests, la mémoire d’échantillons et les mesures de temps appartiennent à leur installation. Le verrou élit un collecteur par instance dans la même installation. Deux clones avec deux répertoires techniques distincts ne partagent pas ce verrou.
 - Un résultat `truncated` peut signaler une liste de limites réduite même sans page suivante. Suivre `next_cursor` lorsqu’il existe. Cibler ensuite la position ou le produit, sans fusionner des preuves de révisions différentes.
+
+## V3 · 19 décembre 2026
+
+**PARTIAL.** Le [bilan V3](qualification-v3.md) précise les essais et la [comparaison](comparaison-v2-v3.md) leurs dénominateurs. Le succès de la génération EMI sur copie lève la réserve V2 portant sur la fin d’export. Des ID contradictoires subsistent. `generation_complete` vérifie les fragments, `complete` tient aussi compte de la qualité des recettes.
+
+| Question                           | Ce que le lecteur ne sait pas garantir                                                                                                                                                                                                                                                              | Vérification discriminante                                                                                                        |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Quel débit arrive ?                | Pas de compteur autorisé de bout en bout par destination. Un masque, une cuve, une durée active et une recette ne démontrent aucune livraison.                                                                                                                                                      | Comparer les compteurs d’émission et de réception synchronisés si disponibles. Séparer chaque consommateur et les autres sorties. |
+| Quel achat est optimal ?           | La recherche compare les postes entiers au même cycle, les apports imposés et les reprises admissibles. Les anneaux simples avec amorce sont traités. Les boucles complexes, substitutions de tier et choix entre variantes restent ouverts. La valeur des matières ne se résume pas à leur nombre. | Contrôler les manques du panier, les amorces, les réservations, le câblage, les concurrents et la place.                          |
+| Une commande ME avance-t-elle ?    | Une identité manquante, un changement de tâche ou une rupture d’accès empêche de conclure. Les entrées d’un plan réel et la réception finale peuvent manquer. Le serveur 15 ne garantit ni les variantes complexes ni le témoin de refus.                                                           | Relire sur la même grille autorisée, vérifier la file, le poste et le retour. Le serveur dédié reste à tester.                    |
+| Les stocks vont-ils durer ?        | Les soldes ne séparent pas entrées et sorties. Trois points stables sur un stockage visible peuvent masquer une réservation ou un changement de demande. Les agrégats d’hier concernent uniquement l’activité des postes à portée comparable.                                                       | Relever une fenêtre continue avant et après. Comparer les prévisions à des observations ultérieures.                              |
+| Puis-je passer en IV ?             | Le plan d’une coque ne finance ni tous les circuits ni le réseau. Une Cleanroom formée ne prouve pas sa propreté ou la présence du receveur.                                                                                                                                                        | Vérifier les conditions et affecter en commun les composants du premier projet réel.                                              |
+| La puissance est-elle suffisante ? | Les EU internes de plusieurs postes ne constituent pas une réserve amont. L’échelonnement et la répartition sur les branches restent conditionnels.                                                                                                                                                 | Vérifier la charge de chaque câble, les faces, les Diodes, les pertes et les réserves accessibles sous charge.                    |
+
+Les plateformes Windows et Mac Intel, le serveur dédié visé, la latence complète de Discussion avec modèle et les gains dans une partie personnelle active restent **PENDING**.
+
+### Précisions du lecteur 3.1
+
+Les [relevés en jeu](mesures-v3.md) permettent de poursuivre les contrôles sans toucher aux équipements. La prévision est locale au stockage et son erreur est calculée sur les seules échéances vérifiables. Un apport imprévu suffit à modifier le résultat. La veille ne couvre que des fractions d’activité sur des fenêtres comparables de postes encore visibles, sans continuité supposée entre deux sessions. Une réserve compatible avec un cycle unique peut être insuffisante en continu. Le panier IV porte sur une cible explicite. Les résultats d’un stock hypothétiquement libre, d’une commande ME simulée et d’un budget d’ajouts restent conditionnels.

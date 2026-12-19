@@ -16,7 +16,7 @@
 // - pas de const dans un bloc d'une fonction qui contient une fermeture ou un try/catch : let ;
 // - les méthodes d'une chaîne Java masquent celles de JavaScript : str() la convertit.
 
-const VERSION_SERVEUR = 15
+const VERSION_SERVEUR = 16
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -36,6 +36,92 @@ let erreursServeur = []
 const erreursJournal = []
 let ftbChunks = null
 let proprietaireGregTech = null
+
+// Continuité locale, limitée à une connexion et à une dimension. Aucun identifiant de compte,
+// de stockage ou de lien AE2. Une seule clé faible par preuve, jamais de référence au monde.
+// Deux enveloppes Rhino peuvent désigner le même objet. Une égalité de valeur ne suffit pas.
+const SUIVI_JOUEURS_MAX = 8
+const SUIVI_MACHINES_MAX = 4096
+const suivis = Object.create(null)
+let typesSuivi = null
+let numeroSuivi = Math.floor(Math.random() * 8000000000000000)
+
+function memeObjet(preuve, objet) {
+  if (preuve == null || objet == null) return false
+  let cles = new ArrayList(preuve.reference.keySet())
+  if (cles.size() != 1) return false
+  let identite = new typesSuivi.Identite(typesSuivi.Collections.singletonMap(objet, true))
+  return identite.containsKey(cles.get(0)) == true
+}
+
+function preuveObjet(objet) {
+  if (objet == null || !Number.isSafeInteger(numeroSuivi + 1)) return null
+  let reference = new typesSuivi.Faible(typesSuivi.Collections.singletonMap(objet, true))
+  return { reference: reference, numero: ++numeroSuivi }
+}
+
+function suiviJoueur(joueur, nom, dimension) {
+  try {
+    if (typesSuivi == null) {
+      typesSuivi = false
+      typesSuivi = { Collections: Java.loadClass('java.util.Collections'),
+        Faible: Java.loadClass('java.util.WeakHashMap'),
+        Identite: Java.loadClass('java.util.IdentityHashMap') }
+    }
+    if (!typesSuivi) return null
+    let suivi = suivis[nom]
+    if (suivi == null || suivi.dimension !== dimension || !memeObjet(suivi.joueur, joueur)) {
+      delete suivis[nom]
+      if (Object.keys(suivis).length >= SUIVI_JOUEURS_MAX) return null
+      suivi = { joueur: preuveObjet(joueur), dimension: dimension, grilles: [],
+        machines: Object.create(null), nombre: 0 }
+      if (suivi.joueur == null) return null
+      suivis[nom] = suivi
+    }
+    suivi.tick = ticksServeur
+    return suivi
+  } catch (e) {
+    if (typesSuivi) noterErreurServeur('continuité de connexion', e)
+    delete suivis[nom]
+    return null
+  }
+}
+
+function suivreMachine(suivi, p, mm, ligne) {
+  if (suivi == null) return
+  let cle = p.join(',')
+  let preuve = suivi.machines[cle]
+  try {
+    if (mm == null) {
+      if (preuve != null) {
+        delete suivi.machines[cle]
+        suivi.nombre--
+      }
+      return
+    }
+    if (!memeObjet(preuve, mm)) {
+      if (preuve == null && suivi.nombre >= SUIVI_MACHINES_MAX) return
+      let nouvelle = preuveObjet(mm)
+      if (nouvelle == null) return
+      if (preuve == null) suivi.nombre++
+      preuve = nouvelle
+      suivi.machines[cle] = preuve
+    }
+    ligne.machine_epoch = preuve.numero
+  } catch (e) {
+    noterErreurServeur('continuité de machine', e)
+    if (preuve != null) suivreMachine(suivi, p, null, null)
+  }
+}
+
+// GTCEu remet cette durée à zéro en sortant de WORKING. Ce n'est pas un compteur de produits.
+function dureeContinue(logique, m) {
+  try {
+    if (typeof logique.getTotalContinuousRunningTime != 'function') return
+    let n = logique.getTotalContinuousRunningTime()
+    if (n != null && Number.isSafeInteger(Number(n)) && Number(n) >= 0) m.active_ticks = Number(n)
+  } catch (e) { /* API facultative */ }
+}
 
 function noterErreurServeur(etape, e, detail) {
   // Les exceptions Java restent dans le journal de l'administrateur. Une trame ne publie
@@ -352,6 +438,7 @@ function etatMachine(mm) {
     m.s = str(rl.getStatus())
     m.pr = Number(rl.getProgress())
     m.du = Number(rl.getDuration())
+    dureeContinue(rl, m)
     essayerServeur('motifs de machine', function () { motifsMachine(rl, m, 256) })
   }
   if (typeof mm.isFormed == 'function') m.f = mm.isFormed() == true
@@ -602,9 +689,10 @@ function visuelsBloc(trame, bloc, info, mm, autorise, joueur) {
   }
 }
 
-function decrireBloc(level, pos, couverture, autorise, joueur, visuels) {
+function decrireBloc(level, pos, couverture, autorise, joueur, visuels, suivi) {
   const droit = autorise(pos)
   if (droit !== true) {
+    if (suivi != null) suivreMachine(suivi, coordonnees(pos), null, null)
     masquerBloc(pos, couverture, droit)
     return null
   }
@@ -629,10 +717,14 @@ function decrireBloc(level, pos, couverture, autorise, joueur, visuels) {
   if (mm != null) {
     let acces = droitMachine(joueur, mm)
     if (acces !== true) {
+      suivreMachine(suivi, info.p, null, null)
       masquerBloc(pos, couverture, acces)
       return null
     }
-    try { info.m = etatMachine(mm) } catch (e) {
+    try {
+      info.m = etatMachine(mm)
+      suivreMachine(suivi, info.p, mm, info.m)
+    } catch (e) {
       couverture.complet = false
       noterErreurServeur('machine', e, id)
     }
@@ -668,6 +760,8 @@ function scannerPour(p, connectes) {
   let masques = []
   const ticket = presents[nom] && presents[nom].visuels
   let dim = str(level.dimension)
+  let suivi = suiviJoueur(p, nom, dim)
+  if (ftb == null) delete suivis[nom]
   let visuels = ticket ? { choix: ticket.split(':')[1].split(','), lignes: [] } : null
   let blocs = []
   const couverts = {}
@@ -683,7 +777,7 @@ function scannerPour(p, connectes) {
       let couverture = { complet: true, masques: masques }
       for (let i = 0; i < positions.length; i++) {
         try {
-          let info = decrireBloc(level, positions[i], couverture, autorise, p, visuels)
+          let info = decrireBloc(level, positions[i], couverture, autorise, p, visuels, suivi)
           if (info == null) continue
           if (!info.p.every(Number.isSafeInteger)
               || Math.floor(info.p[0] / 16) !== x || Math.floor(info.p[2] / 16) !== z) {
@@ -769,6 +863,11 @@ NetworkEvents.dataReceived('assistant_ia_present', function (event) {
 
 ServerEvents.tick(function (event) {
   ticksServeur++
+  if (ticksServeur % 200 === 0) {
+    Object.keys(suivis).forEach(function (nom) {
+      if (ticksServeur - suivis[nom].tick > 7200) delete suivis[nom]
+    })
+  }
   if (ticksServeur < prochainEnvoi) return
 
   let suivant = null
@@ -838,7 +937,7 @@ const ESPACES_AE2 = /^(?:ae2[a-z0-9_]*|expatternprovider|megacells|merequester|m
 // Clés d'état d'une machine, retirées d'abord quand le relevé dépasse les pages permises.
 const CLES_ETAT = ['ei', 'eo', 'fi', 'fo', 'o', 'fl', 'en', 'pr', 'du', 'r',
   'reason_key', 'reason_capability', 'idle_reasons', 'idle_partial',
-  'in_per_sec', 'out_per_sec', 'bank', 'clean', 'maintenance']
+  'in_per_sec', 'out_per_sec', 'bank', 'clean', 'maintenance', 'active_ticks']
 let directionsJava = null
 let CapacitesForge = null
 let registreFluides = null
@@ -1410,6 +1509,7 @@ function releverSalle(travail, mm, m) {
 // lecture est isolée : une machine particulière ne coupe pas le relevé.
 function lireMachineBase(travail, mm, bloc, entite, id, p) {
   const m = { p: p, b: id, sample_ms: travail.observation }
+  suivreMachine(travail.suivi, p, mm, m)
   const classes = classesDeBase()
   const controleur = typeof mm.getParts == 'function' && typeof mm.isFormed == 'function'
   essayerServeur('tier de machine', function () {
@@ -1424,6 +1524,7 @@ function lireMachineBase(travail, mm, bloc, entite, id, p) {
       let logique = mm.getRecipeLogic()
       if (logique == null) return
       m.s = str(logique.getStatus())
+      dureeContinue(logique, m)
       if (logique.isWorking() == true) {
         m.pr = Number(logique.getProgress())
         m.du = Number(logique.getDuration())
@@ -1664,7 +1765,10 @@ function retenirRetardsBase(travail, reste) {
 function commencerBase(joueur, demande, nom) {
   const level = joueur.level
   const ftb = autorisationScan(joueur, level)
-  if (ftb == null) return null
+  if (ftb == null) {
+    delete suivis[nom]
+    return null
+  }
   const source = premiere('source de chunks', [() => level.getChunkSource(), () => level.m_7726_()])
   if (source == null) return null
   const autorise = function (pos) {
@@ -1675,6 +1779,7 @@ function commencerBase(joueur, demande, nom) {
   const claims = claimsDuJoueur(joueur)
   relevesBase++
   const travail = {
+    suivi: suiviJoueur(joueur, nom, str(level.dimension)),
     nom: nom, n: demande.n, releve: relevesBase, joueur: joueur, level: level, dimension: str(level.dimension),
     autorise: autorise, source: source, centre: centre,
     chunkJoueur: [Math.floor(centre[0] / 16), Math.floor(centre[2] / 16)],
@@ -1746,6 +1851,7 @@ function ajouterTuyauBase(travail, entite, id, p, rang) {
 function ajouterMachineBase(travail, mm, bloc, entite, id, p, rang) {
   const acces = droitMachine(travail.joueur, mm)
   if (acces !== true) {
+    suivreMachine(travail.suivi, p, null, null)
     travail.masques++
     if (acces == null) travail.chunkComplet = false
     return
@@ -1804,6 +1910,7 @@ function ajouterAutreBase(travail, id, p, rang) {
 function lireBlocBase(travail, pos) {
   const droit = travail.autorise(pos)
   if (droit !== true) {
+    if (travail.suivi != null) suivreMachine(travail.suivi, coordonnees(pos), null, null)
     // Protection du monde ou claim FTB : rien d'autre n'est envoyé sur ce bloc.
     travail.masques++
     if (droit == null) travail.chunkComplet = false
@@ -2234,11 +2341,18 @@ function grilleDe(travail, entite) {
   try {
     let pos = positionEntite(entite)
     if (pos == null || str(niveauEntite(entite).dimension) !== travail.dimension
-        || !positionChargee(travail, pos) || travail.autorise(pos) !== true) return null
+        || !positionChargee(travail, pos)) return null
+    if (travail.autorise(pos) !== true) {
+      travail.refusAcces = true
+      return null
+    }
     if (typeof entite.isRemoved == 'function' && entite.isRemoved()) return null
     if (typeof entite.getMetaMachine == 'function') {
       let machine = entite.getMetaMachine()
-      if (machine == null || droitMachine(travail.joueur, machine) !== true) return null
+      if (machine == null || droitMachine(travail.joueur, machine) !== true) {
+        travail.refusAcces = true
+        return null
+      }
     }
     let noeud = entite.getGridNode(null)
     return noeud == null ? null : noeud.getGrid()
@@ -2257,6 +2371,11 @@ function indexGrille(travail, grille) {
 
 function commencerPatterns(joueur, demande, nom) {
   const level = joueur.level
+  const suivi = suiviJoueur(joueur, nom, str(level.dimension))
+  const precedentes = suivi == null ? [] : suivi.grilles
+  // Ne garder que les grilles, CPU et tâches autorisés lors de deux envois successifs.
+  // Une demande sans grille, refusée ou interrompue rompt donc toute la continuité.
+  if (suivi != null) suivi.grilles = []
   const ftb = autorisationScan(joueur, level)
   if (ftb == null) return null
   const autorise = function (pos) {
@@ -2278,11 +2397,45 @@ function commencerPatterns(joueur, demande, nom) {
   }
   return {
     nom: nom, n: demande.n, joueur: joueur, dimension: str(level.dimension), autorise: autorise, debut: Date.now(),
+    suivi: suivi, precedentes: precedentes, controles: [], controle: 0, refusAcces: false,
     source: source, centre: centre, etape: 'chunks', chunks: chunks, chunk: 0, entites: null,
     entite: 0, grilles: [], grille: 0, classes: null, classe: 0, candidats: [], candidat: 0,
     providers: [], patterns: [], signatures: Object.create(null), utilises: Object.create(null),
-    fluides: Object.create(null), masques: 0, tronque: false, stockPartiel: false, erreurs: erreursServeur
+    fluides: Object.create(null), masques: 0, tronque: false, stockPartiel: false, omis: 0, erreurs: erreursServeur
   }
+}
+
+function identifierGrille(travail, grille) {
+  if (travail.suivi == null) return
+  try {
+    let ancienne = travail.precedentes.find(p => memeObjet(p.grille, grille.g))
+    let preuve = ancienne == null ? preuveObjet(grille.g) : ancienne.grille
+    if (preuve != null) {
+      grille.ancienne = ancienne
+      grille.suivi = { grille: preuve, cpus: Object.create(null) }
+    }
+  } catch (e) { /* API facultative */ }
+}
+
+function identifierCpu(grille, cpu, ligne) {
+  if (grille.suivi == null) return
+  try {
+    let cle = ligne.p.join(',')
+    let ancien = grille.ancienne == null ? null : grille.ancienne.cpus[cle]
+    if (ancien != null && !memeObjet(ancien.cpu, cpu)) ancien = null
+    let preuve = ancien == null ? preuveObjet(cpu) : ancien.cpu
+    if (preuve == null) return
+    let memo = { cpu: preuve }
+    grille.suivi.cpus[cle] = memo
+    ligne.cpu_epoch = preuve.numero
+    // getJobStatus() crée un nouveau record à chaque lecture. L'identité appartient à la tâche
+    // en cours, accessible sans lien, auteur, contenu des inventaires ou NBT.
+    if (!ligne.busy || ligne.job == null || cpu.craftingLogic == null) return
+    let tache = cpu.craftingLogic.getJob()
+    if (tache == null) return
+    memo.tache = ancien != null && memeObjet(ancien.tache, tache) ? ancien.tache : preuveObjet(tache)
+    if (memo.tache != null) ligne.job.job_epoch = memo.tache.numero
+  } catch (e) { /* L'absence de preuve interdit la comparaison. */ }
 }
 
 function etapeChunks(travail) {
@@ -2313,7 +2466,7 @@ function etapeChunks(travail) {
 
 // Cluster AE2 seulement. Chaque position de son parallélépipède doit être chargée et autorisée.
 // Ni nom de CPU, ni auteur de la tâche, ni NBT, ni appel d'écriture sur la grille.
-function lireCpu(travail, cpu) {
+function accesCpu(travail, grille, cpu) {
   if (typeof cpu.getBoundsMin != 'function' || cpu.isDestroyed() || str(cpu.getLevel().dimension) !== travail.dimension) return null
   const min = coordonnees(cpu.getBoundsMin()), max = coordonnees(cpu.getBoundsMax())
   let volume = 1
@@ -2331,15 +2484,26 @@ function lireCpu(travail, cpu) {
       }
     }
   }
+  if (typeof cpu.getGrid == 'function' && !grille.g.equals(cpu.getGrid())) return null
+  return min
+}
+
+function lireCpu(travail, grille, cpu) {
+  const min = accesCpu(travail, grille, cpu)
+  if (min == null) return null
   const resultat = { p: min, sample_ms: Date.now(), busy: cpu.isBusy() == true, active: cpu.isActive() == true,
     bytes: Number(cpu.getAvailableStorage()), coprocessors: Number(cpu.getCoProcessors()) }
   const tache = cpu.getJobStatus()
   if (tache != null) {
     let pile = tache.crafting()
-    resultat.job = { id: str(pile.what().getId()), amount: Number(pile.amount()),
-      total: Number(tache.totalItems()), progress: Number(tache.progress()),
-      elapsed_ms: Math.floor(Number(tache.elapsedTimeNanos()) / 1000000) }
+    if (pile != null && cleSimple(pile.what())) {
+      resultat.job = { id: str(pile.what().getId()), amount: Number(pile.amount()),
+        total: Number(tache.totalItems()), progress: Number(tache.progress()),
+        elapsed_ms: Math.floor(Number(tache.elapsedTimeNanos()) / 1000000) }
+    } else grille.cpusPartial = true
   }
+  identifierCpu(grille, cpu, resultat)
+  travail.controles.push({ cpu: cpu, grille: grille })
   return resultat
 }
 
@@ -2350,6 +2514,7 @@ function etapeClasses(travail) {
   }
   let grille = travail.grilles[travail.grille]
   if (travail.classes == null) {
+    identifierGrille(travail, grille)
     travail.classes = liste(grille.g.getMachineClasses())
     travail.classe = 0
     let service = grille.g.getStorageService()
@@ -2365,7 +2530,7 @@ function etapeClasses(travail) {
   }
   if (grille.clusters != null && grille.clusters.length > 0) {
     try {
-      let cpu = lireCpu(travail, grille.clusters.pop())
+      let cpu = lireCpu(travail, grille, grille.clusters.pop())
       if (cpu == null) grille.cpusPartial = true
       else grille.cpus.push(cpu)
     } catch (e) { grille.cpusPartial = true }
@@ -2439,31 +2604,58 @@ function decrireProviderServeur(provider, lieu, g, nombre) {
   return e
 }
 
-// Une entrée : objets acceptés (6 au plus), quantité par craft (mB pour un fluide), stock ME
-// de tous les objets acceptés.
-function entreePattern(travail, grille, entree) {
-  const possibles = entree.getPossibleInputs()
-  if (possibles == null || possibles.length === 0 || possibles[0] == null) return null
-  const variantes = []
-  const vues = Object.create(null)
-  let enStock = 0
-  for (let v = 0; v < possibles.length; v++) {
-    let cle = possibles[v] == null ? null : possibles[v].what()
-    if (cle == null) continue
-    let id = str(cle.getId())
-    if (vues[id]) continue
-    vues[id] = true
-    if (grille.compteur != null) enStock += Number(grille.compteur.get(cle))
-    if (variantes.length >= PATTERNS_VARIANTES) continue
-    variantes.push(id)
-    travail.utilises[id] = true
-    if (estFluide(cle)) travail.fluides[id] = true
-  }
-  if (variantes.length === 0) return null
-  return [variantes, Number(possibles[0].amount()) * Number(entree.getMultiplier()), enStock]
+// Les AEKey à NBT ne sont pas représentables par le seul ID. Ne pas lire leur contenu.
+function cleSimple(cle) {
+  return cle != null && typeof cle.hasTag == 'function' && cle.hasTag() === false
+    && (typeof cle.getItem == 'function') !== estFluide(cle)
 }
 
-// Un pattern identique dans plusieurs providers n'est gardé qu'une fois, avec ses providers.
+function identifiantPattern(travail, unites, cle) {
+  if (!cleSimple(cle)) return null
+  const id = str(cle.getId())
+  const fluide = estFluide(cle)
+  if (id === '' || unites[id] != null && unites[id] !== fluide
+      || travail.utilises[id] && !!travail.fluides[id] !== fluide) return null
+  unites[id] = fluide
+  return id
+}
+
+// Toute alternative doit être représentable, dans la même unité et à la même quantité.
+function entreePattern(travail, grille, entree, unites) {
+  if (entree == null) return null
+  const possibles = entree.getPossibleInputs()
+  if (possibles == null || possibles.length === 0 || possibles.length > PATTERNS_VARIANTES) return null
+  const variantes = []
+  const vues = Object.create(null)
+  let enStock = grille.compteur == null ? null : 0
+  let quantite = null, fluide = null
+  for (let v = 0; v < possibles.length; v++) {
+    if (possibles[v] == null) return null
+    let cle = possibles[v].what()
+    let id = identifiantPattern(travail, unites, cle)
+    let n = Number(possibles[v].amount())
+    if (id == null || !Number.isSafeInteger(n) || n <= 0
+        || quantite != null && (quantite !== n || fluide !== unites[id])) return null
+    quantite = n
+    fluide = unites[id]
+    if (vues[id]) continue
+    vues[id] = true
+    if (enStock != null) {
+      let total = grille.compteur.get(cle)
+      if (total == null || !Number.isSafeInteger(Number(total)) || Number(total) < 0
+          || !Number.isSafeInteger(enStock + Number(total))) enStock = null
+      else enStock += Number(total)
+    }
+    variantes.push(id)
+  }
+  const multiplicateur = Number(entree.getMultiplier())
+  if (!Number.isSafeInteger(multiplicateur) || multiplicateur <= 0
+      || !Number.isSafeInteger(quantite * multiplicateur)) return null
+  if (enStock == null) travail.stockPartiel = true
+  return [variantes, quantite * multiplicateur, enStock]
+}
+
+// Dédupliquer seulement sur une même grille. La quantité en cache est propre à celle-ci.
 function ajouterPattern(travail, details, g, index) {
   const grille = travail.grilles[g]
   const p = {}
@@ -2475,50 +2667,60 @@ function ajouterPattern(travail, details, g, index) {
     if (tag != null && contientCle(tag, 'recipe')) p.r = texteNbt(tag, 'recipe')
   }
   const entrees = details.getInputs()
+  const sorties = details.getOutputs()
+  if (entrees == null || entrees.length === 0 || entrees.length > PATTERNS_ENTREES
+      || sorties == null || sorties.length === 0 || sorties.length > PATTERNS_SORTIES) return false
+  // Ne publier aucune unité ni priorité de stock d'un pattern rejeté en cours de lecture.
+  const unites = Object.create(null)
   const lignes = []
-  let signature = type + '|' + (p.r || '') + '|'
-  for (let k = 0; k < entrees.length && lignes.length < PATTERNS_ENTREES; k++) {
-    let ligne = entreePattern(travail, grille, entrees[k])
-    if (ligne == null) continue
+  let signature = g + '|' + type + '|' + (p.r || '') + '|'
+  for (let k = 0; k < entrees.length; k++) {
+    let ligne = entreePattern(travail, grille, entrees[k], unites)
+    if (ligne == null) return false
     lignes.push(ligne)
     signature += ligne[0].join(',') + 'x' + ligne[1] + ';'
   }
-  const sorties = details.getOutputs()
   const produits = []
-  for (let k = 0; k < sorties.length && produits.length < PATTERNS_SORTIES; k++) {
-    let cle = sorties[k] == null ? null : sorties[k].what()
-    if (cle == null) continue
-    let id = str(cle.getId())
-    produits.push([id, Number(sorties[k].amount())])
-    travail.utilises[id] = true
-    if (estFluide(cle)) travail.fluides[id] = true
+  for (let k = 0; k < sorties.length; k++) {
+    if (sorties[k] == null) return false
+    let id = identifiantPattern(travail, unites, sorties[k].what())
+    let n = Number(sorties[k].amount())
+    if (id == null || !Number.isSafeInteger(n) || n <= 0) return false
+    produits.push([id, n])
   }
-  if (produits.length === 0) return
   p.i = lignes
   p.o = produits
   signature += '=>' + JSON.stringify(produits)
   let deja = travail.signatures[signature]
   if (deja == null) {
-    if (travail.patterns.length >= PATTERNS_MAX) {
-      travail.tronque = true
-      return
-    }
+    if (travail.patterns.length >= PATTERNS_MAX) return false
+    Object.keys(unites).forEach(function (id) {
+      travail.utilises[id] = true
+      if (unites[id]) travail.fluides[id] = true
+    })
     deja = travail.patterns.length
     travail.signatures[signature] = deja
     p.pv = []
     travail.patterns.push(p)
   }
   const pv = travail.patterns[deja].pv
-  if (pv.length < 16 && pv.indexOf(index) < 0) pv.push(index)
+  if (pv.indexOf(index) < 0) {
+    if (pv.length >= 16) return false
+    pv.push(index)
+  }
+  return true
 }
 
 function ajouterPatterns(travail, details, g, index) {
   for (let i = 0; i < details.length; i++) {
     try {
-      if (details[i] != null) ajouterPattern(travail, details[i], g, index)
+      if (details[i] != null && ajouterPattern(travail, details[i], g, index)) continue
     } catch (e) {
       noterErreurServeur('pattern', e)
     }
+    travail.omis++
+    travail.tronque = true
+    travail.stockPartiel = true
   }
 }
 
@@ -2542,6 +2744,7 @@ function etapeProvider(travail) {
     let details = patternsDuProvider(provider)
     let index = travail.providers.length
     travail.providers.push(decrireProviderServeur(provider, lieu, g, details.length))
+    travail.controles.push({ provider: provider, lieu: lieu })
     travail.grilles[g].providers++
     ajouterPatterns(travail, details, g, index)
   } catch (e) {
@@ -2553,7 +2756,7 @@ function etapeProvider(travail) {
 // Ne jamais additionner des unités différentes ou publier le NBT pour tenter de les départager.
 function etapeStock(travail) {
   if (travail.grille >= travail.grilles.length) {
-    travail.etape = 'fin'
+    travail.etape = 'controle'
     return
   }
   let grille = travail.grilles[travail.grille]
@@ -2630,6 +2833,7 @@ function reseauxPatterns(travail, grosStocks) {
     let ambigus = Object.keys(grille.ambigus)
     reseaux.push({
       node_authorized: true, noeuds: grille.taille, providers: grille.providers,
+      grid_epoch: grille.suivi == null ? undefined : grille.suivi.grille.numero,
       cpus: grille.cpus, cpus_partial: !!grille.cpusPartial,
       stock: stock, stock_ambigu: ambigus.slice(0, 64), stock_ambigu_total: ambigus.length,
       stock_fluides: Object.keys(stock).filter(function (id) { return grille.fluides[id] })
@@ -2638,11 +2842,23 @@ function reseauxPatterns(travail, grosStocks) {
   return reseaux
 }
 
+// Sans ce témoin le client continuerait à exploiter le précédent relevé autorisé.
+// Reconstruire entièrement la trame : ni position, ni historique, ni erreur du scan.
+function refuserPatterns(joueur, demande) {
+  const t = Date.now()
+  const json = JSON.stringify({
+    v: 1, version_serveur: VERSION_SERVEUR, n: demande.n, debut: demande.debut || t,
+    t: t, dimension: demande.dimension, droits_indisponibles: true, masques: 1,
+    tronque: true, stock_partiel: true, reseaux: [], providers: [], patterns: [], fluides: [], erreurs: []
+  })
+  joueur.sendData('assistant_ia_patterns', { n: 1, p0: json })
+}
+
 function envoyerPatterns(joueur, travail) {
   for (let i = 0; i < travail.grilles.length; i++) {
     let grille = travail.grilles[i]
     let maintenant = grilleDe(travail, grille.acces)
-    if (maintenant == null || !grille.g.equals(maintenant)) return
+    if (maintenant == null || !grille.g.equals(maintenant)) return refuserPatterns(joueur, travail)
   }
   let patterns = travail.patterns
   let grosStocks = true
@@ -2652,13 +2868,15 @@ function envoyerPatterns(joueur, travail) {
       v: 1, version_serveur: VERSION_SERVEUR, n: travail.n, debut: travail.debut,
       t: Date.now(), dimension: travail.dimension, joueur: travail.centre,
       reseaux: reseauxPatterns(travail, grosStocks), providers: travail.providers,
-      patterns: patterns, fluides: Object.keys(travail.fluides), masques: travail.masques,
+      patterns: patterns, patterns_omis: travail.omis, fluides: Object.keys(travail.fluides), masques: travail.masques,
       tronque: travail.tronque, stock_partiel: travail.stockPartiel, erreurs: erreursServeur
     })
     if (dansLimite(json)) break
+    travail.stockPartiel = true
     if (grosStocks) {
       grosStocks = false
     } else {
+      travail.omis += patterns.length - Math.floor(patterns.length / 2)
       patterns = patterns.slice(0, Math.floor(patterns.length / 2))
       travail.tronque = true
     }
@@ -2672,6 +2890,9 @@ function envoyerPatterns(joueur, travail) {
   }
   data.n = parties
   joueur.sendData('assistant_ia_patterns', data)
+  if (travail.suivi != null) {
+    travail.suivi.grilles = travail.grilles.filter(g => g.suivi != null).map(g => g.suivi)
+  }
 }
 
 NetworkEvents.dataReceived('assistant_ia_patterns', function (event) {
@@ -2682,11 +2903,28 @@ NetworkEvents.dataReceived('assistant_ia_patterns', function (event) {
   })
 })
 
+// Repasser sur les droits individuels après la lecture du stock, par pas soumis au même budget.
+// Au premier retrait, abandonner toute la trame, y compris les agrégats qui en dépendent.
+function etapeControle(travail) {
+  if (travail.controle >= travail.controles.length) {
+    travail.etape = 'fin'
+    return
+  }
+  const c = travail.controles[travail.controle++]
+  if (c.cpu != null) {
+    if (accesCpu(travail, c.grille, c.cpu) == null) travail.etape = 'refus'
+  } else if (!positionChargee(travail, c.lieu.pos) || travail.autorise(c.lieu.pos) !== true
+      || c.lieu.gt && droitMachine(travail.joueur, c.provider) !== true) {
+    travail.etape = 'refus'
+  }
+}
+
 function avancerPatterns(travail) {
   if (travail.etape === 'chunks') etapeChunks(travail)
   else if (travail.etape === 'classes') etapeClasses(travail)
   else if (travail.etape === 'providers') etapeProvider(travail)
   else if (travail.etape === 'stock') etapeStock(travail)
+  else if (travail.etape === 'controle') etapeControle(travail)
 }
 
 function tickPatterns(serveur) {
@@ -2706,7 +2944,7 @@ function tickPatterns(serveur) {
     let joueur = joueurNomme(serveur, nom)
     if (!memeJoueur(joueur, demande.joueur) || str(joueur.level.dimension) !== demande.dimension) return
     travailPatterns = commencerPatterns(joueur, demande, nom)
-    if (travailPatterns == null) return
+    if (travailPatterns == null) return refuserPatterns(joueur, demande)
   }
   const travail = travailPatterns
   const joueur = joueurNomme(serveur, travail.nom)
@@ -2721,12 +2959,15 @@ function tickPatterns(serveur) {
       avancerPatterns(travail)
     } catch (e) {
       noterErreurServeur('patterns', e)
-      travailPatterns = null
-      return
+      travail.etape = 'refus'
     }
+    if (travail.etape === 'refus') break
   }
   travailPatterns = null
-  // Sans réseau ME autour du joueur, rien n'est envoyé : l'assistant garde le relevé précédent.
+  if (travail.etape === 'refus' || travail.grilles.length === 0 && travail.refusAcces) {
+    return refuserPatterns(joueur, travail)
+  }
+  // Voisinage vide sans refus : comportement historique, aucune réponse.
   if (travail.grilles.length > 0) envoyerPatterns(joueur, travail)
 }
 

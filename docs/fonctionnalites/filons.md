@@ -30,4 +30,8 @@ Dans une copie du pack, interrompre et reprendre un scan, miner un bloc surlign�
 
 ## Diagnostic MCP
 
+La V3 conserve la recherche de filons par défaut. `mining` avec `intent=obtain` présente les stocks de remplacement avant d’entreprendre une extraction. Vérifier les droits et la date du [scan](../mcp/outils.md).
+
+En mode `obtain`, une quantité déjà observée peut être utile même sans journal. Conserver l’ID exact de la Dust et le statut du scan. Voir [les tests de reprise](../../tests/test_mcp_v3_reprise.py).
+
 L’outil `mining` lit le journal GregTech du monde et de la dimension attestés. Une mesure mémorisée garde son statut historique. Aucune action de scan ou téléportation. [Contrats](../mcp/outils.md) · `tests.test_mcp_server.ScopeTests`.
