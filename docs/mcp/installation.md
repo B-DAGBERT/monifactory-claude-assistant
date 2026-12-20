@@ -71,3 +71,5 @@ Ne pas installer le script de serveur dédié dans les mods ni dans les scripts 
 4. Si nécessaire, arrêter le serveur, restaurer le script sauvegardé, vérifier son empreinte, redémarrer puis contrôler la version réellement chargée. Ne pas conserver une seconde copie active sous `server_scripts`. Deux versions 15 ont existé. Le résultat des canaux et les empreintes permettent de les distinguer.
 
 Cette procédure décrit une opération distincte, non réalisée pendant la qualification locale.
+
+Le serveur dédié Nitroserv est passé à la version 16 le 20 décembre 2026, par rechargement de KubeJS avec un joueur en ligne. Le script y est seul dans `kubejs/server_scripts/assistant_ia/`. Damien le met à jour comme sous-admin selon la [procédure de l’administrateur](../../README.md).

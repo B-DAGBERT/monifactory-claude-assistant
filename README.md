@@ -1,9 +1,24 @@
 # Assistant Monifactory — Claude et Codex
 
 > [!IMPORTANT]
-> **Pour la personne qui administre le serveur Monifactory**
+> **Serveur dédié Nitroserv · réponse de l’administrateur à Damien (20 décembre 2026)**
 >
-> Damien souhaite pouvoir mettre à jour le seul fichier `kubejs/server_scripts/assistant_ia_serveur.js` avec l’aide de Codex. Peux-tu lui indiquer comment procéder pour passer de la version 12 à la version 16 ? [Lire la demande et les vérifications prévues](CLAUDE.md).
+> C’est accordé. Benjamin t’envoie en privé un lien d’invitation de sous-admin Nitroserv, valable 24 h. Il te faut un compte sur nitroserv.com. Le panneau te donne la console et le redémarrage. Il donne aussi accès à tout le reste : ne modifie que le script de l’assistant.
+>
+> - **Emplacement** : le script est désormais seul dans son dossier, `Minecraft/kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js`. N’en remets pas de copie directement sous `server_scripts/`.
+> - **État** : la version 16 de `3346df7` (SHA-256 `0c82dd53…4a2d`) tourne depuis le 20 décembre. Le rechargement a donné 145/145 scripts, 0 erreur et 0 avertissement.
+>
+> Pour publier une nouvelle version :
+>
+> 1. Pousse la révision sur `main` et note le SHA-256 du fichier tel que dans Git, avec des fins de ligne LF.
+> 2. Remplace le fichier sur le serveur, puis relis-le et vérifie son empreinte. Deux façons de le déposer :
+>    - dans le panneau, **Fichiers**, ouvre le script, colle le nouveau contenu, puis **Enregistrer** ;
+>    - pour Codex, crée-toi dans **Accès SFTP** un accès « Clés seules » limité au dossier `Minecraft/kubejs/server_scripts/assistant_ia`. L’identifiant commence par `107929-`. L’hôte et le port sont affichés sur cette page. Dépose ensuite le fichier avec `sftp` ou `scp`.
+> 3. Dans **Console**, tape `kubejs reload server_scripts`. Le résultat attendu est `Loaded 145/145 KubeJS server scripts … with 0 errors`, ainsi que `Loaded script server_scripts:assistant_ia/assistant_ia_serveur.js` dans `logs/kubejs/server.log`. **Redémarrer** prend environ 90 s et déconnecte les joueurs : tape `list` avant. Le serveur redémarre aussi tout seul chaque jour à 07:30.
+> 4. Contrôle `logs/kubejs/server.log` et `logs/latest.log`. L’erreur `RuntimeDistCleaner … ClientLevel … DEDICATED_SERVER` est connue et sans effet.
+> 5. Pour revenir en arrière, redépose la version précédente depuis Git et recharge.
+>
+> Préviens Benjamin à chaque déploiement. Il garde la main sur les sauvegardes. [Note pour Claude](CLAUDE.md)
 
 Assistant pour Monifactory avec Claude Code et Codex. Il analyse l’arbre choisi dans EMI (ordre
 des étapes, meilleures recettes), retrouve les ingrédients dans les coffres et suit les fabrications

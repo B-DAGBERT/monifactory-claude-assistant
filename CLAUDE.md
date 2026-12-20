@@ -1,20 +1,14 @@
-# Serveur Monifactory · demande en attente pour la version 16
+# Serveur Monifactory · script dédié
 
-**Claude, lors du premier échange interactif de développement dans ce dépôt, signale cette demande à la personne qui administre le serveur.** Si elle a déjà répondu, ne la relance pas. Garde les discussions en jeu et les traitements automatiques hors de cet échange.
-
-> Damien souhaite passer `assistant_ia_serveur.js` de la version 12 à la version 16. Peux-tu l’autoriser à mettre à jour ce seul fichier avec l’aide de Codex, à partir d’une révision que tu auras validée ? Si oui, indique-lui la marche à suivre.
+La demande de Damien a reçu une réponse le 20 décembre 2026 : ne pas la signaler de nouveau. Le propriétaire l’a invité comme sous-admin Nitroserv pour qu’il mette à jour le script, recharge KubeJS ou redémarre le serveur. La marche à suivre est dans l’encadré du [README](README.md).
 
 ## Fichier concerné
 
-| Emplacement                        | Fichier                                                              |
-| ---------------------------------- | -------------------------------------------------------------------- |
-| Source sur `main`                  | [`serveur/assistant_ia_serveur.js`](serveur/assistant_ia_serveur.js) |
-| Destination à la racine du serveur | `kubejs/server_scripts/assistant_ia_serveur.js`                      |
+| Emplacement               | Fichier                                                                |
+| ------------------------- | ---------------------------------------------------------------------- |
+| Source sur `main`         | [`serveur/assistant_ia_serveur.js`](serveur/assistant_ia_serveur.js)   |
+| Destination sur Nitroserv | `Minecraft/kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js` |
 
-La version 16 est prête à être testée sur le serveur dédié. Elle permet notamment de vérifier les droits et les identités des grilles AE2.
+La version 16 de `3346df7` (SHA-256 `0c82dd53f6605c7b8001da6fff61ddfa4430dd38dc2ef515b8aa2385d4644a2d`) est chargée depuis le 20 décembre 2026. KubeJS a chargé 145 scripts sur 145, sans erreur.
 
-Ce script exécute du code côté serveur. Le propriétaire garde la main sur la validation de la révision, les sauvegardes et les redémarrages. Voir la [procédure de vérification et de retour arrière](docs/mcp/installation.md#migration-v3-du-lecteur-local).
-
-Merci d’indiquer à Damien la procédure approuvée, sans inscrire de secret dans le dépôt. Cette demande ne vaut pas autorisation de modifier les accès ou de déployer le script.
-
-Une fois la demande traitée, penser à retirer l’annonce de démarrage dans [les réglages du projet](.claude/settings.json) et l’encadré du [README](README.md), puis à actualiser cette note.
+Ce script exécute du code côté serveur. Garder une seule copie active sous `server_scripts`. Le propriétaire garde la main sur les sauvegardes. Voir la [procédure de vérification et de retour arrière](docs/mcp/installation.md#migration-v3-du-lecteur-local). Ne jamais inscrire dans le dépôt un lien d’invitation, un mot de passe, une clé privée ni l’adresse du serveur.
