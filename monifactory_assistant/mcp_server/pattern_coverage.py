@@ -44,6 +44,24 @@ def provider_masks(data):
         return masked
     # Sur les dédiés 17 et 18, etapeProvider saute le candidat AVANT de lire ses cartes.
     # Un refus à la revalidation remplace au contraire toute la trame par un avis vide.
+    return masked if _valid_selection(data, masked) else None
+
+
+def grid_limit_reached(data):
+    """Les quatre grilles conservées sont vérifiables, sans preuve sur les autres."""
+    grids = data.get("reseaux")
+    return (
+        isinstance(grids, list)
+        and len(grids) == 4
+        and data.get("tronque") is True
+        and number(data.get("masques")) == 0
+        and provider_masks(data) == 0
+        and _valid_selection(data, 0)
+        and len(data["providers"]) < 400
+    )
+
+
+def _valid_selection(data, masked):
     grids, providers = data.get("reseaux"), data.get("providers")
     if (
         number(data.get("v")) != 1
@@ -60,7 +78,7 @@ def provider_masks(data):
         or number(data.get("patterns_omis")) is None
         or type(data.get("tronque")) is not bool
     ):
-        return None
+        return False
     visible = Counter()
     for provider in providers:
         if (
@@ -69,7 +87,7 @@ def provider_masks(data):
             or (grid := number(provider.get("g"))) is None
             or grid >= len(grids)
         ):
-            return None
+            return False
         visible[grid] += 1
     for i, grid in enumerate(grids):
         if (
@@ -78,8 +96,8 @@ def provider_masks(data):
             or number(grid.get("providers")) != visible[i]
             or any(grid.get(k) for k in ("droits_indisponibles", "masques", "blocs_masques"))
         ):
-            return None
-    return masked
+            return False
+    return True
 
 
 def _details(provider, total, omitted, remaining):

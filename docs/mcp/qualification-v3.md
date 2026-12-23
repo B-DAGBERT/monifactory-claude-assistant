@@ -1,5 +1,13 @@
 # Qualification du MCP Monifactory V3
 
+## Vérification en partie du serveur 18 · 23 décembre 2026
+
+**La réception est confirmée sur le dédié.** Les trois sources du voisinage, de la base et des patterns annoncent la version 18 avec le client 24 et le mod `shared.92`. La comparaison des positions de la base et des providers vérifie la présence des Pattern Cores. Les cartes lisibles et les rejets assortis d’une recette sont distingués des sorties avec NBT sans identifiant de recette. Le doublon est compté séparément. La couverture des cartes reste partielle.
+
+Le relevé a aussi permis de reproduire une interruption du suivi CPU quand le serveur limite le nombre de grilles. Le test `identites-demande-cinq-grilles` exécute le script avec cinq grilles simulées. Les quatre plus grandes sont retenues. Le lecteur corrigé compare une tâche autorisée sur deux mesures tout en maintenant `cpu_coverage_complete=false`. Les tests couvrent la perte de droits, une identité de grille dupliquée, des compteurs contradictoires et des CPU partiellement visibles. Cette correction concerne uniquement le lecteur et ne change pas l’empreinte du script 18.
+
+Sur le dédié 18, le lecteur reconnaît la tâche active et accepte le premier point pour le suivi. Une deuxième mesure de la même tâche dans cette connexion reste à vérifier. Les 384 tests MCP, 164 tests ciblés incluant les mises à jour et les retours arrière, et 73 scénarios ont réussi sur Mac. Les sélections se recouvrent.
+
 ## Correctif du lecteur 3.2 et script dédié 18 · 23 décembre 2026
 
 **Serveur 17 en partie, lecture partielle vérifiée.** Un nouveau processus stdio 3.2 a parcouru toutes les pages de couverture et d’analyse d’une même révision malgré des providers exclus. Les sorties secondaires et les identifiants de recette ont aussi été comparés. Les compteurs et les motifs de refus concernent les providers visibles. La vue ne permet pas de confirmer l’absence d’une recette ni de déduire le stock global. Deux observations ont confirmé la continuité d’une tâche, suivie du retour du CPU au repos puis d’une nouvelle tâche. Une deuxième tâche a progressé entre deux relevés puis a été signalée en pause. Aucune livraison n’a été vérifiée.

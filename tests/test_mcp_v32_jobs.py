@@ -153,6 +153,32 @@ class Timeline(Game):
                     self.record(base + 20)
                 self.assertNotIn("trend", self.report(base + 40)["crafting_cpus"][0])
 
+    def test_limit_to_the_four_largest_grids_keeps_only_verified_task_progress(self):
+        data = simulated_server("identites-demande-cinq-grilles")["trame"]
+        self.assertEqual([g["noeuds"] for g in data["reseaux"]], [30, 9, 7, 5])
+        self.assertTrue(data["tronque"])
+        self.assertIs(data["cpu_survey_complete"], False)
+        self.assertEqual(data["masques"], 0)
+        self.me.clear()
+        self.me.update(data)
+        self.me.pop("dimension")
+        self.me.pop("debut")
+        self.cpu = self.me["reseaux"][0]["cpus"][0]
+        self.job = self.cpu["job"]
+        self.record(0)
+        self.job["progress"] += 1
+        report = self.report(30)
+        jobs.annotate_jobs(report, self.me)
+        self.assertEqual(report["job_tracking"]["advanced"], 1)
+        self.assertFalse(report["job_tracking"]["cpu_coverage_complete"])
+        self.assertTrue(report["crafting_cpus"][0]["trend"]["same_job_confirmed"])
+        with self.at(40):
+            self.assertIsNone(self.view(item="test:absent")["job_tracking"]["jobs_seen"])
+        self.record(50)
+        with patch.dict(self.me["reseaux"][-1], cpus_partial=True):
+            self.record(60)
+        self.assertNotIn("trend", self.report(70)["crafting_cpus"][0])
+
     def test_incompatible_elapsed_clock_gap_and_rewritten_samples(self):
         self.record(0)
         self.assertNotIn("trend", self.report(361)["crafting_cpus"][0])
@@ -415,6 +441,26 @@ class Timeline(Game):
 
 
 class NativeEvidence(unittest.TestCase):
+    def test_four_grids_alone_do_not_prove_a_consistent_survey(self):
+        frame = simulated_server("identites-demande-cinq-grilles")["trame"]
+        grids = frame["reseaux"]
+        for edit in (
+            {"pattern_format": 1},
+            {"version_serveur": 19},
+            {"tronque": False},
+            {"cpu_survey_complete": None},
+            {"droits_indisponibles": True},
+            {"reseaux": grids[:3]},
+            {"reseaux": grids[:3] + [dict(grids[3], providers=1)]},
+            {"reseaux": grids[:3] + [dict(grids[3], node_authorized=False)]},
+            {"reseaux": grids[:3] + [dict(grids[3], cpus_partial=True)]},
+            {"reseaux": grids[:3] + [dict(grids[3], grid_epoch=grids[0]["grid_epoch"])]},
+        ):
+            with self.subTest(edit=list(edit)):
+                data = dict(frame, **edit)
+                status, _ = patterns._cpu_status(data, None, {})
+                self.assertFalse(jobs.cpu_samples_allowed(data, status))
+
     def test_server_17_waiting_key_matches_a_provider_in_the_python_reader(self):
         data = simulated_server("identites-demande-v17")["trame"]
         survey = patterns.survey_of(data)

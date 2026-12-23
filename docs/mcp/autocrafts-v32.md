@@ -55,6 +55,8 @@ Un export tronqué du serveur 16 conserve les observations ponctuelles et interr
 
 Quand le serveur 17 ou 18 a exclu un provider avant la lecture, les CPU autorisés restent comparables si leurs listes sont complètes sur les grilles visibles et si les trois identités concordent. `cpu_coverage_complete` reste faux. Sans tâche visible, `jobs_seen` vaut `null`. Un CPU redevenu libre clôt la comparaison. Cette observation ne permet pas de distinguer une livraison, une annulation ou une autre fin de tâche.
 
+Si le serveur repère plus de quatre grilles, il publie les quatre plus grandes. Le même suivi partiel s’applique lorsque la trame du format 2 confirme cette limite, sans exclusion de provider ni saturation de leur liste. Les compteurs de providers doivent correspondre à chaque grille, les nœuds doivent être autorisés et toutes les listes de CPU publiées doivent être complètes. Une seule liste de CPU partielle interrompt la série. La comparaison ne fournit aucune information sur les tâches des grilles écartées.
+
 ## Vérification locale
 
 ```sh

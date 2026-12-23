@@ -312,6 +312,14 @@ const chunks = scenario === 'vide' ? {} : {
   '0,0': { getBlockEntities: () => ({ values: () => collection([{ coffre: true }, noeud(refuse,5), prive, inexistant, noeud(principal), noeud(principal)]) }) },
   '1,0': { getBlockEntities: () => ({ values: () => collection([noeud(petit,16)]) }) }
 }
+if (scenario === 'identites-demande-cinq-grilles') {
+  const autres = [9, 7, 5].map((taille, i) => {
+    const g = grille(taille, new Map())
+    g.getCraftingService = petit.getCraftingService
+    return noeud(g, 11+i)
+  })
+  chunks['0,0'].getBlockEntities = () => ({ values: () => collection([noeud(principal), ...autres]) })
+}
 const player = { level, getName: () => ({ getString: () => 'Ben' }), getX: () => 8.5, getY: () => 64, getZ: () => 8.5, sendData: (c, d) => sent.push([c, d]) }
 const Java = { loadClass: name => ({
   ...(scenario.startsWith('identites') ? require('./identites_serveur') : {}),

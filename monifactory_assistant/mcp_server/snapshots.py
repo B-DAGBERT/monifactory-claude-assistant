@@ -17,7 +17,7 @@ from monifactory_assistant.paths import ROOT
 from monifactory_assistant.production.acquisition import active_scope, capture_stamp, read_capture
 from monifactory_assistant.production.knowledge import SourceSnapshot, build_knowledge
 
-from .pattern_coverage import provider_masks
+from .pattern_coverage import grid_limit_reached, provider_masks
 from .recipes import RecipeIndex, identifier, number, position
 
 # Limites de fraîcheur de l'observation, indépendantes de la date de modification du fichier.
@@ -364,6 +364,11 @@ class Snapshot:
                 self.limits.append(
                     f"{int(data['masques'])} provider(s) exclus par le serveur. "
                     "Comptes limités aux providers et CPU visibles. Stock ME non exploité."
+                )
+            elif name == "patterns_me" and grid_limit_reached(data):
+                self.limits.append(
+                    "Le serveur ne publie que les quatre plus grandes grilles ME. "
+                    "Le suivi porte uniquement sur les CPU visibles."
                 )
             if (
                 name == "inventaire_joueur"

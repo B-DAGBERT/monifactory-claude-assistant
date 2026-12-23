@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from .pattern_coverage import FORMAT_2_SERVERS, provider_masks
+from .pattern_coverage import FORMAT_2_SERVERS, grid_limit_reached, provider_masks
 from .recipes import identifier, number, position
 
 MAX_CPUS = 64
@@ -16,7 +16,11 @@ PLATEAU_MS = 60_000
 
 def cpu_coverage(data, status):
     """Un échantillon de CPU visibles ne certifie pas la couverture de toutes les grilles."""
-    return not data.get("masques") and cpu_samples_allowed(data, status)
+    return (
+        not data.get("masques")
+        and data.get("cpu_survey_complete", True) is True
+        and cpu_samples_allowed(data, status)
+    )
 
 
 def cpu_samples_allowed(data, status):
@@ -57,9 +61,10 @@ def cpu_samples_allowed(data, status):
             and not data.get("patterns_omis")
             and "cpu_survey_complete" not in data
         )
-    # Les scripts 17 et 18 invalident leur témoin global dès le premier provider exclu.
+    # Les scripts 17 et 18 invalident leur témoin global quand ils limitent
+    # les grilles ou écartent un provider avant lecture.
     # Les clusters publiés ont toutefois été contrôlés individuellement à l'envoi.
-    if masked:
+    if masked or grid_limit_reached(data):
         return True
     if version not in FORMAT_2_SERVERS or data.get("cpu_survey_complete") is not True:
         return False
