@@ -8,6 +8,7 @@ from fractions import Fraction
 from math import ceil
 
 from . import power
+from .chains import idle_candidates
 from .investment import investment_cost
 from .line_graph import MAX_EDGES, MAX_GROUPS, Network, Unresolved, dec, ratios
 from .transport import Transport
@@ -330,6 +331,7 @@ def _scenario(q, graph, stages, need, external, stock, index, base):
                 "priority": supply.priority_per_min,
                 "buffer": supply.buffer,
                 "unit": supply.unit,
+                "external": getattr(supply, "external", False),
             }
             for supply in q.supplies
         },
@@ -403,13 +405,44 @@ def analyse(index, base, stock, q, dimension):
     if rate and getattr(q, "avoid_dimension", None) == dimension and dimension:
         result["simulation"] = {"status": "excluded_dimension", "feasible_confirmed": False}
         return result
+    external_inputs = {
+        s.item for s in getattr(q, "supplies", ()) if rate and getattr(s, "external", False)
+    }
+    if item in external_inputs:
+        raise InvalidSupply("Le produit cible ne peut pas être son propre apport.")
+    if external_inputs:
+        evidence["external_inputs"] = sorted(external_inputs)
     try:
-        stages, need, external, edges = graph.upstream(item, q.position)
+        stages, need, external, edges = graph.upstream(
+            item, q.position, external_inputs=external_inputs
+        )
     except Unresolved as exc:
         evidence["unresolved"] = str(exc)
         evidence["check"] = (
             "Relever le cycle complet en marche, ses intrants, sa durée et les sorties garanties."
         )
+        if exc.alternative_item:
+            evidence["alternative_item"] = exc.alternative_item
+            evidence["check"] = (
+                "Préciser le poste qui produit la cible."
+                if exc.alternative_item == item
+                else "Plusieurs sources possibles. Vérifier la desserte ou simuler un apport externe borné."
+            )
+        if str(exc) in ("missing_or_partial_cycle", "position_or_product") and graph.unit(item):
+            if chance := graph.chance_output(item, q.position):
+                evidence["chance_output"] = chance
+                evidence["check"] = (
+                    "Coproduit aléatoire à 20 TPS. Vérifier les sorties sur plusieurs lots. "
+                    "Aucune cadence ni livraison garantie."
+                )
+            elif q.detail != "summary" and (
+                idle := idle_candidates(index, graph, item, rate, q.position)
+            ):
+                evidence["idle_candidates"] = idle
+                evidence["check"] = (
+                    "Recettes EMI possibles au repos, sans affectation. Comparer les entrées "
+                    "puis relever le cycle en marche avant tout dimensionnement."
+                )
         if exc.required_seed:
             evidence["required_seed"] = exc.required_seed
             evidence["check"] = (

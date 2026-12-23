@@ -84,6 +84,54 @@ class Production(unittest.TestCase):
         self.assertEqual(s["horizon_ceiling_per_min"], 112)
         self.assertEqual(s["additions"], 6)
 
+    def test_external_supply_bounds_multiple_unassigned_water_sources(self):
+        for i in range(2):
+            recipe = f"test:water{i}"
+            self.game.part["recettes"].append(
+                f"gtceu:water | test:feed{i} => 100x test:water | {recipe} | 100t 2EU/t"
+            )
+            self.game.part["details"][recipe] = {"fluids": ["test:water"]}
+            self.m.append(
+                dict(
+                    p=[i, 1, 0], b="test:water", s="WORKING", rc={"du": 100, "id": recipe, "eu": 32}
+                )
+            )
+        self.game.manifest["nombre"] = len(self.game.part["recettes"])
+        self.game.write()
+        limit = supplies(10000, 2000)
+        default = self.report(supplies=limit)
+        self.assertEqual(default["simulation"]["status"], "alternative_recipes")
+        self.assertEqual(default["production_graph"]["alternative_item"], "test:water")
+        limit[0].external = True
+        bounded = self.report(supplies=limit)
+        self.assertEqual(bounded["production_graph"]["external_inputs"], ["test:water"])
+        self.assertEqual(bounded["production_graph"]["stages_seen"], 4)
+        self.assertEqual(bounded["simulation"]["after_per_min"], 80)
+        self.assertTrue(bounded["simulation"]["limits_per_min"]["test:water"]["external"])
+        limit[0].per_min = 14000
+        full = self.report(supplies=limit)["simulation"]
+        self.assertEqual(full["after_per_min"], 120)
+        self.assertEqual(full["requirements_per_min"], {"test:water": 12000, "test:ore": 60})
+        self.assertIsNone(full["sustained_confirmed"])
+        self.assertEqual(self.report()["simulation"]["status"], "alternative_recipes")
+
+    def test_summary_retains_external_assumption_when_details_are_cut(self):
+        extra = [f"test:ingredient_{n}_" + "a" * 36 for n in range(8)]
+        for m in self.m[:4]:
+            m["rc"].update(ii=[[k, 1] for k in ["test:ore", *extra]], oi=[["test:crushed", 2]])
+        limits = [
+            SimpleNamespace(
+                item=k, unit="item", per_min=60, priority_per_min=0, buffer=0, external=True
+            )
+            for k in extra
+        ]
+        result = self.report(supplies=limits, detail="summary")
+        self.assertEqual(result["simulation"]["after_per_min"], 120)
+        self.assertNotIn("limits_per_min", result["simulation"])
+        self.assertEqual(result["simulation"]["external_supply_count"], len(extra))
+        self.assertIn("apport externe", result["summary"])
+        self.assertLessEqual(len(service.encode(result)), service.SIZES["summary"])
+
     def test_budget_and_shortage(self):
         # Le palier intermédiaire nécessite 1+1+1+1, 109 en exige déjà six.
         self.assertEqual(oracle(108, 5)[0], 4)
@@ -191,6 +239,15 @@ class Production(unittest.TestCase):
                 dict(supplies=[{"item": "test:water", "per_min": 2, "unit": "L"}]),
                 dict(supplies=[vars(supplies(1)[0])] * 2),
                 dict(supplies=[{"item": "test:water", "per_min": 2, "unit": "item"}]),
+                *(
+                    dict(supplies=[dict(item=item, per_min=2, unit=unit, external=external)])
+                    for item, unit, external in (
+                        ("test:water", "mB", "true"),
+                        ("test:water", "item", True),
+                        ("test:dust", "item", True),
+                        ("test:elsewhere", "item", True),
+                    )
+                ),
             ]:
                 self.assertTrue(
                     c.call("production", item="test:dust", **({"target_per_min": 120} | kw))[

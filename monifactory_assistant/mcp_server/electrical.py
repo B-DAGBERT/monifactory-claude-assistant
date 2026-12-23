@@ -177,14 +177,16 @@ def _hazards(grid, group, alerts):
                 "priority": "P0" if measured else "P2",
                 "cause": {
                     "measured_overcurrent": "Surintensité moyenne relevée",
-                    "measured_overvoltage": "Moyenne en surtension relevée",
+                    "measured_overvoltage": "Surtension moyenne pondérée par le courant sur 20 ticks",
                     "possible_overvoltage": "Risque de surtension",
                 }[code],
                 "confidence": "observed" if measured else "estimated",
                 "evidence": evidence[:6],
                 "affected": len(evidence),
                 "correction": "Contrôler la tension amont et le calibre de chaque câble avant changement.",
-                "risk": "Une hausse de calibre en ampères ne corrige pas une tension excessive.",
+                "risk": "La charge moyenne dépasse le calibre du câble. Vérifier les branches communes."
+                if code == "measured_overcurrent"
+                else "Une hausse de calibre en ampères ne corrige pas une tension excessive.",
             }
         )
 

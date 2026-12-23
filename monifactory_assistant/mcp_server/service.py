@@ -462,9 +462,12 @@ class Service:
                 name == "multiblocks" and q.simulation and q.simulation.compare_cleanroom
             ):
                 return {"summary": "Relevé de base indisponible pour cette session."}
-            return (power if name == "power" else multiblocks).query(
-                base, q.position, q.detail, q.simulation
-            )
+            try:
+                return (power if name == "power" else multiblocks).query(
+                    base, q.position, q.detail, q.simulation
+                )
+            except power.RunningLoad as exc:
+                return {"summary": str(exc), "limitations": [str(exc)]}
         if name in ("recipes", "production", "patterns"):
             base = s.surveys()[1]
             if name == "patterns":
@@ -519,12 +522,37 @@ class Service:
                         s.limits.append("Historique des tampons indisponible.")
                 scenario = report.get("simulation")
                 if scenario:
+                    line = report.get("installed_line")
+                    if line and scenario.get("single_power") == "limited":
+                        # Le plafond matière V2 ignore la branche commune contrôlée en V3.
+                        line["nominal_extra_station_gain_per_min"] = line[
+                            "extra_station_gain_per_min"
+                        ]
+                        line["extra_station_gain_per_min"] = None
+                        for diagnosis in report["diagnosis"]:
+                            if "gain_per_min" in diagnosis:
+                                diagnosis.update(
+                                    cause="Marge électrique insuffisante pour un poste supplémentaire",
+                                    gain_per_min=None,
+                                    correction="Vérifier la branche et les charges simultanées avant tout achat.",
+                                )
                     result = scenario.get("after_per_min")
-                    report["summary"] = f"{request.item} · cible {q.target_per_min:g}/min. " + (
-                        f"Plafond conditionnel {scenario['before_per_min']:g} → {result:g}/min, "
-                        f"{scenario['additions']} ajout(s)."
-                        if result is not None
-                        else "Cadence non validée. Vérifier la chaîne et la branche électrique."
+                    # Les listes détaillées peuvent être retirées du résumé pour
+                    # respecter le budget. Conserver l'hypothèse avec la cadence.
+                    external = report["production_graph"].get("external_inputs")
+                    hypothesis = ""
+                    if external:
+                        scenario["external_supply_count"] = len(external)
+                        hypothesis = "Sous apport externe hypothétique, producteurs amont exclus. "
+                    report["summary"] = (
+                        hypothesis
+                        + f"{request.item} · cible {q.target_per_min:g}/min. "
+                        + (
+                            f"Plafond conditionnel {scenario['before_per_min']:g} → {result:g}/min, "
+                            f"{scenario['additions']} ajout(s)."
+                            if result is not None
+                            else "Cadence non validée. Vérifier la chaîne et la branche électrique."
+                        )
                     )
                     report["limitations"].append(
                         "Même tier et mêmes cycles. Hors concurrence non chiffrée, pose et transport. "

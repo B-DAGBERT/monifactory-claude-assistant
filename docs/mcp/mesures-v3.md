@@ -36,3 +36,11 @@ Le [mode opératoire de migration et de retour arrière](installation.md#migrati
 | Hier                                              | Une fenêtre régulière d’environ une minute chacun des deux jours, aux mêmes postes, à environ 24 h d’intervalle.                                                                                                | Comparer les fractions d’états WORKING. L’historique court ne permet pas de reconstruire hier après coup. Un changement de session exclut une identité d’appareil certaine.                                      |
 
 Un utilisateur connecté ne suffit pas à révéler les réservations internes, les variantes NBT absentes des totaux, le détail privé du plan de fabrication AE2 ou l’origine finale des transferts. Les preuves Windows, Mac Intel et l’effet causal sur les FPS et TPS exigent chacune l’environnement et le protocole correspondants. Aucune opération de jeu n’est effectuée par ces contrôles.
+
+## Contrôler une lecture partielle
+
+Après un changement de dimension, attendre des relevés de cette dimension avant de rapprocher la base et AE2. Une réponse `CONFLICT` écarte les sources incompatibles. Un curseur périmé exige de recommencer la requête. Pour l’historique d’un poste, commencer par 60 secondes si une longue fenêtre change pendant la pagination.
+
+Sur une trame 16 tronquée avec omissions et compteurs CPU autorisés cohérents, `game_status.readiness.identified_jobs_seen` peut signaler des tâches positivement identifiées. `cpu_coverage_complete` reste faux. Les calculs de progression entre deux trames restent suspendus. Une même sortie sur deux CPU peut correspondre à deux tâches différentes. Dans Cosmolite.36, le total de 2 147 483 647 est une échelle de progression interne. Il ne chiffre aucune quantité à produire.
+
+Les réponses de pénurie et de comparaison historique indiquent `window.gaps`, `largest_gap_ms` et `max_interval_ms`. Un écart supérieur à 7 500 ms interrompt la fenêtre. La dernière mesure du voisinage peut être publiée avec des millisecondes entières écrites sous forme décimale. Le lecteur accepte cette écriture sans arrondir un horodatage fractionnaire.

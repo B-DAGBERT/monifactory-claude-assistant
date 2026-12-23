@@ -284,6 +284,26 @@ def shortages(frames, now, item, *, all_draws=False):
 
 def report(s, frames, rows, mode, count=None):
     day = mode == "yesterday"
+    intervals = [a[0] - b[0] for a, b in zip(frames, frames[1:])]
+    gaps = sum(delta > MAX_INTERVAL for delta in intervals)
+    largest = max(intervals, default=None)
+    if day:
+        summary = (
+            f"{len(rows)} postes rapprochés d’hier. Comparaison des états observés uniquement."
+            if rows
+            else "Aucune paire de fenêtres datées exploitable pour hier."
+        )
+    else:
+        summary = (
+            f"{len(rows)} risques locaux à 60 min si la baisse se maintient."
+            if rows
+            else "Aucun épuisement chiffrable à 60 min dans ces relevés."
+        )
+    if gaps:
+        summary += (
+            f" Fenêtre interrompue par un intervalle de {largest:,} ms "
+            f"au-delà du seuil de {MAX_INTERVAL:,} ms."
+        ).replace(",", " ")
     if rows:
         last = frames[0][0]
         s.sources["history"] = Source(
@@ -299,20 +319,13 @@ def report(s, frames, rows, mode, count=None):
             },
         )
     return {
-        "summary": (
-            f"{len(rows)} postes rapprochés d’hier. Comparaison des états observés uniquement."
-            if rows
-            else "Aucune paire de fenêtres datées exploitable pour hier."
-        )
-        if day
-        else (
-            f"{len(rows)} risques locaux à 60 min si la baisse se maintient."
-            if rows
-            else "Aucun épuisement chiffrable à 60 min dans ces relevés."
-        ),
+        "summary": summary,
         "observations": rows,
         "window": {
             "samples": len(frames),
+            "gaps": gaps,
+            "largest_gap_ms": largest,
+            "max_interval_ms": MAX_INTERVAL,
             "limit_reached": any(
                 sum(("state" if day else "stock") in row[2] for row in entries)
                 > (MAX_MACHINES if day else MAX_STORES)

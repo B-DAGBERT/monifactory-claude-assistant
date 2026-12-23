@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict, deque
 
 from monifactory_assistant.game.craft_tree import Possessions, tier_of_machine
-from monifactory_assistant.game.patterns import Pattern, PatternCheck, Survey, read_survey
+from monifactory_assistant.game.patterns import KINDS, Pattern, PatternCheck, Survey, read_survey
 
 from . import autocraft
 from .reasons import signal
@@ -23,6 +23,13 @@ from .recipes import (
 
 _MAX_CANDIDATES = 128
 _MAX_DIAGNOSES = 12
+_PROVIDER_BLOCKS = {
+    "ae2:pattern_provider",
+    "ae2:pattern_provider_part",
+    "expatternprovider:ex_pattern_provider",
+    "expatternprovider:ex_pattern_provider_part",
+}
+_MOLECULAR_MISMATCH = "molecular_pattern_mismatch"
 
 
 def _raw_pattern(row):
@@ -85,7 +92,20 @@ def survey_of(data: dict) -> Survey | None:
         return None
     if len(patterns) > 2000 or len(providers) > 400:
         raise ValueError("Relevé de patterns hors limites.")
-    valid = [p for p in patterns if _raw_pattern(p)]
+    valid = []
+    for row in patterns:
+        if not _raw_pattern(row):
+            continue
+        # Le parseur conserve le suffixe des définitions inconnues. Une clé telle
+        # que test:processing ne prouve pas le type natif ae2:processing_pattern.
+        definition = row.get("d")
+        if (
+            isinstance(definition, str)
+            and definition not in KINDS
+            and definition.rpartition(":")[2] in KINDS.values()
+        ):
+            row = {**row, "d": ""}
+        valid.append(row)
     survey = read_survey({**data, "patterns": valid})
     if not survey:
         return None
@@ -246,6 +266,23 @@ def _match(index, check, pattern):
 
 def _grids(survey, pattern):
     return {p["grid"] for p in providers_for(survey, pattern) if p["grid"] is not None}
+
+
+def _molecular_mismatch(data, provider) -> bool:
+    """ExtendedAE 1.4.11 exige IMolecularAssemblerSupportedPattern dans acceptJob.
+
+    AEProcessingPattern de Cosmolite.36 n'implémente pas cette interface.
+    L'icône du groupe ne prouve pas quel appareil reçoit réellement les entrées.
+    """
+    grid = provider["grid"]
+    return (
+        provider["group_icon"] == "expatternprovider:ex_molecular_assembler"
+        and provider["block"] in _PROVIDER_BLOCKS
+        and provider["position"] is not None
+        and grid is not None
+        and data["reseaux"][grid].get("node_authorized") is True
+        and bool(number(data["providers"][provider["index"]].get("n")))
+    )
 
 
 def _trace(survey, target, by_grid):
@@ -572,10 +609,14 @@ def query(
                 if seen is not None and seen < amount:
                     warnings.append("possible_input_shortage")
                     break
-        if check is not None and pattern.kind == "processing":
+        if pattern.kind == "processing":
             for provider in providers:
+                if _molecular_mismatch(data, provider):
+                    provider.update(warning=_MOLECULAR_MISMATCH, connection_confirmed=None)
+                    warnings.append(_MOLECULAR_MISMATCH)
+                    continue
                 machine = provider["group_icon"]
-                if not machine or not exact or clipped:
+                if check is None or not machine or not exact or clipped:
                     continue
                 compatible_recipes = [r for r in exact if compatible(index, r, {"b": machine})]
                 if not compatible_recipes and machine in index.machine_of:
@@ -588,7 +629,7 @@ def query(
                     ):
                         provider["warning"] = "tier_mismatch"
                         warnings.append("tier_mismatch")
-            if any(check.kept(ids[0]) for ids, _ in pattern.inputs):
+            if check is not None and any(check.kept(ids[0]) for ids, _ in pattern.inputs):
                 warnings.append("possible_reusable_input")
         entry = {
             "output": pattern.primary,
@@ -622,24 +663,42 @@ def query(
         counts.update(entry["warnings"])
         for provider in providers:
             if "warning" in provider and len(diagnoses) < _MAX_DIAGNOSES:
+                molecular = provider["warning"] == _MOLECULAR_MISMATCH
                 diagnoses.append(
                     {
                         "cause": provider["warning"],
                         "confidence": "possible",
-                        "evidence": [provider, entry["category"], entry["recipe"]],
-                        "correction": "Vérifier la machine desservie et son tier avant de déplacer le pattern.",
+                        "evidence": [provider, "ae2:processing_pattern", entry["output"]]
+                        if molecular
+                        else [provider, entry["category"], entry["recipe"]],
+                        "correction": (
+                            "Vérifier la destination réelle du Pattern Provider. Si elle correspond à "
+                            "l’icône Extended Molecular Assembler, ce poste refuse un Processing Pattern. "
+                            "Contrôler le type encodé et le poste requis dans EMI."
+                        )
+                        if molecular
+                        else "Vérifier la machine desservie et son tier avant de déplacer le pattern.",
                     }
                 )
     if limited:
         limits.append(f"Au moins un produit dépasse {_MAX_CANDIDATES} recettes candidates.")
     results.sort(
-        key=lambda e: ("machine_mismatch" not in e["warnings"], not e["warnings"], e["output"])
+        key=lambda e: (
+            _MOLECULAR_MISMATCH not in e["warnings"],
+            "machine_mismatch" not in e["warnings"],
+            not e["warnings"],
+            e["output"],
+        )
+    )
+    suspect = sum(
+        "machine_mismatch" in entry["warnings"] or _MOLECULAR_MISMATCH in entry["warnings"]
+        for entry in results
     )
     result = {
         **cpu_status,
         "summary": f"{len(results)} patterns correspondants sur {len(survey.patterns)} relevés. "
         + (
-            f"{counts['machine_mismatch']} avec type de machine suspect."
+            f"{suspect} avec type de machine suspect."
             if index is not None
             else "Compatibilité EMI inconnue."
         ),
@@ -659,6 +718,16 @@ def query(
         "patterns_omitted": number(data.get("patterns_omis")),
         "survey_truncated": survey.truncated,
     }
+    if count := counts[_MOLECULAR_MISMATCH]:
+        noun = (
+            "du Processing Pattern associé"
+            if count == 1
+            else f"des {count} Processing Patterns associés"
+        )
+        result["summary"] += (
+            f" Vérifier la destination {noun} à l’icône Extended Molecular Assembler. "
+            "Raccordement inconnu."
+        )
     if item and not results and not survey.truncated:
         result["pattern_not_seen"] = True
         limits.append(
@@ -698,9 +767,9 @@ def query(
             gap = candidate["first_gap"]
             cpu = candidate["cpu"]
             if cpu["matching_jobs"]:
-                result["summary"] += (
-                    " Un CPU signale la même sortie. Le plan de cette tâche reste inconnu."
-                )
+                jobs = cpu["matching_jobs"]
+                match = "Un CPU signale" if jobs == 1 else f"{jobs} CPU signalent"
+                result["summary"] += f" {match} la même sortie. Le détail des tâches reste inconnu."
             elif cpu["status"] in ("inactive", "busy", "none"):
                 result["summary"] += (
                     f" Aucun CPU actif libre sur la grille {candidate['grid']} au relevé."
@@ -708,6 +777,10 @@ def query(
             if any((row["first_gap"] or {}).get("code") == "stock_conflict" for row in rows):
                 limits.append(
                     "CONFLICT Stock de grille et compte d’entrée incompatibles. Relever à nouveau."
+                )
+            if gap and gap["code"] == "plan_limit":
+                result["summary"] += (
+                    " Limite du calcul des dépendances atteinte. Manque non établi."
                 )
             if gap and gap["code"] == "input_shortfall":
                 unit = "mB" if gap["unit"] == "mB" else "unité(s)"

@@ -10,10 +10,11 @@ Exécuter les [commandes de qualification](qualification-v3.md#reproduction-et-e
 python -m unittest -v tests.test_mcp_v3_mobilisable tests.test_mcp_v3_recycling tests.test_mcp_v3_continuity tests.test_mcp_v3_reprise
 python -m tests.benchmarks.mcp_v3_oracle
 python -m tests.benchmarks.mcp_v31_windows
+python -m unittest -v tests.test_mcp_v31_chaines tests.test_mcp_v31_provider tests.test_mcp_v3_production tests.test_mcp_electricity tests.test_mcp_v3_networks_power tests.test_mcp_v3_networks_ae2
 node --check tests/js/serveur_patterns.js
 ```
 
-Rejouer les tests MCP dans l’environnement du SDK. Garder les sorties de jeu locales et comparer les résultats aux [critères et dénominateurs](comparaison-v2-v3.md). La procédure de [mesure en jeu](mesures-v3.md) explique les contrôles supplémentaires.
+Le banc `mcp_v31_windows` vérifie les fenêtres temporelles sur un monde synthétique. La plateforme Windows nécessite un essai séparé. Rejouer les tests MCP dans l’environnement du SDK. Garder les sorties de jeu locales et comparer les résultats aux [critères et dénominateurs](comparaison-v2-v3.md). La procédure de [mesure en jeu](mesures-v3.md) explique les contrôles supplémentaires.
 
 **18 décembre 2026 · PARTIAL**. Le serveur est installé et utilisable sur le Mac Apple Silicon vérifié. Les appels Codex et les observations sur une copie de jeu sont réels. La couverture native varie avec les versions et les permissions. Les valeurs des cas A à F ci-dessous décrivent des montages de test.
 

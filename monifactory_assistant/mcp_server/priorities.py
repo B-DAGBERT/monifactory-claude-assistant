@@ -6,6 +6,8 @@ from .recipes import position
 
 _CONFIDENCE = ("observed", "probable", "estimated", "possible", "unknown")
 _CHECKS = {
+    "measured_overcurrent": "Comparer la moyenne en A sur 20 ticks au calibre de ce câble sous charge.",
+    "measured_overvoltage": "Comparer la tension pondérée par le courant à la tension admissible et vérifier les sources amont.",
     "stock_draw": "Relire le même stockage et vérifier les apports et les autres réserves avant tout achat.",
     "isolated_output": "Confirmer le sens, la demande et le courant du tronçon commun avant toute liaison.",
     "reconnection_overload": "Simuler la pleine acceptation, puis relever le courant sur le tronçon le plus faible.",
@@ -18,6 +20,16 @@ _CHECKS = {
 
 
 def _facts(d):
+    if d.get("code") in ("measured_overcurrent", "measured_overvoltage", "possible_overvoltage"):
+        # Conserver les preuves compactes historiques [position, bloc, valeur, limite].
+        for row in d.get("evidence", []):
+            if isinstance(row, (tuple, list)) and len(row) == 4:
+                measured, rated = {
+                    "measured_overcurrent": ("measured_a", "rated_a"),
+                    "measured_overvoltage": ("measured_v", "rated_v"),
+                    "possible_overvoltage": ("feed_v", "rated_v"),
+                }[d["code"]]
+                return {"position": row[0], measured: row[2], rated: row[3]}
     return next((e for e in d.get("evidence", []) if isinstance(e, dict)), {})
 
 
@@ -91,6 +103,9 @@ def rank(s, report, count, detail):
                 "peak_a",
                 "rated_a",
                 "measured_a",
+                "measured_v",
+                "feed_v",
+                "rated_v",
                 "at_risk_count",
                 "consumers",
                 "generators",

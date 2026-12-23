@@ -268,6 +268,44 @@ class CraftRoutes(CatalogFixture):
         self.assertEqual((check["circuit"], check["expected_circuit"]), (3, 7))
         self.assertIn("circuit", check["blockers"])
 
+    def test_deep_plan_keeps_direct_batches_and_never_credits_an_incomplete_grid(self):
+        d = grid()
+        d["patterns"] = [pattern(f"test:t{i}", [[f"test:t{i + 1}", 1]]) for i in range(10)]
+        d["patterns"][0] = pattern("test:t0", [["test:t1", 2], [PE, 144]])
+        d["patterns"][0]["o"][0][1] = 3
+        d["providers"][0]["n"] = 10
+        d["reseaux"][0]["stock"] = {"test:t1": 4, PE: 288}
+        sync_counts(d)
+
+        def direct():
+            return self.report(d, "test:t0", 4)["autocraft"][0]
+
+        full = direct()
+        self.assertIsNone(full["first_gap"])
+        self.assertEqual(full["stock_allocated"], {"test:t1": 4, PE: 288})
+        self.assertEqual(full["steps"], [{"item": "test:t0", "batches": 2}])
+        d["reseaux"][0]["stock"]["test:t1"] = 3
+        self.assertEqual(direct()["first_gap"]["code"], "stock_conflict")
+        sync_counts(d)
+        limited = direct()
+        self.assertEqual(limited["first_gap"]["code"], "plan_limit")
+        self.assertNotIn("stock_allocated", limited)
+        d.update(tronque=True, stock_partiel=True, patterns_omis=1)
+        partial = direct()
+        self.assertEqual(partial["first_gap"]["code"], "plan_limit")
+        self.assertIsNone(partial["blocked_job"])
+        self.assertEqual(partial["direct_requirements"]["batches"], 2)
+        self.assertEqual(
+            partial["direct_requirements"]["inputs"],
+            [
+                {"item": "test:t1", "quantity": 4, "unit": "item"},
+                {"item": PE, "quantity": 288, "unit": "mB"},
+            ],
+        )
+        self.assertNotIn("stock_allocated", partial)
+        d["patterns"].append(pattern("test:t0", [["test:alternative", 1]]))
+        self.assertNotIn("direct_requirements", direct())
+
     def test_duplicate_provider_and_branch_limits(self):
         d = grid()
         d["patterns"].append(copy.deepcopy(d["patterns"][0]))

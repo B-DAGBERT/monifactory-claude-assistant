@@ -286,6 +286,10 @@ class Snapshot:
                 age is None or age < -1500 or "recu" in data and (not receipt or receipt > self.now)
             ):
                 raise Unavailable("Horloge ou réception invalide ou décalée.")
+            # KubeJS peut écrire les millisecondes avec « .0 ». Garder la même
+            # unité entière que SQLite sans arrondir ni modifier le cache du lecteur.
+            if t is not None and type(data["t"]) is float:
+                data = {**data, "t": t}
             if receipt:
                 coverage["received_ms"] = receipt
             if (

@@ -19,9 +19,10 @@ MAX_EDGES = 160
 class Unresolved(ValueError):
     """Branche dont les ratios ne peuvent pas être déterminés sans hypothèse supplémentaire."""
 
-    def __init__(self, reason, *, required_seed=None):
+    def __init__(self, reason, *, required_seed=None, alternative_item=None):
         super().__init__(reason)
         self.required_seed = required_seed
+        self.alternative_item = alternative_item
 
 
 def dec(value):
@@ -356,7 +357,7 @@ class Network:
     def circulation_caps(self):
         return {"circulation/" + loop.seed[1]: loop.ceiling for loop in self.loops}
 
-    def upstream(self, target, pos=None):
+    def upstream(self, target, pos=None, *, external_inputs=frozenset()):
         """Postordre borné puis propagation inverse. Addition avant division, même sur un diamant."""
         sequence = []
         visiting = set()
@@ -367,6 +368,10 @@ class Network:
 
         def visit(item):
             nonlocal edge_count
+            # La simulation remplace toute la fourniture de cet intrant. Son
+            # besoin brut reste propagé puis plafonné une fois pour la ligne.
+            if item != target and item in external_inputs:
+                return
             if item in chosen:
                 return
             candidates = self.by_output.get(item, [])
@@ -380,7 +385,7 @@ class Network:
                     raise Unresolved("position_or_product")
             active = [g for g in candidates if g.running]
             if len(active or candidates) > 1:
-                raise Unresolved("alternative_recipes")
+                raise Unresolved("alternative_recipes", alternative_item=item)
             if not candidates:
                 if item == target or item in self.ambiguous:
                     raise Unresolved("missing_or_partial_cycle")
@@ -440,6 +445,35 @@ class Network:
         if item in self.ambiguous:
             return None
         return "mB" if item in self.fluids else "item"
+
+    def chance_output(self, item, location):
+        """Espérance conditionnelle des coproduits des seuls cycles complets en marche."""
+        if item in self.ambiguous:
+            return
+        field = "of" if item in self.fluids else "oi"
+        count, mean = 0, Fraction()
+        for stage in self.stages:
+            if item in stage.inputs or item in stage.products or item in stage.seed:
+                continue
+            for m in stage.running:
+                if m["rc"].get("partial") or (location is not None and tuple(m["p"]) != location):
+                    continue
+                # Le cycle natif tient déjà compte des opérations en parallèle.
+                expected = sum(
+                    int(pair[1]) * Fraction(str(pair[2]))
+                    for pair in m["rc"].get(field, [])
+                    if len(pair) == 3 and pair[0] == item and 0 < pair[2] < 1
+                )
+                if expected:
+                    count += 1
+                    mean += Fraction(1200, stage.ticks) * expected
+        if count:
+            return {
+                "stations": count,
+                "nominal_mean_per_min": dec(mean),
+                "guaranteed_per_min": 0,
+                "basis": "working_chance_outputs",
+            }
 
     def buffers(self, item):
         """Les entrées et sorties visibles restent des stocks, même avec une recette active."""

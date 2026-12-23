@@ -47,3 +47,9 @@ Les plateformes Windows et Mac Intel, le serveur dédié visé, la latence compl
 ### Précisions du lecteur 3.1
 
 Les [relevés en jeu](mesures-v3.md) permettent de poursuivre les contrôles sans toucher aux équipements. La prévision est locale au stockage et son erreur est calculée sur les seules échéances vérifiables. Un apport imprévu suffit à modifier le résultat. La veille ne couvre que des fractions d’activité sur des fenêtres comparables de postes encore visibles, sans continuité supposée entre deux sessions. Une réserve compatible avec un cycle unique peut être insuffisante en continu. Le panier IV porte sur une cible explicite. Les résultats d’un stock hypothétiquement libre, d’une commande ME simulée et d’un budget d’ajouts restent conditionnels.
+
+### Serveur dédié 16 · 20 décembre 2026
+
+Le [nouveau contrôle](qualification-v3.md) confirme le chemin de lecture sur le serveur dédié visé. Le verdict antérieur de plateforme en attente reste daté. Les grilles visibles et des CPU en activité ont été lus. Une trame avec omissions reste insuffisante pour attribuer un blocage, un stock mobilisable ou la continuité d’une commande. Les tests de refus et de révocation utilisent des montages isolés.
+
+Une sortie pleine ne localise pas à elle seule une panne. Une comparaison de stocks exige les mêmes emplacements visibles. Un changement de couverture peut faire disparaître un stock du relevé. Les compteurs de câble indiquent des moyennes locales. Ils ne mesurent ni les pics instantanés ni la fraction de la réserve effectivement distribuable à chaque poste. Les contrôles Windows, Mac Intel et les effets sur les FPS et TPS restent en attente.

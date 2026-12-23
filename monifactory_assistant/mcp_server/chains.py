@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict, deque
+from fractions import Fraction
 
 from monifactory_assistant.game.craft_tree import (
     ALWAYS_AVAILABLE,
@@ -21,6 +22,7 @@ from monifactory_assistant.production.recipes import (
     Resource,
 )
 
+from . import buffers
 from .patterns import providers_for, survey_of
 from .recipes import (
     RecipeIndex,
@@ -29,6 +31,7 @@ from .recipes import (
     ingredients,
     installed,
     installed_tools,
+    machine_fit,
     machines,
     number,
     outputs,
@@ -36,7 +39,7 @@ from .recipes import (
     position,
     quantities,
 )
-from .throughput import installed_lines
+from .throughput import installed_lines, unit_scope
 
 MAX_STEPS = 64
 MAX_DEPTH = 10
@@ -45,8 +48,9 @@ MAX_DEPTH = 10
 class _GuaranteedTree(CraftTree):
     """Réutilise le choix des branches de Discussion, en exigeant une sortie certaine."""
 
-    def __init__(self, index, possessions):
+    def __init__(self, index, possessions, *, max_candidates=MAX_CANDIDATES):
         super().__init__(index, possessions)
+        self.max_candidates = max_candidates
         self.lines = {}
         self.clipped = False
         self.expanding = False
@@ -65,9 +69,9 @@ class _GuaranteedTree(CraftTree):
                 self.clipped = True
                 return found
             candidates = self.index.by_output.get(item, ())
-            if len(candidates) > MAX_CANDIDATES:
+            if len(candidates) > self.max_candidates:
                 self.clipped = True
-            for line in candidates[:MAX_CANDIDATES]:
+            for line in candidates[: self.max_candidates]:
                 recipe = parsed(line)
                 if (
                     recipe is None
@@ -262,8 +266,86 @@ def _projection(index, tree, target, quantity, observed, *, bundle=None):
     return conditional, selected, skipped, bool(queue) or tree.clipped
 
 
-def _last_cycles(observed, target, detail):
+def idle_candidates(index, graph, target, rate, location):
+    """Un poste au repos peut convenir à plusieurs recettes. Aucun n'est affecté."""
+    idle = [
+        m
+        for m in graph.members
+        if m.get("s") == "IDLE"
+        and not m.get("maintenance")
+        and not m.get("parts_partial")
+        and not m.get("rc")
+        and position(m.get("p"))
+        and (location is None or tuple(m["p"]) == location)
+    ]
+    if not idle:
+        return
+    # Une seule sortie, sans expansion récursive. Les recettes de recyclage
+    # peuvent précéder la première voie de production dans l'index EMI.
+    tree = _GuaranteedTree(
+        index, Possessions({}, frozenset(m["b"] for m in idle)), max_candidates=256
+    )
+    stations, examples = {}, []
+    budget = 32768
+    for recipe in tree.recipes_for(target):
+        if len(idle) > budget:
+            tree.clipped = True
+            break
+        budget -= len(idle)
+        parts = list(ingredients(index, recipe))
+        # Ne pas calculer un solde net arbitraire pour un tag, un retour ou un catalyseur.
+        if not parts or any(
+            not identifier(p.spec) or not used or not graph.unit(p.spec) for p, used in parts
+        ):
+            continue
+        products = outputs(tree.lines[recipe.recipe_id])
+        if {p.spec for p, _ in parts}.intersection(p["item"] for p in products):
+            continue
+        amount = sum(p["amount"] for p in products if p["item"] == target and p["chance"] == 1)
+        if not amount:
+            continue
+        facts = index.meta(recipe)
+        matches = {}
+        for m in installed(index, recipe, idle):
+            fit = machine_fit(recipe, facts, m)
+            if not fit["blockers"] and not fit["unknown"]:
+                matches[tuple(m["p"])] = m
+        if not matches:
+            continue
+        stations.update(matches)
+        row = {"recipe": recipe.recipe_id, "idle_matches": len(matches)}
+        if rate:
+            consumed = Counter()
+            for part, _ in parts:
+                consumed[part.spec] += part.quantity
+            if len(consumed) <= 6:
+                row["required_per_min"] = {
+                    k: round(float(Fraction(str(rate)) * v / amount), 6)
+                    for k, v in sorted(consumed.items())
+                }
+                row["units"] = {k: graph.unit(k) for k in sorted(consumed)}
+        examples.append(row)
+    if stations:
+        ticks = [number(m.get("active_ticks")) for m in stations.values()]
+        examples.sort(key=lambda r: (-r["idle_matches"], r["recipe"]))
+        return {
+            "basis": "idle_emi_alternatives",
+            "stations": len(stations),
+            "recipes": len(examples),
+            "empty_item_inputs": sum(
+                m.get("ei") == [] and not m.get("items_partial") for m in stations.values()
+            ),
+            "active_ticks_seen": sum(n is not None for n in ticks),
+            "active_ticks_zero": ticks.count(0),
+            "examples": examples[:3],
+            "limited": tree.clipped or len(examples) > 3,
+        }
+
+
+def _last_cycles(observed, target, detail, *, ambiguous=None):
     """Traçage inverse par identité de ressource. Une dépendance n'atteste pas la livraison."""
+    if ambiguous is None:
+        _, ambiguous = unit_scope(observed)
     producers = defaultdict(list)
     for m in observed:
         rc = m.get("rc")
@@ -272,7 +354,7 @@ def _last_cycles(observed, target, detail):
         for key in ("oi", "of"):
             for product in quantities(rc.get(key)):
                 producers[product].append(m)
-    result, visited = [], set()
+    result, visited, emitted = [], set(), set()
     queue = deque([(target, 0)])
     while queue and len(result) < MAX_STEPS:
         item, depth = queue.popleft()
@@ -280,6 +362,11 @@ def _last_cycles(observed, target, detail):
             continue
         visited.add(item)
         for machine in producers[item]:
+            # Les coproduits d'une même opération peuvent rejoindre la cible
+            # par des branches différentes. Garder les vrais postes parallèles.
+            if id(machine) in emitted:
+                continue
+            emitted.add(id(machine))
             rc = machine["rc"]
             duration = number(rc.get("du"))
             operation = machine.get("s")
@@ -330,13 +417,17 @@ def _last_cycles(observed, target, detail):
                 "outputs": products,
             }
             if detail != "summary":
+                for key in ("active_ticks", "sample_ms"):
+                    if (value := number(machine.get(key))) is not None:
+                        entry[key] = value
                 entry["inputs"] = consumed
-                entry["seen_inputs"] = dict(
-                    quantities(machine.get("ei")) + quantities(machine.get("fi"))
-                )
-                entry["seen_outputs"] = dict(
-                    quantities(machine.get("eo")) + quantities(machine.get("fo"))
-                )
+                entry["seen_inputs"], entry["seen_outputs"] = {}, {}
+                for field, values in buffers.fields(machine):
+                    _, side = buffers.SIDES[field]
+                    if side in ("input", "output"):
+                        entry[f"seen_{side}s"].update(
+                            (k, n) for k, n in values if k not in ambiguous
+                        )
             result.append(entry)
             if len(result) >= MAX_STEPS:
                 break
@@ -404,7 +495,8 @@ def query(
         limits.append(
             "Associations AE2 indicatives. Les patterns ne prouvent pas le lancement d’un job."
         )
-    history, truncated = _last_cycles(observed, item, detail)
+    units = unit_scope(observed, index.fluids)
+    history, truncated = _last_cycles(observed, item, detail, ambiguous=units[1])
     tree = _GuaranteedTree(index, Possessions(stock, frozenset(m["b"] for m in observed)))
     result, selected, skipped, clipped = _projection(index, tree, item, quantity, observed)
     if clipped or skipped or truncated:
@@ -520,7 +612,7 @@ def query(
             "Rendements de branches isolées, autres entrées supposées fournies. Ne pas les additionner."
         )
     observations = rows + history
-    line = installed_lines(index, observed, stock, item)
+    line = installed_lines(index, observed, stock, item, units=units)
     if line:
         if not observations:
             observations = [

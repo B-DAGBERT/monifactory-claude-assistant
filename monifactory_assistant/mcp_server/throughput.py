@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from fractions import Fraction
 
+from . import buffers
 from .recipes import identifier, ingredients, number, outputs, parsed, quantities
 
 
@@ -34,14 +35,20 @@ def _cycle(index, rc):
     ):
         return
     if native and not rc.get("partial"):
-        first = next((p for p in native if len(p) == 2 or p[2] == 1), None)
-        if first is None:
+        guaranteed = [p for p in native if len(p) == 2 or p[2] == 1]
+        if not guaranteed:
             return
+        primary = guaranteed[0][0]
+        if all(any(p[0] == primary for p in rc.get(key, ())) for key in ("oi", "of")):
+            return
+        amount = sum(number(p[1]) for p in guaranteed if p[0] == primary)
         for key in ("ii", "if"):
             for pair in rc.get(key, [])[:64]:
                 if (
                     not isinstance(pair, list)
-                    or len(pair) < 2
+                    or len(pair) not in (2, 3)
+                    or len(pair) == 3
+                    and type(pair[2]) not in (int, float)
                     or not identifier(pair[0])
                     or not number(pair[1])
                 ):
@@ -52,7 +59,7 @@ def _cycle(index, rc):
                     return
                 consumed[pair[0]] += number(pair[1])
         if consumed:
-            return first[0], number(first[1]), consumed, "machine"
+            return primary, amount, consumed, "machine"
         return
     if any(rc.get(k, 1) != 1 for k in ("par", "bp", "stp")):
         return
@@ -106,34 +113,63 @@ def _cycle(index, rc):
     )
     if known - declared:
         return
-    return guaranteed[0]["item"], guaranteed[0]["amount"], consumed, "emi_exact_id"
+    primary = guaranteed[0]["item"]
+    amount = sum(p["amount"] for p in guaranteed if p["item"] == primary)
+    return primary, amount, consumed, "emi_exact_id"
 
 
-def _active(index, observed):
-    groups = defaultdict(list)
-    by_output = defaultdict(set)
-    fluids = set(index.fluids)
+def unit_scope(observed, known_fluids=()):
+    fluids = set(known_fluids)
     items = set()
     for m in observed:
+        for field in ("ei", "eo", "fi", "fo"):
+            (fluids if field.startswith("f") else items).update(quantities(m.get(field)))
         rc = m.get("rc")
-        if not isinstance(rc, dict) or m.get("s") != "WORKING":
+        if not isinstance(rc, dict):
             continue
         for field in ("ii", "oi", "if", "of"):
             (fluids if field.endswith("f") else items).update(quantities(rc.get(field)))
-    ambiguous = fluids & items
+    return fluids, fluids & items
+
+
+def _active(index, observed, units):
+    groups = defaultdict(list)
+    by_output = defaultdict(set)
+    secondary = set()
+    fluids, ambiguous = units
     for m in observed:
-        if m.get("s") != "WORKING" or m.get("on") == 0 or m.get("f") == 0:
-            continue
         rc = m.get("rc")
         if not (cycle := _cycle(index, rc)):
             continue
         item, out, inputs, origin = cycle
+        # La ligne simplifiée ne sait suivre qu'une sortie par opération.
+        # Réserver au graphe les chemins qui utilisent ses autres coproduits.
+        if origin == "machine":
+            secondary.update(
+                p[0]
+                for field in ("oi", "of")
+                for p in rc.get(field, ())
+                if p[0] != item and (len(p) == 2 or p[2] == 1)
+            )
+        else:
+            secondary.update(
+                p["item"]
+                for p in outputs(index.by_id[rc["id"]])
+                if p["item"] != item and p["chance"] == 1 and not p.get("rounded_to_100")
+            )
         # Un poste n'est attaché qu'à son cycle courant, même si deux étapes ont le même type.
         if item in ambiguous or ambiguous.intersection(inputs):
+            continue
+        if m.get("s") != "WORKING" or m.get("on") == 0 or m.get("f") == 0 or m.get("maintenance"):
+            # Une étape amont connue mais indisponible ne doit pas devenir
+            # un apport extérieur illimité dans la portion aval de la ligne.
+            by_output.setdefault(item, set())
             continue
         key = rc["id"], out, tuple(sorted(inputs.items())), number(rc["du"]), m["b"], item
         groups[key].append((m, origin))
         by_output[item].add(key)
+    for product in secondary:
+        by_output[product] = set()
     return groups, by_output, fluids
 
 
@@ -152,9 +188,16 @@ def _line(active, target, stock):
         recipe, out, inputs, ticks, block, _ = key
         stations = groups[key]
         per_station = Fraction(1200 * out, ticks) / amount
-        intermediate = sum(
-            quantities(m.get("fo" if product in fluids else "eo"))[product] for m, _ in stations
-        )
+        field = "fo" if product in fluids else "eo"
+        # Plusieurs machines peuvent exposer le même bus ou la même cuve.
+        intermediate = [
+            amount
+            for m, _ in stations
+            for name, entries in buffers.fields(m)
+            if name == field
+            for key, amount in entries
+            if key == product
+        ]
         row = {
             "recipe": recipe,
             "machine": block,
@@ -166,7 +209,7 @@ def _line(active, target, stock):
             "basis": "emi_exact_id" if any(o == "emi_exact_id" for _, o in stations) else "machine",
             "nominal_per_min": round(1200 * out * len(stations) / ticks, 5),
             "stock_seen": stock.get(product),
-            "output_slots_seen": intermediate or None,
+            "output_slots_seen": intermediate[0] if len(intermediate) == 1 else None,
         }
         chain.append((row, per_station))
         previous = []
@@ -197,6 +240,8 @@ def _line(active, target, stock):
             return
         if item not in by_output:
             continue
+        if not by_output[item]:
+            return
         support[item] = sum(
             Fraction(1200 * key[1] * len(groups[key]), key[3]) for key in by_output[item]
         )
@@ -223,9 +268,9 @@ def _line(active, target, stock):
     }
 
 
-def installed_lines(index, observed, stock, target=None):
+def installed_lines(index, observed, stock, target=None, *, units=None):
     """Limité aux chaînes linéaires de cycles actifs, à producteur unique par intermédiaire."""
-    active = _active(index, observed)
+    active = _active(index, observed, units or unit_scope(observed, index.fluids))
     if target:
         return _line(active, target, stock)
     groups, by_output, fluids = active

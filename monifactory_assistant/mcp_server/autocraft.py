@@ -205,9 +205,34 @@ def assess(data, survey, grid, by_grid, item, quantity, detail):
         }
         return row
     patterns = _subgraph(by_grid, grid, item)
+    direct = None
     if patterns is None:
-        row["first_gap"] = {"path": [item], "code": "plan_limit"}
-        return row
+        # Une branche profonde peut être inutile si tous les composants directs
+        # sont déjà en grille. Conserver les bornes, sans choisir entre variantes.
+        limited = {"path": [item], "code": "plan_limit"}
+        roots = by_grid[grid, item]
+        if len(roots) != 1 or roots[0].primary != item:
+            return dict(row, first_gap=limited)
+        root = roots[0]
+        if (
+            not 1 <= len(root.inputs) <= 16
+            or len(root.outputs) != 1
+            or any(len(ids) != 1 or item in ids for ids, _ in root.inputs)
+        ):
+            return dict(row, first_gap=limited)
+        batches = (quantity + root.made - 1) // root.made
+        direct = {ids[0]: n * batches for ids, n in root.inputs}
+        if max(*direct.values(), root.made * batches) >= 2**53:
+            return dict(row, first_gap={"path": [item], "code": "quantity_limit"})
+        if detail == "detailed":
+            row["direct_requirements"] = {
+                "batches": batches,
+                "inputs": [
+                    {"item": k, "quantity": n, "unit": "mB" if k in survey.fluids else "item"}
+                    for k, n in direct.items()
+                ],
+            }
+        patterns = [root]
 
     def resource(key):
         return (
@@ -255,6 +280,12 @@ def assess(data, survey, grid, by_grid, item, quantity, detail):
             "items": conflicts[:8],
         }
         return row
+    if direct is not None and (
+        not complete or any(counts.get(k, 0) < n for k, n in direct.items())
+    ):
+        # Au-delà de la borne, un sous-craft peut encore couvrir la différence.
+        # Les besoins bruts du pattern restent lisibles sans annoncer de manque.
+        return dict(row, first_gap=limited)
     stock = StockSource("grid", tuple(Amount(resource(k), n) for k, n in counts.items() if n))
     result = plan(
         Catalog(1, tuple(recipes)),

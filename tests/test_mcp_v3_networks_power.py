@@ -11,6 +11,57 @@ from tests.test_mcp_v2 import options
 
 
 class StartBudget(Game):
+    def test_running_load_explains_why_delaying_the_start_is_impossible(self):
+        base = scenario_d()
+        base["machines"][2]["s"] = "WORKING"
+        self.update("base", **base)
+        sim = power.PowerSimulation(starts=[power.Start((1, 2, 0), 40)])
+        report = Service(self.reader, history=False).call("power", options(simulation=sim))
+        self.assertIn("déjà en marche", report["summary"])
+        self.assertFalse(report["observations"])
+        self.assertNotIn("start_comparison", report)
+
+    def test_line_and_diagnosis_do_not_promise_a_gain_refused_by_the_branch(self):
+        base = scenario_d()
+        for i, recipe, ingredient, product, ticks, eut in [
+            (2, "test:finish", "test:a", "test:x", 100, 7680),
+            (4, "test:start", "test:ore", "test:a", 50, 128),
+        ]:
+            base["machines"][i].update(
+                s="WORKING",
+                rc=dict(id=recipe, ii=[[ingredient, 1]], oi=[[product, 1]], du=ticks, eu=eut),
+            )
+        service = Service(self.reader, history=False)
+        q = options(
+            item="test:x",
+            target_per_min=13,
+            detail="detailed",
+            supplies=[],
+            max_additions=1,
+            max_eut=None,
+            horizon_minutes=None,
+            stock_only=False,
+            keep_tier=True,
+        )
+        for amps in (32, 4):
+            base["types_tuyaux"][0]["a"] = amps
+            self.update("base", **base)
+            report = service.call("production", q)
+            scenario = report["simulation"]
+            line = report["installed_line"]
+            self.assertEqual(line["nominal_per_min"], 12)
+            if amps == 32:
+                self.assertEqual(line["extra_station_gain_per_min"], 12)
+                self.assertEqual(report["diagnosis"][0]["gain_per_min"], 12)
+                continue
+            self.assertEqual(scenario["single_power"], "limited")
+            self.assertEqual(scenario["power"]["routable_eut"], 384)
+            self.assertIsNone(scenario["gain_per_min"])
+            self.assertIsNone(line["extra_station_gain_per_min"])
+            self.assertEqual(line["nominal_extra_station_gain_per_min"], 12)
+            self.assertIsNone(report["diagnosis"][0]["gain_per_min"])
+            self.assertIn("électrique", report["diagnosis"][0]["cause"])
+
     def test_16_phases_keep_final_load_and_last_blocker_even_in_summary(self):
         base = scenario_d()
         for x in range(9, 17):

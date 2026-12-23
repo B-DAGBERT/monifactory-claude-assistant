@@ -75,6 +75,10 @@ class Supply(BaseModel):
     per_min: Rate
     priority_per_min: Rate = 0
     buffer: int = Field(default=0, ge=0, le=10**12)
+    external: bool = Field(
+        default=False,
+        description="Simuler cet intrant livré de l'extérieur à la limite indiquée, sans ses producteurs.",
+    )
 
 
 class Production(Located):

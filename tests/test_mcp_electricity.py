@@ -350,27 +350,44 @@ class PowerAudit(Game):
         voltage = "measured_overvoltage"
         base = self.data["base"]
         base.update(machines=[], types_tuyaux=[cable(4)])
-        for amps, volts, expected in (
-            (6.0, 2100, {current, voltage}),
-            (6.0, None, {current}),
-            (None, 2100, {voltage}),
-            (4.0, 2048, set()),
-            (None, None, set()),
+        # GTCEu 7.5.3 accumule A × V dans la seconde moyenne du câble.
+        for amps, eut, volts, expected in (
+            (6.0, 12600, 2100, {current, voltage}),
+            (6.0, 2100, 350, {current}),
+            (6.0, None, None, {current}),
+            (None, 2100, None, set()),
+            (0, 0, None, set()),
+            (0, 2100, None, set()),
+            (4.0, 8192, 2048, set()),
+            (1.15, 2355.2, 2048, set()),
+            (0.25, 1024, 4096, {voltage}),
+            (None, None, None, set()),
         ):
-            base["tuyaux"] = [[0, 0, 0, 0, EAST, 0, -1, amps, volts, now_ms()]]
+            base["tuyaux"] = [[0, 0, 0, 0, EAST, 0, -1, amps, eut, now_ms()]]
             save(self.directory, self.data)
             for name, report in (
                 ("target", power.query(base, (0, 0, 0))),
                 ("global", power.query(base)),
                 ("audit", inspection.audit(Snapshot(self.reader), "summary")),
             ):
-                with self.subTest(name=name, amps=amps, volts=volts):
+                with self.subTest(name=name, amps=amps, eut=eut):
                     alerts = [d for d in report["diagnosis"] if d.get("priority") == "P0"]
                     self.assertCountEqual([d["code"] for d in alerts], expected)
                     for alert in alerts:
                         self.assertEqual(alert["evidence"][0][0], (0, 0, 0))
-                    if name == "global" and (amps is not None or volts is not None):
+                    if name == "global" and (amps is not None or eut is not None):
                         self.assertEqual(network(report)["nodes"], 1)
+                    if name == "target":
+                        wire = next(r for r in report["observations"] if r["type"] == "cable")
+                        self.assertEqual(wire["avg_v_20t"], volts)
+                        self.assertEqual(wire["avg_eut_20t"], eut)
+                    if name == "audit" and expected:
+                        action = report["interventions"][0]
+                        self.assertEqual(action["position"], [0, 0, 0])
+                        field = "measured_a" if action["code"] == current else "measured_v"
+                        self.assertEqual(
+                            action["constraint"][field], amps if field.endswith("_a") else volts
+                        )
 
     def test_j_and_k_and_l_reach_the_main_audit(self):
         base = self.data["base"]

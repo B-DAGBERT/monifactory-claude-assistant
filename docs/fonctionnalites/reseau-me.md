@@ -163,3 +163,7 @@ La simulation accepte un zéro explicite exact dans la grille. Un CPU attribué 
 Le script serveur 15 et le JAR solo `shared.90` publient la preuve `node_authorized` et les CPU accessibles. L’outil `patterns` vérifie les associations par grille. Le cache ne garantit aucun retrait. [Droits et tests AE2](../mcp/collecte.md) · [Correspondances EMI](../mcp/recettes.md) · `tests.test_mcp_recipes`.
 
 En V2, distinguer doublon exact, variante de recette, provider voisin et alimentation prouvée. La comparaison temporelle d’un CPU exige des échantillons autorisés de la même tâche. Voir `tests.test_mcp_v2.CPUComparison`.
+
+### Qualification du lecteur 3.1 avec le serveur 16
+
+Le [guide de mesure](../mcp/mesures-v3.md) décrit les témoins positifs de CPU sur une trame tronquée. Le [diagnostic des recettes](../mcp/recettes.md) précise les besoins directs encore calculables. L’alerte `molecular_pattern_mismatch` exige le type exact `ae2:processing_pattern` et un provider reconnu sur une grille autorisée. L’icône Extended Molecular Assembler justifie une vérification de destination. La liaison physique reste inconnue. Rejouer [les cas de provider](../../tests/test_mcp_v31_provider.py) et [les budgets de planification](../../tests/test_mcp_v3_networks_ae2.py).

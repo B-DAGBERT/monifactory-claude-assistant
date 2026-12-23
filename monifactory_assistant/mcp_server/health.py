@@ -81,14 +81,32 @@ def readiness(world=None, base=None, me=None, conflict=False):
             checks.append("machine_identity")
     if me:
         cpus, _ = _cpu_status(me, None, {})
-        complete = not (
-            cpus["cpus_partial"] or cpus["cpus_truncated"] or me.get("tronque") or me.get("erreurs")
+        cpu_samples = not (
+            cpus["cpus_partial"]
+            or cpus["cpus_truncated"]
+            or me.get("erreurs")
+            or me.get("masques")
+            or me.get("droits_indisponibles")
         )
+        complete = cpu_samples and not (me.get("tronque") or me.get("patterns_omis"))
         result["cpu_coverage_complete"] = complete
         if isinstance(me.get("providers"), list):
             result["providers_reported"] = len(me["providers"])
-        if complete:
-            result["identified_jobs_seen"] = sum(
+        # Le serveur 16 peut omettre des patterns tout en publiant les CPU
+        # contrôlés. Garder uniquement les témoins positifs de cette trame.
+        partial_patterns = (
+            cpu_samples
+            and result["patterns_server"] == 16
+            and me.get("tronque") is True
+            and number(me.get("patterns_omis"), 0) > 0
+            and me.get("erreurs") == []
+            and all(
+                grid.get("node_authorized") is True and grid.get("cpus_partial") is False
+                for grid in me["reseaux"]
+            )
+        )
+        if complete or partial_patterns:
+            identified = sum(
                 bool(
                     cpu.get("active")
                     and cpu.get("busy")
@@ -98,7 +116,11 @@ def readiness(world=None, base=None, me=None, conflict=False):
                 )
                 for cpu in cpus["crafting_cpus"]
             )
-        if not result["identified_jobs_seen"]:
+            if identified or complete:
+                result["identified_jobs_seen"] = identified
+        if not complete:
+            checks.append("complete_me_survey")
+        elif not result["identified_jobs_seen"]:
             checks.append("active_job_identity")
         else:
             checks.append("second_sample_same_job")

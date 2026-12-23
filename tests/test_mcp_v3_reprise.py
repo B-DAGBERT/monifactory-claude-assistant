@@ -110,6 +110,27 @@ class Timelines(Game):
                 self.svc.call("history", options(mode="shortages", seconds=60))["observations"]
             )
 
+    def test_kubejs_decimal_timestamp_matches_sqlite_integer_times(self):
+        self.series(self.now - 60000)
+        with instant(self.now):
+            self.update("monde", v=16.0, t=float(self.now))
+            for args in (dict(mode="shortages"), dict(position=[5, 60, 1])):
+                result = self.svc.call("history", options(seconds=60, **args))
+                row = result.get("forecasts", result["observations"])[0]
+                self.assertEqual(row["net_per_min"], -200)
+                self.assertEqual([p["balance"] for p in row["projections"]], [9000, 6000, 0])
+                self.assertIs(type(row["window_ms"][-1]), int)
+            for target in (None, "gtceu:iv_macerator"):
+                audit = self.svc.call(
+                    "audit", options(actions=10, detail="detailed", iv_target=target)
+                )
+                action = next(a for a in audit["interventions"] if a["code"] == "stock_draw")
+                self.assertEqual(action["constraint"]["net_per_min"], -200)
+            self.update("monde", t=self.now - 0.5)
+            self.assertFalse(
+                self.svc.call("history", options(mode="shortages", seconds=60))["observations"]
+            )
+
     def test_uncaptured_receipt_invalidates_forecast_and_unstable_rate(self):
         self.series(self.now - 60000)
         with instant(self.now + 3000):
@@ -118,6 +139,24 @@ class Timelines(Game):
             for args in (dict(mode="shortages"), dict(position=[5, 60, 1])):
                 r = self.svc.call("history", options(seconds=63, **args))
                 self.assertFalse(r.get("forecasts", r["observations"]))
+
+    def test_shortages_and_yesterday_explain_a_gap_despite_recent_stock(self):
+        self.series(self.now - 60000)
+        with self.db:
+            self.db.execute(
+                "DELETE FROM frames WHERE kind='monde' AND t IN (?,?)",
+                (self.now - 12000, self.now - 9000),
+            )
+        with instant(self.now):
+            for mode in ("shortages", "yesterday"):
+                r = self.svc.call("history", options(mode=mode, seconds=60))
+                self.assertFalse(r["observations"])
+                self.assertEqual(r["window"]["gaps"], 1)
+                self.assertEqual(r["window"]["largest_gap_ms"], 9000)
+                self.assertIn("9 000 ms", r["summary"])
+            audit = self.svc.call("audit", options(detail="detailed"))
+            self.assertEqual(audit["local_shortages"]["gaps"], 1)
+            self.assertNotIn("stock_draw", [a["code"] for a in audit["interventions"]])
 
     def test_yesterday_equal_windows_different_sessions_not_production(self):
         yesterday = self.now - 86400000

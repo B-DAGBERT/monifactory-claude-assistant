@@ -120,11 +120,14 @@ Les positions `p` suivent l’ordre `[x, y, z]`. Les six bits de face vont de
   `gtceu.multiblock.cleanroom.clean_amount`. La progression et la durée du cycle
   ne suffisent pas à déterminer ce pourcentage.
 - Chaque ligne de `tuyaux` suit le format
-  `[x, y, z, type, connexions, blocages, peinture, moyenne_A, moyenne_V, sample_ms]`.
+  `[x, y, z, type, connexions, blocages, peinture, moyenne_A, moyenne_EU_par_tick, sample_ms]`.
   Les anciens relevés s’arrêtent au masque de connexions. `type` indexe
   `types_tuyaux`. Les valeurs supplémentaires indisponibles sont nulles au sens
-  JSON (`null`). La peinture vaut `-1` pour un bloc sans teinte. Ne pas
-  multiplier les deux moyennes pour en déduire une puissance mesurée.
+  JSON (`null`). La peinture vaut `-1` pour un bloc sans teinte.
+  Dans GTCEu 7.5.3, `CableBlockEntity.incrementAmperage` ajoute le produit
+  A × V au compteur lu par `getAverageVoltage()`. Les deux moyennes couvrent
+  20 ticks. [Le lecteur calcule la tension pondérée](energie.md#comprendre-les-résultats-électriques)
+  uniquement avec un courant strictement positif et une puissance exploitable.
 - Les covers sont dans `machines[].cv` ou `covers_tuyaux[].cv`.
   `filter_mode`, `allow_flow`, `filtre` et `rule` sont facultatifs. Une règle
   simple expose `kind`, `ids`, `blacklist` et `ignore_nbt`, lus sur une copie de
@@ -282,7 +285,7 @@ transfert n’a été joué.
 - Sur 25 chunks, 19 machines et 10 câbles ont été échantillonnés pendant un
   balayage de 1 973 ms en temps écoulé. Les 29 dates étaient dans l’intervalle.
   Onze machines avaient les deux masques électriques et les deux compteurs.
-  Les dix câbles indiquaient 0 A et 0 V en moyenne. Quatre machines avaient
+  Les dix câbles indiquaient 0 A et 0 EU/t en moyenne. La tension reste inconnue. Quatre machines avaient
   une dernière recette avec entrées et sorties. Le relevé n’était pas tronqué.
 - Les deux grilles de sept et six nœuds avaient une preuve d’accès et des
   listes de CPU vides. Aucun provider ne figurait dans ce relevé.

@@ -65,6 +65,10 @@ class Load:
             raise ValueError("Position ou demande invalide")
 
 
+class RunningLoad(ValueError):
+    """Un démarrage différé ne peut modifier le passé d'une charge en marche."""
+
+
 @dataclass(frozen=True)
 class Start:
     """Dernière recette à démarrer, délai en ticks depuis le début de la simulation."""
@@ -123,6 +127,7 @@ class Node:
     storage: int | None = None
     loss: int | None = None
     average_a: float | None = None
+    average_eut: float | None = None
     average_v: float | None = None
     sample_ms: int | None = None
     inferred_faces: bool = False
@@ -257,10 +262,15 @@ def _cables(base: dict, nodes: dict[Pos, Node]) -> None:
         b = props.get("b")
         if not v or not a or mask is None or not isinstance(b, str) or not BLOCK.fullmatch(b):
             continue
-        blocked, _, avg_a, avg_v, sample = (row[5:10] + [None] * 5)[:5]
+        blocked, _, raw_a, raw_eut, sample = (row[5:10] + [None] * 5)[:5]
         if blocked is not None and number(blocked, 63) is None:
             continue
         mask &= ~(blocked or 0)
+        # GTCEu 7.5.3, CableBlockEntity.incrementAmperage(A, V) incrémente
+        # averageVoltageCounter de A × V. Les deux compteurs couvrent 20 ticks.
+        # Leur quotient pondéré par le courant ne révèle aucune pointe isolée.
+        avg_a, avg_eut = _mean(raw_a), _mean(raw_eut)
+        avg_v = round(avg_eut / avg_a, 9) if avg_a and avg_eut else None
         nodes[pos] = Node(
             "cable",
             b,
@@ -272,8 +282,9 @@ def _cables(base: dict, nodes: dict[Pos, Node]) -> None:
             mask,
             blocked=blocked or 0,
             loss=number(props.get("perte")),
-            average_a=_mean(avg_a),
-            average_v=_mean(avg_v),
+            average_a=avg_a,
+            average_eut=avg_eut,
+            average_v=avg_v,
             sample_ms=number(sample),
         )
 
@@ -385,7 +396,9 @@ class Circuit:
             if p not in self.nodes or not self.nodes[p].consumer:
                 raise ValueError("Départ hors consommateur observé ou contrôleur non formé")
             if delay and self.machines[p].get("s") == "WORKING":
-                raise ValueError("Impossible de retarder une charge déjà en marche")
+                raise RunningLoad(
+                    "Impossible de retarder une charge déjà en marche. Garder son délai à zéro."
+                )
         for override in sim.demand:
             n = self.nodes.get(tuple(override.position))
             if not n or not n.consumer:
@@ -469,7 +482,7 @@ class Circuit:
                         queue.append(q)
             node = self.nodes[start]
             # Un compteur local reste exploitable même sans voisin réciproque relevé.
-            measured = node.average_a is not None or node.average_v is not None
+            measured = node.average_a is not None or node.average_eut is not None
             if (
                 position is not None
                 or len(queue) > 1
@@ -1365,6 +1378,7 @@ def _reading(grid: Circuit, p: Pos, detail: str) -> dict:
             max_amps=n.in_a,
             loss_per_block=n.loss,
             avg_a_20t=n.average_a,
+            avg_eut_20t=n.average_eut,
             avg_v_20t=n.average_v,
         )
     else:

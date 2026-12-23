@@ -349,3 +349,16 @@ Le broyage de minerai s’affiche dans EMI sous `gtceu:ore_crushing`. Le lecteur
 - Avec `mining`, préciser `intent=obtain` pour examiner le stock même sans journal de filons. Pour une demande de minage, exiger un scan du minerai correspondant et vérifier date et dimension.
 
 Voir les contrôles de [mobilisation](../../tests/test_mcp_v3_mobilisable.py), de [recyclage](../../tests/test_mcp_v3_recycling.py) et de [reprise](../../tests/test_mcp_v3_reprise.py).
+
+## Production et grilles partielles avec le serveur 16
+
+- Sur une ligne au repos, `production_graph.idle_candidates` propose des voies EMI et leurs besoins pour la cadence visée. L’examen s’arrête à 256 recettes candidates et 32 768 couples recette et poste. Un poste compatible peut servir plusieurs voies. Aucun débit actuel ne découle de sa présence.
+- `production_graph.chance_output` estime la moyenne des coproduits à 20 TPS pour les cycles publiés en marche. La probabilité est celle du relevé. Un bonus éventuel de tier reste à vérifier. Les piles garanties d’un même cycle s’additionnent. Un poste atteint depuis deux coproduits ne compte qu’une fois. Le graphe traite les embranchements que la chaîne linéaire ne peut pas représenter.
+- `patterns` s’arrête à 80 patterns, huit niveaux et 256 choix d’ingrédients. Avec un seul pattern visible, une sortie principale unique et jusqu’à 16 entrées sans variante, `direct_requirements` en détail indique le nombre de lots et les quantités brutes. Seule une grille complète avec un stock direct cohérent et suffisant peut alors éviter le calcul des sous-recettes. Le code `plan_limit` conserve le manque inconnu.
+- Exemple synthétique pour quatre sorties avec trois unités par lot, deux composants et 144 mB par lot. Les deux lots exigent quatre composants et 288 mB. L’absence de total autorisé laisse le stock et le manque indéterminés.
+
+### Tester une alimentation séparée
+
+Quand deux ateliers produisent le même fluide, leurs recettes seules ne disent pas lequel alimente la ligne. Par défaut, `production` signale `alternative_recipes`. Si la ressource ambiguë est un intrant, on peut tester une hypothèse chiffrée avec [l’exemple de cadence](outils.md#dimensionner-une-ligne), en déclarant `{"item":"test:water","unit":"mB","per_min":10000,"priority_per_min":2000,"buffer":6000,"external":true}` dans `supplies`.
+
+À 100 mB par objet, les 8 000 mB/min libres plafonnent la ligne à 80 objets/min. À 120 objets/min, la réserve de 6 000 mB couvre le déficit de 4 000 mB/min pendant 90 secondes. Le modèle suppose la livraison de l’apport externe. Il n’ajoute aucune production locale à cette quantité. Pour réexaminer les fournisseurs, retirer `external` et relever les cycles et les raccordements.

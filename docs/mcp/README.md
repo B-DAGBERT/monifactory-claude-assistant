@@ -4,6 +4,8 @@ Le serveur MCP local donne accès aux relevés de **ta propre instance** en lect
 
 Le [guide de relevé en jeu](mesures-v3.md) précise les délais, les données requises et les situations où le serveur dédié doit évoluer.
 
+La [qualification du lecteur 3.1 avec le serveur 16](qualification-v3.md) couvre les lectures dédiées. Les corrections de calcul chargent au démarrage d’un nouveau processus MCP. Aucun second remplacement du script serveur 16 n’est requis pour ces corrections.
+
 ## Premier essai
 
 1. Installer l’assistant du dépôt et ouvrir **Installer MCP.command** sur Mac ou **Installer MCP.bat** sous Windows. [Guide détaillé](installation.md).
