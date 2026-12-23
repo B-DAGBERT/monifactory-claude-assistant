@@ -6,7 +6,7 @@ aucun clic, n’envoie aucun paquet et ne prolonge jamais un rayon de sélection
 
 ## Provenance et heures
 
-Le JAR `shared.90` et le [script client 24](../../jeu/assistant_ia.js)
+Les JAR `shared.90` et `shared.91` avec le [script client 24](../../jeu/assistant_ia.js)
 marquent les relevés aussi dans le mode historique, sans déplacer les fichiers.
 Le [script serveur 16](../../serveur/assistant_ia_serveur.js) conserve les mesures
 GregTech des versions 14 et 15. Sur serveur dédié, seul son administrateur peut le mettre à jour.
@@ -134,6 +134,47 @@ Les positions `p` suivent l’ordre `[x, y, z]`. Les six bits de face vont de
   l’objet filtre. Un Smart Filter, un filtre par tag, une dépendance NBT non
   vérifiable ou une règle inconnue laissent la route conditionnelle.
 
+## Peinture des Bus et Hatches GregTech
+
+Avec le script serveur 16, `decrireBloc` et `etatMachine` identifient les machines
+proches. `lireMachineBase` fournit les liens et peut signaler `ds=1`. Une valeur
+absente laisse Distinct inconnu. La peinture de `tuyaux` concerne le tuyau seul.
+
+Avec le client 24 et le JAR `shared.91`,
+[EchangesKubeJS](../../mod/src/main/java/fr/assistantia/EchangesKubeJS.java)
+retire tout champ réseau `peintures`. Après contrôle de la marque de connexion,
+de la dimension et des droits, [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
+retient au plus 128 Bus et Hatches d'entrée ou de sortie dans les chunks complets
+de la zone 5 × 5. Une trame masquée, des identités dupliquées ou un relevé de
+15 s ou plus empêchent cette lecture. Une trame plus récente annule le rappel
+en attente. Sur le fil client, dans les 1 500 ms suivant la réception, le lecteur
+vérifie la session, la dimension, la proximité, le bloc et la BlockEntity déjà
+présente dans le chunk chargé. Il ne charge aucun chunk et n'ouvre aucun menu.
+
+`monde.json.peintures.t` date la lecture locale. Chaque ligne de `lignes`
+référence par `i` un bloc de **cette même trame**. `rgb` vient de
+`MetaMachine.getPaintingColor()`. Pour un Input Bus, `ds` vient séparément
+de `isDistinct()`. Le [lecteur commun](../../monifactory_assistant/mcp_server/ports.py)
+vérifie les identités `machine_epoch` et les liens réciproques avec les
+contrôleurs formés avant de rapprocher peinture et base. Une nouvelle session,
+un bloc remplacé, des droits révoqués ou une trame périmée ne réutilisent
+jamais une couleur mémorisée.
+
+Dans GTCEu 7.5.3, `-1` est `UNDYED`. Pour une peinture, `ColorSprayBehaviour`
+utilise `DyeColor.getMapColor().col`. Seule une correspondance exacte donne
+le nom anglais. Ainsi `0` vaut `#000000` sans nom, et Black vaut `#191919`.
+Une ligne sans mesure, une lecture impossible ou un ancien client donnent
+`unknown`. Voir [les champs MCP](outils.md#couleurs-des-pièces-gregtech).
+
+Pour une nouvelle recette, `RecipeHandlerList` affecte un Input Bus distinct
+à `BUS_DISTINCT`, quelle que soit sa peinture. `RecipeRunner` l'essaie seul.
+Les capacités d'objets et de fluides ne contournent pas cette isolation.
+Le groupe de sortie initial reste `UNDYED`. Hors Distinct,
+`RecipeHelper.addToRecipeHandlerMap` partage les entrées sans peinture entre
+les groupes de couleur. Une sortie doit être sans peinture ou du groupe choisi.
+Une combinaison compatible ne prouve ni quantité disponible, ni place en
+sortie, ni alimentation réelle, ni transfert AE2.
+
 ## AE2 et droits de lecture
 
 [PatternsMe](../../mod/src/main/java/fr/assistantia/PatternsMe.java) en solo et
@@ -251,7 +292,7 @@ Avec Node.js et un JDK 17, ces tests rejouent les deux scripts, les contrôles
 de contexte, la visée native, la déconnexion et la cadence des relevés.
 
 ```sh
-python -m unittest tests.test_server_base tests.test_server_patterns tests.test_kubejs_exports tests.test_world_identity tests.test_logout_world_references
+python -m unittest tests.test_mcp_ports tests.test_server_base tests.test_server_patterns tests.test_kubejs_exports tests.test_world_identity tests.test_logout_world_references
 ```
 
 Les scénarios `diagnostics` et `erreurs` du [banc GregTech](../../tests/js/serveur_base.js)
@@ -443,3 +484,36 @@ identique, le changement de CPU, le tri des grilles, le refus après lecture d'u
 d'un provider, la reconnexion, le rechargement du script, les plafonds et le repli sans
 collections Java. Pour les machines, il vérifie un remplacement à la même position
 et une perte de droit suivie d'un retour d'accès.
+
+## Essai de peinture du 23 décembre 2026 sur copies
+
+Le JAR `shared.91` a été compilé sous JDK 17. Les copies muettes utilisaient
+Forge 47.4.13, GTCEu 7.5.3, le script client 24 et le script serveur 16
+inchangé. Le pilote de test a appelé les setters natifs sur le serveur de la
+copie. Il n'a joué ni clic de bombe de peinture, ni fabrication, ni transfert.
+
+Les cinq pièces étaient un LV Input Bus, un LV Output Bus, une LV Input Hatch,
+une EV Nonuple Input Hatch et une HV Output Hatch. Contrôler successivement
+l'état sans peinture, Red et Blue sur des pièces différentes, le changement
+du bus Red en Blue avec Distinct activé, le retrait des peintures avec Distinct
+désactivé, la réapplication puis la reconnexion.
+
+- En solo, les six trames et leurs bases attribuées ont fourni 30 mesures
+  concordantes. Le premier arrêt a échoué dans LWJGL pendant l'indexation EMI
+  après la sauvegarde. La reprise du monde puis l'arrêt après export EMI ont réussi.
+- Sur serveur dédié local, le premier démarrage est resté au menu. La connexion
+  directe a permis les cinq premières observations complètes. Le lecteur MCP
+  en stdio a restitué Red (`10040115`, `#993333`), Blue (`3361970`, `#334CB2`)
+  et le changement de Distinct. Le retrait a produit `-1` sur les cinq pièces.
+  Après reconnexion, les cinq valeurs et le mode du bus concordaient encore
+  dans la trame Forge de la nouvelle session. Le délai du pilote a expiré avant
+  le renouvellement de la base. L'assertion de six paires monde/base a donc
+  échoué avec cinq paires valides. La dernière proximité a été vérifiée
+  séparément, sans joindre la base précédente. La requête multibloc après
+  reconnexion sur serveur dédié reste à vérifier. Les deux processus de ce
+  dernier essai se sont arrêtés avec un code nul.
+- `tests.test_mcp_ports` utilise une façade fictive. Le test de bout en bout
+  simule le niveau client et ses MetaMachines, exerce le pont Java et le fichier
+  produit puis interroge `machines` et `multiblocks` par JSON-RPC. Il distingue
+  les deux moules et les neuf cuves du Nonuple partagés des références de chaque
+  contrôleur. Les cas de refus, de remplacement et de reconnexion sont simulés.

@@ -26,6 +26,7 @@ public final class EchangesKubeJS {
 
     private static volatile Reception recu = new Reception("", 0);
     private static volatile String erreur = "";
+    private static long dernierMonde;
 
     private EchangesKubeJS() {}
 
@@ -103,14 +104,25 @@ public final class EchangesKubeJS {
      * Relevé du serveur déjà accepté par le script pour ce contexte : seules ses parties sont lues
      * ici ; assemblage, contrôle de dimension, annotation et écriture se font en arrière-plan.
      */
-    public static boolean transmettreMonde(
+    public static synchronized boolean transmettreMonde(
             CompoundTag donnees, int parties, String monde, String session, String dimension) {
         if (donnees == null || parties < 1 || parties > 30) return false;
         String[] textes = new String[parties];
         for (int i = 0; i < parties; i++) textes[i] = donnees.getString("p" + i);
+        boolean marque =
+                !texte(monde).isEmpty()
+                        && !texte(session).isEmpty()
+                        && monde.equals(donnees.getString("assistant_monde"))
+                        && session.equals(donnees.getString("assistant_session"));
         Ecritures.publier(
                 DOSSIER.resolve("monde.json"),
-                new ReleveMonde(textes, texte(monde), texte(session), texte(dimension)));
+                new ReleveMonde(
+                        textes,
+                        texte(monde),
+                        texte(session),
+                        texte(dimension),
+                        ++dernierMonde,
+                        marque));
         return true;
     }
 
@@ -141,12 +153,22 @@ public final class EchangesKubeJS {
     static final class ReleveMonde extends Ecritures.Contenu {
         private final String[] parties;
         private final String monde, session, dimension;
+        private final long numero, reception = System.currentTimeMillis();
+        private final boolean marque;
 
-        ReleveMonde(String[] parties, String monde, String session, String dimension) {
+        ReleveMonde(
+                String[] parties,
+                String monde,
+                String session,
+                String dimension,
+                long numero,
+                boolean marque) {
             this.parties = parties;
             this.monde = monde;
             this.session = session;
             this.dimension = dimension;
+            this.numero = numero;
+            this.marque = marque;
         }
 
         protected byte[] produire() throws java.io.IOException {
@@ -162,7 +184,9 @@ public final class EchangesKubeJS {
             trame.remove("monde_actif");
             trame.remove("session_monde");
             trame.remove("dimension_monde");
-            trame.addProperty("recu", System.currentTimeMillis());
+            // Une extension Forge ne peut jamais provenir du texte réseau.
+            trame.remove("peintures");
+            trame.addProperty("recu", reception);
             if (!monde.isEmpty()) {
                 // Une trame d'une autre dimension (changement en cours) n'est jamais écrite.
                 JsonElement valeur = trame.get("dimension");
@@ -173,11 +197,41 @@ public final class EchangesKubeJS {
                 trame.addProperty("session_monde", session);
                 trame.addProperty("dimension_monde", dimension);
             }
+            if (marque) {
+                var cibles = PeinturesGregTech.cibles(trame, reception);
+                if (!cibles.isEmpty()) {
+                    // Ni accès au niveau sur le rédacteur, ni attente du client sous verrou.
+                    Minecraft.getInstance().execute(() -> completer(trame, cibles));
+                    return null;
+                }
+            }
             return Ecritures.serialiser(trame, true).getBytes(StandardCharsets.UTF_8);
         }
 
+        private void completer(JsonObject trame, java.util.List<PeinturesGregTech.Cible> cibles) {
+            synchronized (EchangesKubeJS.class) {
+                // Une trame plus récente (même un refus) annule le rappel en attente.
+                if (numero != dernierMonde) return;
+                if (!monde.equals(IdentiteMonde.monde())
+                        || !session.equals(IdentiteMonde.session())) return;
+                PeinturesGregTech.relever(trame, cibles, dimension, reception);
+                Ecritures.publier(
+                        DOSSIER.resolve("monde.json"),
+                        new Ecritures.Contenu() {
+                            protected byte[] produire() throws java.io.IOException {
+                                return Ecritures.serialiser(trame, true)
+                                        .getBytes(StandardCharsets.UTF_8);
+                            }
+
+                            protected void ecrit() {
+                                ReleveMonde.this.ecrit();
+                            }
+                        });
+            }
+        }
+
         protected void ecrit() {
-            recu = new Reception(cle(monde, session, dimension), System.currentTimeMillis());
+            recu = new Reception(cle(monde, session, dimension), reception);
         }
     }
 

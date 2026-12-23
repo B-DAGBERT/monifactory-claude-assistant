@@ -66,6 +66,25 @@ Le résultat structuré est limité à 6 000, 14 500 ou 32 000 octets UTF-8 en J
 
 `history.periods` sépare proximité et base. Avec quatre échantillons, les moitiés de la fenêtre sont comparées. Les intervalles de plus de 7,5 s restent sans mesure. Les arrêts comptés sont des transitions observées. Les variations nettes de réserves sont en EU par seconde écoulée. Le ratio historique `seconds_at_net_draw` suppose une baisse sans remontée avec couverture continue de l’intervalle entre le premier et le dernier point. Voir les [limites](limites-connues.md).
 
+## Couleurs des pièces GregTech
+
+Consulter `game_status` et `coverage.port_paint`, puis `machines` avec
+`{"mode":"nearby","search":"vacuum_freezer","detail":"detailed"}`.
+Passer la position d'un contrôleur ou d'une pièce à `multiblocks`, par exemple
+`{"position":[10,64,20],"detail":"detailed"}`. Suivre les curseurs. On peut
+aussi chercher directement `input_bus` ou `output_hatch` dans `machines`.
+
+Sur chaque pièce, lire `paint.state` (`painted`, `undyed` ou `unknown`),
+`raw`, `rgb`, `dye` ou `reason` dans `paint`. Comparer ses `source` et
+`age_ms` à ceux des contenus. `distinct` et `handler_group` distinguent
+le réglage du bus du groupe effectif. Examiner `ctrl`, `circuit`, `o`, `fl`
+et les éventuels indicateurs de couverture partielle. Pour chaque contrôleur,
+`port_routing.groups` énumère les entrées et sorties compatibles par couleur,
+`unknown` les positions non classées. Un conflit de modes suspend le classement.
+Le bilan `physical_ports` déduplique les pièces par position sur la sélection
+entière. Ne pas additionner ses répétitions sur plusieurs pages ni compter une
+cuve par contrôleur. [Collecte et règles natives](collecte.md#peinture-des-bus-et-hatches-gregtech).
+
 ## V3 · Cibles, contraintes et preuves
 
 La négociation stdio annonce `3.1`. Les douze noms et les appels V2 restent admis. Lire `status`, `scope`, `sources`, `source_skew_ms`, `limitations`, `truncated` et les dates avant les chiffres. Une preuve relie les paramètres au contenu, aux diagnostics et aux révisions des sources. Pour paginer, conserver les filtres et le niveau de détail. Après changement de révision, reprendre sans curseur et sans réutiliser l’ancienne preuve.

@@ -199,6 +199,7 @@ class Snapshot:
                     "coffre_ouvert",
                     "version_script",
                     "version_mod",
+                    "versions_chargees",
                 ):
                     if self.state.get(field) != state.get(field):
                         raise Replaced("État du joueur remplacé pendant le calcul.")
@@ -394,13 +395,18 @@ class Snapshot:
         if self.revoked:
             self.limits.append("Accès révoqué ou incertain. Vues de base et ME suspendues.")
             return {}, {}
-        if base and world:
+        if world:
             local = {
                 tuple(p): b
                 for b in world["blocs"]
                 if isinstance(b, dict) and (p := position(b.get("p"))) and identifier(b.get("b"))
             }
-            for m in base["machines"]:
+            if len(local) != len(world["blocs"]):
+                self.conflicts.append("Blocs de proximité invalides ou dupliqués.")
+                self.sources["monde"].status = "CONFLICT"
+                self._surveys = {}, {}
+                return self._surveys
+            for m in base.get("machines", []):
                 other = local.get(tuple(m["p"]))
                 if other and (
                     other["b"] != m["b"]
@@ -419,6 +425,11 @@ class Snapshot:
                     break
         self._surveys = world, base
         return self._surveys
+
+    def port_details(self):
+        from .ports import details
+
+        return details(self)
 
     def me(self):
         self.surveys()

@@ -40,6 +40,14 @@ uniquement par le client et le passage de huit observations à six conteneurs lo
 `test_world_freshness` vérifie
 le résumé et le tableau Base avec et sans température, y compris après redémarrage.
 
+## Peinture et Distinct
+
+[Le lecteur des pièces](../../monifactory_assistant/mcp_server/ports.py) est commun
+à `machines` et `multiblocks` en détail. Garder les contenus et la peinture datés
+séparément. Vérifier les liens dans les deux sens et compter une seule fois
+chaque position partagée. Rejouer `tests.test_mcp_ports`, `tests.test_server_base`
+et `tests.test_mcp_electricity`. Voir [les groupes GregTech](../mcp/collecte.md#peinture-des-bus-et-hatches-gregtech).
+
 ## Tests à lancer
 
 Lancer ces tests depuis la racine du dépôt avec Python et le JDK 17.

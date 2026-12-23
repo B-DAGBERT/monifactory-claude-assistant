@@ -368,8 +368,11 @@ def machines(s: Snapshot, mode, location, search, radius, item, detail):
         selected = selected[:1]
     obs = []
     diagnosis = []
+    ports = s.port_details() if detail == "detailed" else {}
     for i, (dist, p, m) in enumerate(selected):
         row = _projection(m, detail)
+        if p in ports:
+            row.update(ports[p])
         row["distance"] = round(dist, 2)
         obs.append(row)
         if i < 10:

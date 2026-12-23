@@ -16,6 +16,7 @@ from . import (
     inspection,
     multiblocks,
     patterns,
+    ports,
     power,
     recipes,
     stock,
@@ -250,6 +251,8 @@ def envelope(name, q, s, report, estimated):
     page = []
     for row in rows[start : start + q.limit]:
         rec = _clean(row, cuts)
+        if name in ("machines", "multiblocks") and q.detail == "detailed":
+            ports.add_ages(rec, s.now)
         width = len(encode(rec)) + 1
         if width > remaining:
             if page:
@@ -463,8 +466,14 @@ class Service:
             ):
                 return {"summary": "Relevé de base indisponible pour cette session."}
             try:
-                return (power if name == "power" else multiblocks).query(
-                    base, q.position, q.detail, q.simulation
+                if name == "power":
+                    return power.query(base, q.position, q.detail, q.simulation)
+                return multiblocks.query(
+                    base,
+                    q.position,
+                    q.detail,
+                    q.simulation,
+                    ports=s.port_details() if q.detail == "detailed" else None,
                 )
             except power.RunningLoad as exc:
                 return {"summary": str(exc), "limitations": [str(exc)]}

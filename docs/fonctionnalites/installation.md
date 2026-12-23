@@ -35,6 +35,6 @@ Vérifier sur une copie la mise à jour, le refus avec jeu ouvert et le retour a
 
 ## Diagnostic MCP
 
-La [migration MCP V3](../mcp/installation.md) conserve les deux lanceurs et le verrou Python. Vérifier séparément le lecteur démarré, le client 24, le JAR `shared.90` et les capacités du serveur 16. L’archive serveur reste indépendante de l’installation personnelle.
+La [migration MCP V3](../mcp/installation.md) conserve les deux lanceurs et le verrou Python. Vérifier séparément le lecteur démarré, le client 24, le JAR chargé et les capacités du serveur 16. Avec GTCEu 7.5.3, `shared.91` ajoute la [peinture des pièces](../mcp/collecte.md#peinture-des-bus-et-hatches-gregtech). Avec `shared.90`, la peinture reste inconnue. L’archive serveur reste indépendante de l’installation personnelle.
 
 Après l’installation normale, les lanceurs **Installer MCP.command** et **Installer MCP.bat** appellent [la commande MCP](../../monifactory_assistant/commands/mcp.py). Elle installe un SDK isolé, sauvegarde le TOML et teste la connexion à Codex. [Mise à jour, retrait et retour arrière](../mcp/installation.md). Vérifier `tests.test_mcp_server.InstallTests`.

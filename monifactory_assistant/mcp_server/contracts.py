@@ -133,7 +133,7 @@ TOOLS = {
     ),
     "machines": (
         Machines,
-        "Inspecter le bloc visé, colonne, groupe, voisins, arrêts. item = résultat attendu pour diagnostiquer une recette.",
+        "Inspecter le bloc visé, colonne, groupe, voisins, arrêts. En détail, peinture et Distinct des bus et hatches. item = résultat attendu pour diagnostiquer une recette.",
     ),
     "stock": (
         Stock,
@@ -153,7 +153,7 @@ TOOLS = {
     ),
     "multiblocks": (
         Structures,
-        "Contrôleurs, hatches, coils, Cleanroom, maintenance et overclock. Simuler un remplacement de hatches.",
+        "Contrôleurs, hatches, coils, Cleanroom, maintenance et overclock. En détail, couleurs, Distinct et groupes d’entrées et sorties. Simuler un remplacement de hatches.",
     ),
     "transport": (
         Transport,

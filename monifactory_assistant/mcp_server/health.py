@@ -6,10 +6,11 @@ import re
 from collections import Counter
 
 from . import __version__
+from .ports import PAINT_MOD
 from .recipes import number
 from .snapshots import Source, digest
 
-EXPECTED = {"client": 24, "server": 15, "mod": "1.0.0-shared.90"}
+EXPECTED = {"client": 24, "server": 15, "mod": PAINT_MOD}
 
 
 def categories(values):
@@ -148,7 +149,10 @@ def producers(s):
     mismatch = [
         k
         for k, v in versions.items()
-        if v is not None and v != EXPECTED[k] and not (k == "server" and v == 16)
+        if v is not None
+        and v != EXPECTED[k]
+        and not (k == "server" and v == 16)
+        and not (k == "mod" and v == "1.0.0-shared.90")
     ]
     status = "unknown" if None in versions.values() else "matched"
     if mismatch:
@@ -190,6 +194,7 @@ def producers(s):
     except (OSError, ValueError, TypeError, RecursionError):
         pass
     ms = base.get("machines", [])
+    ports = s.port_details()
     return {
         "connected": True,
         "readiness": readiness(world, base, me, status == "conflict"),
@@ -202,10 +207,12 @@ def producers(s):
             "different": mismatch,
             "supported_server": [15, 16],
             "recommended_server": 16,
+            "supported_mod": ["1.0.0-shared.90", PAINT_MOD],
         },
         "collection_errors": errors,
         "catalog": catalog,
         "coverage": {
+            "port_paint": dict(Counter(p["paint"]["state"] for p in ports.values())),
             "machines": len(ms) if base else None,
             "dated_stations": sum(bool(number(m.get("sample_ms"))) for m in ms) if base else None,
             "station_identities": sum(bool(number(m.get("machine_epoch"))) for m in ms)

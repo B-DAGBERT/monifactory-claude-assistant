@@ -314,10 +314,13 @@ def query(
     position: Pos | None = None,
     detail: str = "normal",
     simulation: MultiblockSimulation | None = None,
+    *,
+    ports: dict | None = None,
 ) -> dict:
     """Inspecter une structure ou ses pièces présentes dans une seule trame autorisée."""
     all_machines = machines(base)
     # Même règle que recipes pour rattacher une Cleanroom à ses receveurs explicites.
+    from .ports import physical_ports, routing
     from .recipes import machines as linked_machines
 
     rooms = {
@@ -391,11 +394,16 @@ def query(
             )
         if detail != "summary":
             row["parts"] = [
-                {"position": q, "block": a["b"]}
+                {"position": q, "block": a["b"], **(ports or {}).get(q, {})}
                 for q, a in sorted(parts.items())
                 if detail == "detailed"
                 or any(k in a["b"] for k in ("energy_", "diode", "hull", "maintenance"))
             ]
+            if detail == "detailed" and ports and formed and row["parts_complete"]:
+                if groups := routing(p, row["parts"]):
+                    row["port_routing"] = groups
+                    if groups["unknown"]:
+                        limits.add("Peinture, mode Distinct ou lien de pièce non confirmé.")
         if inputs and m["b"] in (CLEANROOM, EBF, FREEZER) and not missing and formed:
             row["estimated"] = profile(inputs, is_room)
             if row["active_recipe_eut"] is not None:
@@ -492,6 +500,7 @@ def query(
         limits.add("Aucun Controller correspondant dans le relevé accessible.")
     return {
         "summary": f"{len(rows)} multibloc(s) observé(s), {len(diagnosis)} alerte(s).",
+        **(physical_ports(rows) if detail == "detailed" and ports else {}),
         "observations": rows,
         "diagnosis": diagnosis,
         "limitations": sorted(limits),

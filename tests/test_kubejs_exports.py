@@ -29,6 +29,80 @@ public enum FMLPaths {GAMEDIR;public java.nio.file.Path get(){return java.nio.fi
 """,
 }
 
+PORT_SOURCES = [
+    str(JAVA / filename)
+    for filename in (
+        "Ecritures.java",
+        "EchangesKubeJS.java",
+        "ApiIndicateurs.java",
+        "PeinturesGregTech.java",
+    )
+]
+PORT_STUBS = {
+    **EXCHANGE_STUBS,
+    "net.minecraft.core.BlockPos": """
+public record BlockPos(int getX, int getY, int getZ) {}
+""",
+    "net.minecraft.world.level.ChunkPos": """
+public class ChunkPos {
+ public final int x,z;
+ public ChunkPos(int x,int z){this.x=x;this.z=z;}
+ public ChunkPos(net.minecraft.core.BlockPos p){this(p.getX()>>4,p.getZ()>>4);}
+ public int hashCode(){return 31*x+z;}
+ public boolean equals(Object o){return o instanceof ChunkPos c&&x==c.x&&z==c.z;}
+}
+""",
+    "net.minecraftforge.registries.ForgeRegistries": """
+public class ForgeRegistries {public static final ForgeRegistries BLOCKS=new ForgeRegistries();
+ public String getKey(String id){return id;}}
+""",
+    "fr.assistantia.IdentiteMonde": """
+public class IdentiteMonde {public static String active="2".repeat(32);
+ public static String monde(){return "m1_"+"1".repeat(64);}
+ public static String session(){return active;}}
+""",
+    "com.gregtechceu.gtceu.api.machine.feature.multiblock.IDistinctPart": """
+public interface IDistinctPart {boolean isDistinct();}
+""",
+    "com.gregtechceu.gtceu.api.machine.IMachineBlockEntity": """
+public interface IMachineBlockEntity {MetaMachine getMetaMachine();}
+""",
+    "com.gregtechceu.gtceu.api.machine.MetaMachine": """
+public class MetaMachine implements com.gregtechceu.gtceu.api.machine.feature.multiblock.IDistinctPart {
+ public int color=-1, reads; public boolean distinct, error;
+ public boolean isDistinct(){return distinct;}
+ public int getPaintingColor(){reads++; if(error) throw new IllegalStateException(); return color;}
+}
+""",
+    "net.minecraft.client.Minecraft": """
+import net.minecraft.core.BlockPos;
+import com.gregtechceu.gtceu.api.machine.*;
+public class Minecraft {
+ private static final Minecraft INSTANCE=new Minecraft();
+ public static Minecraft getInstance(){return INSTANCE;}
+ public final Options options=new Options();
+ public static class Options {public String languageCode="fr_fr";}
+ public final Minecraft level=this, player=this;
+ public final java.util.Map<BlockPos,Entity> blocks=new java.util.HashMap<>();
+ public final java.util.Queue<Runnable> calls=new java.util.concurrent.ConcurrentLinkedQueue<>();
+ public boolean loaded=true;
+ public void execute(Runnable r){calls.add(r);}
+ public boolean isSameThread(){return Thread.currentThread().getName().equals("main");}
+ public Minecraft dimension(){return this;}
+ public String location(){return "test:world";}
+ public net.minecraft.world.level.ChunkPos chunkPosition(){return new net.minecraft.world.level.ChunkPos(0,0);}
+ public Minecraft getChunkSource(){return this;}
+ public Minecraft getChunkNow(int x,int z){return loaded&&x==0&&z==0?this:null;}
+ public java.util.Map<BlockPos,Entity> getBlockEntities(){return blocks;}
+ public record Entity(BlockPos getBlockPos,String getBlock, MetaMachine getMetaMachine) implements IMachineBlockEntity {
+  public Entity getBlockState(){return this;}
+  public Minecraft getLevel(){return INSTANCE;}
+  public boolean isRemoved(){return false;}
+ }
+}
+""",
+}
+
 EXCHANGE_TEST = r"""
 package fr.assistantia;
 import com.google.gson.*;
@@ -325,8 +399,8 @@ class KubeJSExchangeTests(JavaContract):
 
     def test_kubejs_exchanges_fingerprint_quests_and_relay_server_frames_off_thread(self):
         output = self.compile_and_run(
-            EXCHANGE_STUBS,
-            [str(JAVA / "Ecritures.java"), str(JAVA / "EchangesKubeJS.java")],
+            PORT_STUBS,
+            PORT_SOURCES,
             "fr.assistantia.EchangesKubeJSTest",
             extra=[("fr/assistantia/EchangesKubeJSTest.java", EXCHANGE_TEST)],
         )

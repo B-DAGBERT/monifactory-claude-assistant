@@ -28,6 +28,16 @@ identités correspondent. Une trame ancienne sans identité conserve l’inventa
 
 Le client lit les Drawers synchronisés à proximité. Les autres indicateurs proviennent du serveur intégré ou, à distance, du script serveur avec le script client 20. Depuis la version 9 du script serveur, chaque face connectée des câbles AE2 peut porter un repère. La version 10 envoie un repère par bloc de câble GregTech, sur une ligne de huit champs dont le dernier code les faces occupées par les connexions. Le client ignore les repères de câbles GregTech d’un script serveur plus ancien. Depuis la version 13, le script serveur marque les [canaux AE2 libres](reseau-me.md#canaux-sur-les-câbles) avec un `+` ou indique `?` si le trajet est inconnu. Le client ignore les anciens compteurs de consommation AE2 sans signe. Le ticket de présence contient les options demandées. Le relevé distant réutilise le parcours des chunks chargés et ses contrôles d’accès. Le serveur privilégie les repères proches, à distance égale par coordonnées, option et face. Un paquet contient au plus 180 lignes et 20 000 caractères. Le client vérifie le ticket, la dimension, la distance et l’identité du bloc. Un changement de monde ou d’options invalide le relevé. À expiration, les anciens indicateurs disparaissent. Le rendu utilise le dernier relevé reçu.
 
+## Lecture des pièces GregTech
+
+Dans `EchangesKubeJS.ReleveMonde`, la peinture est un complément local à la
+trame marquée du serveur 16. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
+consulte uniquement les BlockEntities autorisées déjà chargées. Une nouvelle
+trame ou une déconnexion annule le rappel précédent. Vérifier la révocation,
+le changement de bloc et la reconnexion avec `tests.test_mcp_ports`, puis
+[contrôler le trajet natif](../mcp/collecte.md#peinture-des-bus-et-hatches-gregtech)
+en solo et sur une copie multijoueur.
+
 ## Tests à lancer
 
 ```sh
