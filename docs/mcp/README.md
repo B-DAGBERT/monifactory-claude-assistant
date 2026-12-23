@@ -4,7 +4,7 @@ Le serveur MCP local donne accès aux relevés de **ta propre instance** en lect
 
 Le [guide de relevé en jeu](mesures-v3.md) précise les délais, les données requises et les situations où le serveur dédié doit évoluer.
 
-La [qualification du lecteur 3.1 avec le serveur 16](qualification-v3.md) couvre les lectures dédiées. Les corrections de calcul chargent au démarrage d’un nouveau processus MCP. Aucun second remplacement du script serveur 16 n’est requis pour ces corrections.
+Le lecteur **3.2** distingue les [patterns omis](outils.md#v32--couverture-ae2) des [autocrafts en cours](autocrafts-v32.md). Il suit aussi les [tampons](flux-v32.md) et les [échéances de prévision](previsions-v32.md). Un nouveau client charge le lecteur du dépôt. Le serveur 16 reste lisible. Les motifs de rejet et les retours attendus par les CPU nécessitent le script dédié 17. Voir la [qualification](qualification-v3.md).
 
 ## Premier essai
 

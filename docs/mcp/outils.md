@@ -13,7 +13,7 @@ Tous acceptent `detail` parmi `summary`, `normal` (défaut) et `detailed`, `limi
 | `stock`       | `source` parmi `all`, `personal`, `me`, `container`, `machine`, `history`. `item`, `position` et `quantity` facultatifs.                                                                                          | `{"item":"gtceu:diamond_dust","quantity":1000}`                                                       |
 | `recipes`     | `item` obligatoire, texte anglais, ID ou #tag. `quantity` et `sort` parmi `stock`, `time`, `energy`, `cost`, `machines` et `yield`.                                                                               | `{"item":"gtceu:exquisite_diamond_gem","quantity":100,"sort":"time"}`                                 |
 | `power`       | `position` facultative, sinon tous les réseaux. `simulation` peut fixer ampères, charges EU/t, simultanéité, réserve et production.                                                                               | `{"position":[10,65,20],"simulation":{"amps":[{"position":[9,65,20],"amps":4}],"simultaneous":true}}` |
-| `patterns`    | Sortie ou recette exacte facultative. Pour une sortie, quantité additionnelle à examiner sur chaque grille autorisée.                                                                                             | `{"item":"ae2:cell_component_16k","quantity":2}`                                                      |
+| `patterns`    | `mode` parmi `analysis` par défaut, `coverage`, `variants` et `jobs`. Sortie ou recette exacte facultative en analyse. `quantity` seulement pour une sortie en analyse.                                           | `{"item":"ae2:cell_component_16k","quantity":2}`                                                      |
 | `multiblocks` | `position` de contrôleur ou de pièce facultative, `simulation` pour les entrées, les dimensions extérieures et la propreté.                                                                                       | `{"simulation":{"compare_cleanroom":true,"size":[9,7,9],"cleanliness":0}}`                            |
 | `transport`   | `position` de départ ou bloc visé, `kind` parmi `item` et `fluid`, `item` facultatif, `depth` de 1 à 128, par défaut 48 sauts par segment.                                                                        | `{"position":[10,64,5],"kind":"item","item":"gtceu:raw_diamond"}`                                     |
 | `production`  | Un produit exact, une position ou le poste visé. Quantité finie ou cadence. Voir les hypothèses V3.                                                                                                               | `{"item":"gtceu:graphite_dust","target_per_min":120,"detail":"detailed"}`                             |
@@ -166,16 +166,41 @@ Pour `power`, exemple de trois départs différés, à des positions fictives. L
 
 `patterns.autocraft` simule une nouvelle commande. Suivre `first_gap.path`, `providers` et `cpu` dans la même grille. `stock_conflict` écarte les comptes incompatibles. Les champs `blocked_job` et `result_returned` restent inconnus sans preuve spécifique. `mining` avec `intent=obtain` privilégie les stocks visibles. Avec `mine`, le journal des filons est prioritaire. `audit` permet de remonter d’une intervention à sa preuve, si elle tient dans la réponse. L’ordre ne suppose aucun objectif réactivé.
 
+## V3.2 · Couverture AE2
+
+Pour faire le tour d’une base, commencer par les trois lectures suivantes. Elles fonctionnent sans charger le catalogue EMI. Un curseur reste valable pour le même relevé et les mêmes filtres.
+
+| Demande à `patterns`                           | Lecture                                                                                                                            |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `{"mode":"coverage","detail":"detailed"}`      | Tous les providers accessibles. Les incohérences et les plus grands écarts passent en tête.                                        |
+| `{"mode":"variants","item":"minecraft:stick"}` | Alternatives d’une sortie exacte, par définition et entrée. Reprendre par `offset` sur les pages suivantes jusqu’à `option_count`. |
+| `{"mode":"jobs"}`                              | [Tâches en cours et retours attendus](autocrafts-v32.md). `item` facultatif pour une sortie précise.                               |
+
+`pattern_coverage` distingue les définitions de recettes, les associations distinctes à des providers et les occurrences annoncées par AE2. Une recette installée sur deux providers de la même grille donne une définition et deux associations. Une seconde copie sur le premier provider ajoute une occurrence et un doublon. Le format 2 retranche les doublons avant de calculer `gap`. Un écart du serveur 16 reste inexpliqué à l’échelle de l’occurrence.
+
+En format 2, lire `rejections` en détail. `index` désigne le rang dans la liste d’AE2 à partir de zéro. L’emplacement physique d’une carte reste inconnu. `recipe` ne figure que si l’ID de recette est disponible et valide. `reasons_complete=false` interdit de ventiler l’intégralité des refus.
+
+| Motif                                                                                           | Contrôle utile                                                                                                                    |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `tagged_input`, `tagged_output`, `secondary_key`                                                | Vérifier le pattern dans le terminal. Une clé avec données propres ne peut pas être remplacée automatiquement par son ID de base. |
+| `variant_limit`, `variant_budget`, `mixed_options`                                              | Vérifier le nombre, les quantités et l’unité des alternatives.                                                                    |
+| `input_count`, `output_count`, `invalid_key`, `invalid_amount`, `invalid_pattern`, `read_error` | Comparer les lignes avec la recette dans le jeu. Le collecteur n’accorde aucun stock sur une entrée illisible.                    |
+| `provider_limit`, `pattern_limit`, `payload_limit`                                              | Limite du relevé. Ne pas supprimer une carte sur ce seul motif.                                                                   |
+
+Pour les [circuits universels](recettes.md#circuits-universels), contrôler `circuit_review` et le signal `verify_universal_circuit` sur les Crafting Patterns dont la recette est identifiée.
+
+En analyse, les grandes listes présentent douze choix et `more_options` invite à interroger `variants`. Les plafonds du planificateur de quantité restent distincts des capacités de lecture. `history` complète le diagnostic par les [variations des tampons](flux-v32.md) et [l’état des prochaines vérifications](previsions-v32.md).
+
 ## V3.1 · Mesures locales et simulation
 
-Avec `game_status`, vérifier `readiness` et `coverage`. Les capacités dépendent des champs présents. La version recommandée pour le serveur dédié est 16. Voir [les mesures et les délais de collecte](mesures-v3.md).
+Avec `game_status`, vérifier `readiness` et `coverage`. Les capacités dépendent des champs présents. Les premières preuves d’identité apparaissent avec le serveur 16. Le serveur 17 complète le diagnostic. Voir [les mesures et les délais de collecte](mesures-v3.md).
 
 | Outil     | Exemple                                                             | Résultat et limites                                                                                                                                                                                   |
 | --------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `history` | `{"mode":"shortages","seconds":60}`                                 | Stockages locaux en baisse menacés à 60 min, sans cumul. De 6 à 60 s, filtre `item` possible.                                                                                                         |
 | `history` | `{"mode":"yesterday"}`                                              | Deux fenêtres de 60 s au même emplacement, sans `position` ni `item`. Un appel ordinaire par position sur au moins 60 s renvoie aussi `yesterday` si disponible.                                      |
 | `history` | `{"mode":"validation","item":"gtceu:graphite_dust","seconds":3600}` | Écarts observés après les prévisions. Position et ID facultatifs. `score` par horizon uniquement avec un ID. La durée filtre les dates de vérification.                                               |
-| `history` | `{"mode":"buffers","item":"gtceu:ethylene"}`                        | Deux derniers scans de base, en 600 s par défaut. ID obligatoire, position facultative. Chaque variation situe le poste, l’unité, le côté et les deux dates.                                          |
+| `history` | `{"mode":"buffers","item":"gtceu:ethylene"}`                        | Séquence récente de scans de base compatibles, en 600 s par défaut. ID obligatoire, position facultative. Chaque variation situe le poste, l’unité, le côté et les deux dates.                        |
 | `audit`   | `{"detail":"detailed","iv_target":"gtceu:iv_macerator"}`            | `iv_project` chiffre un projet unique pour un ID `gtceu:iv_*`. Les huit premiers manques sont intégrés. Au-delà, suivre les lignes `iv_project_gap`. Ne pas y additionner le scénario de coque seule. |
 
 Le mode `position` reste la valeur par défaut. Les modes spécialisés excluent `simulation`. La limite habituelle de 1 à 3 600 secondes s’applique à `validation` et `buffers`. Si `forecast_eligible=false`, ne pas annoncer d’autonomie sur la seule foi de `seconds_at_net_draw`. Même quand une tendance est admise, le stock utilisable après réservations reste inconnu.

@@ -1,5 +1,13 @@
 # Limites connues du MCP
 
+## V3.2
+
+Le client 24 limite certaines listes EMI à trois membres. Pour les [circuits universels](recettes.md#circuits-universels), le lecteur sépare le candidat du registre local, l’export EMI et les alternatives de la carte. Sur les autres tags, consulter les variantes AE2 et le jeu avant de conclure à une absence.
+
+Le format 2 explique les omissions qu’il peut décrire. Un ancien relevé ne permet pas de retrouver une variante ou une carte supprimée. Les quantités d’une entrée à données secondaires restent inconnues. L’indice d’une occurrence dépend de l’ordre fourni par AE2. Comparer les positions et les sorties lors d’un nouveau scan.
+
+La couverture des CPU est indépendante des omissions de patterns uniquement avec une preuve dédiée valide. Une tâche disparue peut avoir été terminée, annulée ou remplacée. Les retours sondés sont partiels, même quand aucun n’apparaît. Les soldes locaux des machines ne mesurent pas la livraison de bout en bout. Une prévision ne se compare qu’à un stock encore visible et suivi sans interruption.
+
 ## Historique V2
 
 **Règle de lecture.** La priorité décrit l’impact. La confiance décrit les preuves. P0 correspond à un danger immédiat confirmé sur la télémétrie disponible, P1 à un blocage important, P2 à une limitation ou à un risque de production à examiner, P3 à une optimisation et INFO à un constat. Un signal `possible` ou `estimated` reste conditionnel. Une case absente ou `null` n’autorise pas à supposer zéro.

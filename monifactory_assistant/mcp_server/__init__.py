@@ -1,3 +1,3 @@
 """Monifactory MCP. Importer ce paquet n'ouvre ni pont, ni interface, ni connexion."""
 
-__version__ = "3.1"
+__version__ = "3.2"

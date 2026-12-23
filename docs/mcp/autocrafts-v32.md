@@ -1,0 +1,60 @@
+# Suivi des autocrafts AE2 en V3.2
+
+Demander « Quels Crafting CPU travaillent et quels retours attendent-ils ? » Pour suivre une tâche, laisser un autocraft déjà en cours et comparer plusieurs relevés près du réseau ME. L’outil `patterns` lit les observations locales. Il ne lance, ne reprend et n’annule aucune commande.
+
+## Lire le réseau
+
+Appeler `patterns` avec ces arguments.
+
+```json
+{
+  "mode": "jobs",
+  "detail": "detailed",
+  "limit": 8
+}
+```
+
+Sans filtre, `observations` contient les CPU occupés, puis les CPU au repos. Ajouter `"item": "ae2:cell_component_16k"` pour chercher uniquement les tâches dont ce produit est la cible finale. Un composant intermédiaire attendu ne suffit pas pour sélectionner la tâche. Le mode `jobs` fonctionne sans le catalogue EMI. Garder le mode `analysis` pour évaluer la faisabilité d’une nouvelle commande et `coverage` pour examiner les omissions de patterns.
+
+- Les compteurs `cpus_seen` et `busy_seen` portent sur les CPU visibles avant filtrage. `cpus_matching` donne le nombre de lignes correspondantes. Le mode `jobs` examine jusqu’à 16 CPU par grille et 64 au total. Le mode `analysis` conserve sa liste courte de 16 CPU.
+- Repasser `next_cursor` dans `cursor` avec les mêmes arguments pour continuer. La pagination ne mélange pas deux relevés. Un changement de preuve demande de recommencer la lecture.
+- `job_tracking` résume les tâches sélectionnées sur toutes les pages. `jobs_seen` reste inconnu si aucune tâche ne correspond dans une vue incomplète. `identified` compte les identités disponibles. `advanced` et `unchanged` comptent les tendances comparables. `suspended`, `waiting` et `storage_issues` comptent les signalements observés. L’absence de signal ne permet pas d’exclure une attente. `delivered` reste inconnu.
+
+## Interpréter une ligne
+
+| Champ                                               | Interprétation                                                                                                                                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sample_ms`                                         | Date de lecture du CPU en millisecondes depuis l’époque Unix.                                                                                                                                                   |
+| `active`, `busy`                                    | Disponibilité du CPU et présence d’une tâche, deux états distincts.                                                                                                                                             |
+| `job.item`, `job.amount`, `job.unit`                | Produit et quantité demandée initialement. Le serveur 17 précise l’unité `item` ou `mB` lorsqu’elle est disponible. La quantité restante est inconnue.                                                          |
+| `job.progress`, `job.total`, `job.progress_percent` | Indicateur interne pondéré. Quand `total` vaut 2 147 483 647, `progress_basis` indique `fixed_scale`. Aucune conversion en objets livrés ou en durée restante.                                                  |
+| `job.suspended`                                     | Suspension signalée par AE2. Vérifier si elle est volontaire.                                                                                                                                                   |
+| `job.tasks_count`                                   | Nombre d’entrées du plan avec des démarrages encore à faire. Une valeur nulle peut coexister avec des retours attendus.                                                                                         |
+| `job.waiting`                                       | Jusqu’à huit quantités positives attendues par clé simple, en `item` ou en `mB`. Le serveur 17 n’interroge qu’une sélection de sorties. `waiting_partial` vaut donc toujours `true` quand la liste est fournie. |
+| `candidate_providers`                               | Jusqu’à quatre positions de Pattern Providers proposant cette sortie sur la même grille et dans la même unité. Leur participation à la tâche reste à vérifier.                                                  |
+| `cant_store_items`                                  | Sur un CPU actif sans tâche, AE2 signale une difficulté à ranger des restes. Vérifier le stockage du réseau.                                                                                                    |
+| `next_check`                                        | Contrôle proposé pour ce CPU lorsque les observations le justifient.                                                                                                                                            |
+
+Les témoins facultatifs du serveur 17 peuvent manquer. Une liste vide, un identifiant non représentable ou un provider non relevé ne prouve aucune absence. Une attente observée peut correspondre à une machine qui travaille normalement.
+
+## Comparer deux relevés
+
+Le relevé ME doit être autorisé et dater d’au plus six minutes. Chaque échantillon CPU est horodaté pendant la collecte et au plus 65 secondes avant la publication. Le stockage historique conserve une projection des identités, des positions et des compteurs. Il exclut les listes de retours, le contenu du plan et les stocks ME.
+
+Sur les versions 16 et 17, une tendance requiert la même position et les trois identités `grid_epoch`, `cpu_epoch`, `job_epoch`. Un changement d’indice de grille seul est toléré. Le produit, la quantité cible et l’échelle doivent rester identiques. Les unités doivent coïncider quand elles sont fournies. Deux anciens relevés dépourvus d’unité restent comparables. Le temps écoulé doit avancer avec le temps des mesures, à 1,5 seconde près. Une baisse du compteur peut correspondre à du travail ajouté. Elle interrompt la comparaison sans établir qu’un nouvel autocraft a démarré.
+
+La fenêtre remonte jusqu’à 20 mesures consécutives dans la dernière heure. Une interruption d’accès observée, une grille incomplète, une trame illisible, un CPU au repos, une identité remplacée ou un intervalle supérieur à six minutes coupe la comparaison. Les actions entre deux échantillons restent inconnues.
+
+- `trend.status` compare les deux derniers relevés avec `advanced` ou `unchanged_samples`. `span_ms` et `progress_delta` décrivent cet intervalle.
+- `samples`, `window_ms` et `window_progress_delta` couvrent toute la fenêtre comparable. `unchanged_ms` mesure uniquement la suite récente de relevés identiques.
+- Après au moins une minute de valeurs identiques sur une tâche inachevée sans suspension signalée, le diagnostic propose un contrôle P2. Vérifier les entrées, la machine et le retour du produit avant de relancer. Ce signal ne prouve aucun blocage.
+
+Un export tronqué du serveur 16 conserve les observations ponctuelles et interrompt le suivi. En version 17, une omission de patterns peut laisser `job_tracking.cpu_coverage_complete` à `true` si le serveur confirme séparément la collecte complète des CPU et si toutes les vérifications locales aboutissent. La couverture des recettes reste partielle.
+
+## Vérification locale
+
+```sh
+python -m unittest tests.test_mcp_v32_jobs tests.test_mcp_v3_observations tests.test_mcp_v31_provider.ActiveJobs tests.test_mcp_v2.CPUComparison
+```
+
+Ces tests utilisent des relevés synthétiques et un client MCP local. La qualification en jeu demande des mesures sur un même autocraft déjà en cours.

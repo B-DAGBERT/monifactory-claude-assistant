@@ -104,11 +104,79 @@ class ServerPatternsTests(unittest.TestCase):
 
     def test_eight_variants_are_not_silently_reported_as_six(self):
         frame = run("variantes")["trame"]
-        self.assertEqual(frame["patterns_omis"], 1)
-        self.assertTrue(frame["tronque"] and frame["stock_partiel"])
-        self.assertEqual(len(frame["patterns"]), 2)
-        self.assertNotIn("minecraft:stick", json.dumps(frame["patterns"]))
-        self.assertNotIn("minecraft:oak_planks", frame["reseaux"][0]["stock"])
+        self.assertEqual(frame["patterns_omis"], 0)
+        self.assertEqual(len(frame["patterns"]), 3)
+        stick = next(p for p in frame["patterns"] if p.get("r") == "minecraft:stick")
+        self.assertEqual(len(stick["i"][0][0]), 8)
+        self.assertEqual(stick["i"][0][1:], [2, 12])
+        self.assertEqual(frame["reseaux"][0]["stock"]["minecraft:oak_planks"], 12)
+
+    def test_limit_reasons_and_waiting_for_authorized_keys_only(self):
+        frame = run("identites-demande-v17")["trame"]
+        self.assertEqual(frame["pattern_format"], 2)
+        self.assertEqual(frame["patterns_omis"], 4)
+        self.assertTrue(frame["tronque"] and frame["cpu_survey_complete"])
+        self.assertNotIn("private:", json.dumps(frame))
+        self.assertNotIn("invalid recipe", json.dumps(frame))
+        provider = frame["providers"][0]
+        self.assertEqual((provider["n"], provider["doublons"], provider["omis"]), (7, 1, 4))
+        self.assertEqual(
+            [x["code"] for x in provider["rejets"]],
+            ["variant_limit", "variant_budget", "secondary_key", "tagged_input"],
+        )
+        self.assertEqual(
+            provider["rejets"][0],
+            {"i": 3, "r": "example:too_many", "variants": 257, "code": "variant_limit"},
+        )
+        self.assertEqual(len(frame["patterns"][1]["i"][0][0]), 256)
+        job = frame["reseaux"][0]["cpus"][0]["job"]
+        self.assertFalse(job["suspended"])
+        self.assertEqual(job["tasks_count"], 1)
+        self.assertTrue(job["waiting_partial"])
+        self.assertEqual(job["waiting"], [["ae2:cell_component_4k", 2, "item"]])
+
+    def test_v17_partial_plan_and_pending_outputs_are_independent(self):
+        frame = run("identites-demande-final")["trame"]
+        job = frame["reseaux"][0]["cpus"][0]["job"]
+        self.assertTrue(job["suspended"] and job["waiting_partial"])
+        self.assertEqual(job["waiting"], [["ae2:cell_component_16k", 1, "item"]])
+        self.assertNotIn("tasks_count", job)
+        control = run("identites-demande-plafond")
+        self.assertEqual(control["lecturesPrivees"], 0)
+        job = control["trame"]["reseaux"][0]["cpus"][0]["job"]
+        self.assertEqual(job["tasks_count"], 9)
+        self.assertEqual(job["waiting"], [[f"example:water_{i}", 144, "mB"] for i in range(8)])
+        self.assertTrue(job["waiting_partial"])
+
+    def test_busy_without_task_breaks_coverage_and_idle_leftovers_are_reported(self):
+        missing = run("identites-demande-sans-tache")["trame"]
+        self.assertFalse(missing["cpu_survey_complete"])
+        self.assertTrue(missing["reseaux"][0]["cpus_partial"])
+        idle = run("identites-demande-restes")["trame"]
+        self.assertTrue(idle["cpu_survey_complete"])
+        cpu = idle["reseaux"][0]["cpus"][0]
+        self.assertTrue(cpu["cant_store_items"])
+        self.assertNotIn("job", cpu)
+
+    def test_frame_budget_counts_each_occurrence_including_removed_duplicates(self):
+        frame = run("identites-demande-grand")["trame"]
+        self.assertLessEqual(len(json.dumps(frame, separators=(",", ":")).encode()), 600000)
+        self.assertGreater(len(frame["patterns"]), 20)
+        self.assertLess(len(frame["patterns"]), 29)
+        self.assertTrue(frame["cpu_survey_complete"] and frame["tronque"])
+        self.assertEqual(frame["patterns_omis"], (29 - len(frame["patterns"])) * 4)
+        for provider in frame["providers"]:
+            self.assertEqual(provider["doublons"], len(frame["patterns"]))
+            self.assertEqual(provider["n"], provider["omis"] + 2 * provider["doublons"])
+            self.assertEqual({e["code"] for e in provider["rejets"]}, {"payload_limit"})
+            self.assertEqual(len({e["i"] for e in provider["rejets"]}), provider["omis"])
+        self.assertTrue(all(len(p["i"][0][0]) == 256 for p in frame["patterns"]))
+
+    def test_oversized_headers_revoke_a_previous_survey(self):
+        frame = run("identites-demande-trop-grand")["trame"]
+        self.assertTrue(frame["droits_indisponibles"])
+        self.assertEqual(frame["providers"], [])
+        self.assertEqual(frame["reseaux"], [])
 
     def test_pattern_balance_is_never_copied_between_grids(self):
         frame = run("deux-grilles")["trame"]
@@ -133,7 +201,7 @@ class ServerPatternsTests(unittest.TestCase):
 
     def test_cached_items_never_sum_different_units_or_tagged_variants(self):
         frame = run("ambigus")["trame"]
-        self.assertEqual(frame["version_serveur"], 16)
+        self.assertEqual(frame["version_serveur"], 17)
         for grid in frame["reseaux"]:
             self.assertEqual(set(grid["stock_ambigu"]), {"test:commun", "test:nbt"})
             self.assertNotIn("test:commun", grid["stock"])
@@ -147,6 +215,14 @@ class ServerPatternsTests(unittest.TestCase):
         self.assertEqual(run("autre-dimension")["envois"], 0)
         self.assertEqual(run("reconnexion")["envois"], 0)
 
+    def test_providers_only_exposing_directional_nodes_require_a_single_grid(self):
+        for case, sizes in [("faces-uniques", [30, 3]), ("faces-ambigues", [])]:
+            with self.subTest(case=case):
+                result = run(case)
+                self.assertEqual(result["accesRefuses"], 0)
+                self.assertEqual([g["noeuds"] for g in result["trame"]["reseaux"]], sizes)
+                self.assertEqual(len(result["trame"]["providers"]), 2 if sizes else 0)
+
     def test_world_owner_and_loaded_chunk_permissions_gate_grid_discovery(self):
         self.assertEqual(self.sent["accesRefuses"], 0)
         self.assertTrue(all(g["node_authorized"] for g in self.frame["reseaux"]))
@@ -157,6 +233,7 @@ class ServerPatternsTests(unittest.TestCase):
             "identites-retrait-cpu",
             "identites-retrait-provider",
             "identites-retrait-grille",
+            "faces-retrait",
             "ftb-indisponible",
         ):
             with self.subTest(scenario=scenario):
@@ -172,7 +249,7 @@ class ServerPatternsTests(unittest.TestCase):
                     frame,
                     {
                         "v": 1,
-                        "version_serveur": 16,
+                        "version_serveur": 17,
                         "n": 3,
                         "debut": frame["debut"],
                         "t": frame["t"],
@@ -271,7 +348,14 @@ class ServerPatternsTests(unittest.TestCase):
         self.assertEqual((cpu["bytes"], cpu["coprocessors"]), (4096, 2))
         self.assertEqual(
             cpu["job"],
-            {"id": "minecraft:stick", "amount": 4, "total": 32, "progress": 10, "elapsed_ms": 1350},
+            {
+                "id": "minecraft:stick",
+                "amount": 4,
+                "unit": "item",
+                "total": 32,
+                "progress": 10,
+                "elapsed_ms": 1350,
+            },
         )
         self.assertLessEqual(self.frame["debut"], cpu["sample_ms"])
         self.assertLessEqual(cpu["sample_ms"], self.frame["t"])

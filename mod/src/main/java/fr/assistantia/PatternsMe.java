@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
@@ -13,12 +12,14 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
@@ -68,7 +69,13 @@ public final class PatternsMe {
     static final int PATTERNS_MAX = 2000;
     static final int CPU_MAX = 16;
     static final int BLOCS_CPU_MAX = 64;
-    static final int VARIANTES_MAX = 6;
+    static final int VARIANTES_MAX = 256;
+    static final int VARIANTES_PATTERN_MAX = 512;
+    static final int REJETS_PROVIDER_MAX = 32;
+    static final int REJETS_MAX = 256;
+    static final int REFERENCES_MAX = 16;
+    static final long ENTIER_SUR = 9_007_199_254_740_991L;
+    static final Pattern IDENTIFIANT = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_-][a-z0-9_./-]*");
     static final int ENTREES_MAX = 32;
     static final int SORTIES_MAX = 8;
     static final int STOCK_MAX = 3000;
@@ -346,7 +353,11 @@ public final class PatternsMe {
                 Method combien,
                 Method id,
                 Method nbt,
+                Method sansSecondaire,
+                Class<?> objet,
                 Class<?> fluide,
+                Method tagObjet,
+                Method tagFluide,
                 Class<?> machineGt,
                 Class<?> blocGt,
                 Method metaMachineGt,
@@ -371,6 +382,8 @@ public final class PatternsMe {
                 Class<?> entree = Class.forName("appeng.api.crafting.IPatternDetails$IInput");
                 Class<?> pile = Class.forName("appeng.api.stacks.GenericStack");
                 Class<?> cle = Class.forName("appeng.api.stacks.AEKey");
+                Class<?> objet = Class.forName("appeng.api.stacks.AEItemKey");
+                Class<?> fluide = Class.forName("appeng.api.stacks.AEFluidKey");
                 Class<?> machineGt = null, blocGt = null;
                 Method metaMachineGt = null;
                 Method niveauGt = null, positionGt = null, proprietaireGt = null;
@@ -415,8 +428,12 @@ public final class PatternsMe {
                         pile.getMethod("what"),
                         pile.getMethod("amount"),
                         cle.getMethod("getId"),
-                        Class.forName("appeng.api.stacks.AEItemKey").getMethod("getTag"),
-                        Class.forName("appeng.api.stacks.AEFluidKey"),
+                        objet.getMethod("getTag"),
+                        cle.getMethod("dropSecondary"),
+                        objet,
+                        fluide,
+                        objet.getMethod("hasTag"),
+                        fluide.getMethod("hasTag"),
                         machineGt,
                         blocGt,
                         metaMachineGt,
@@ -436,22 +453,17 @@ public final class PatternsMe {
             var acces = new Acces(a, joueur, DroitsIndicateurs.pour(joueur));
             List<Object> grilles = grillesProches(a, niveau, acces);
             if (grilles.isEmpty()) return null;
-            JsonArray reseaux = new JsonArray(), providers = new JsonArray();
-            List<JsonObject> patterns = new ArrayList<>();
-            Map<String, Integer> signatures = new HashMap<>();
-            Set<String> fluides = new LinkedHashSet<>(), utilises = new LinkedHashSet<>();
-            List<Map<String, Long>> stocks = new ArrayList<>();
+            JsonArray reseaux = new JsonArray();
+            Catalogue catalogue = new Catalogue(a);
             Set<String> erreurs = new LinkedHashSet<>();
-            boolean tronque = false;
             int masques = 0;
             for (int g = 0; g < grilles.size(); g++) {
                 Object grille = grilles.get(g);
-                Map<String, Long> stock = stock(a, grille);
-                stocks.add(stock);
-                int avant = providers.size();
+                catalogue.stocks.add(stock(a, grille));
+                int avant = catalogue.providers.size();
                 for (Object provider : providers(a, grille)) {
-                    if (providers.size() >= PROVIDERS_MAX) {
-                        tronque = true;
+                    if (catalogue.providers.size() >= PROVIDERS_MAX) {
+                        catalogue.tronque = true;
                         break;
                     }
                     try {
@@ -461,37 +473,17 @@ public final class PatternsMe {
                             continue;
                         }
                         List<?> liste = patternsDe(a, provider);
-                        int index = providers.size();
-                        providers.add(decrireProvider(a, provider, lieu, g, liste.size()));
-                        for (Object details : liste) {
-                            if (details == null) continue;
-                            StringBuilder signature = new StringBuilder();
-                            JsonObject pattern =
-                                    pattern(a, details, stock, fluides, utilises, signature);
-                            if (pattern == null) continue;
-                            Integer deja = signatures.get(signature.toString());
-                            if (deja == null) {
-                                if (patterns.size() >= PATTERNS_MAX) {
-                                    tronque = true;
-                                    continue;
-                                }
-                                deja = patterns.size();
-                                signatures.put(signature.toString(), deja);
-                                pattern.add("pv", new JsonArray());
-                                patterns.add(pattern);
-                            }
-                            JsonArray pv = patterns.get(deja).getAsJsonArray("pv");
-                            JsonPrimitive ici = new JsonPrimitive(index);
-                            if (pv.size() < 16 && !pv.contains(ici)) pv.add(ici);
-                        }
-                    } catch (ReflectiveOperationException | RuntimeException e) {
-                        if (erreurs.size() < ERREURS_MAX) erreurs.add("provider : " + e);
+                        catalogue.ajouter(
+                                decrireProvider(a, provider, lieu, g, liste.size()), liste);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                        if (erreurs.size() < ERREURS_MAX) erreurs.add("provider");
+                        catalogue.tronque = true;
                     }
                 }
                 JsonObject reseau = new JsonObject();
                 reseau.addProperty("node_authorized", true);
                 reseau.addProperty("noeuds", (Integer) a.taille().invoke(grille));
-                reseau.addProperty("providers", providers.size() - avant);
+                reseau.addProperty("providers", catalogue.providers.size() - avant);
                 lireCpu(a, grille, acces, reseau);
                 reseaux.add(reseau);
             }
@@ -506,43 +498,418 @@ public final class PatternsMe {
             position.add(ici.getZ());
             trame.add("joueur", position);
             trame.add("reseaux", reseaux);
-            trame.add("providers", providers);
-            JsonArray liste = new JsonArray();
-            fluides.forEach(liste::add);
-            trame.add("fluides", liste);
             trame.addProperty("masques", masques);
             JsonArray erreursJson = new JsonArray();
             erreurs.forEach(erreursJson::add);
             trame.add("erreurs", erreursJson);
-            return ajuster(trame, patterns, stocks, utilises, tronque);
+            return catalogue.ajuster(trame);
         }
 
-        /** Stock utile, puis patterns coupés de moitié tant que le relevé est trop gros. */
-        private static JsonObject ajuster(
-                JsonObject trame,
-                List<JsonObject> patterns,
-                List<Map<String, Long>> stocks,
-                Set<String> utilises,
-                boolean tronque) {
-            JsonArray reseaux = trame.getAsJsonArray("reseaux");
-            List<JsonObject> gardes = patterns;
-            for (int essai = 0; essai < 8; essai++) {
-                for (int g = 0; g < reseaux.size(); g++) {
-                    reseaux.get(g)
-                            .getAsJsonObject()
-                            .add("stock", stockUtile(stocks.get(g), utilises, essai == 0));
-                }
-                JsonArray liste = new JsonArray();
-                gardes.forEach(liste::add);
-                trame.add("patterns", liste);
-                trame.addProperty("tronque", tronque);
-                if (trame.toString().length() <= TAILLE_MAX) break;
-                if (essai > 0) {
-                    gardes = gardes.subList(0, gardes.size() / 2);
-                    tronque = true;
+        /** Motif borné, sans sérialiser la clé, son NBT ou une exception de mod. */
+        private static final class Rejet extends Exception {
+            final String code;
+            final int variantes;
+
+            Rejet(String code) {
+                this(code, 0);
+            }
+
+            Rejet(String code, int variantes) {
+                super(code, null, false, false);
+                this.code = code;
+                this.variantes = variantes;
+            }
+        }
+
+        private static boolean identifiant(String id) {
+            return id != null && id.length() <= 192 && IDENTIFIANT.matcher(id).matches();
+        }
+
+        /**
+         * hasTag ne couvre pas les capacités Forge. Comparer aussi la clé sans identité secondaire.
+         */
+        private static String anomalie(Api a, Object cle, boolean entree)
+                throws ReflectiveOperationException {
+            boolean fluide = a.fluide().isInstance(cle);
+            if (!fluide && !a.objet().isInstance(cle)) return "invalid_key";
+            if ((boolean) (fluide ? a.tagFluide() : a.tagObjet()).invoke(cle))
+                return entree ? "tagged_input" : "tagged_output";
+            return cle.equals(a.sansSecondaire().invoke(cle)) ? null : "secondary_key";
+        }
+
+        private static long quantite(long n) throws Rejet {
+            if (n <= 0 || n > ENTIER_SUR) throw new Rejet("invalid_amount");
+            return n;
+        }
+
+        private static String identifiantPile(
+                Api a,
+                Object pile,
+                boolean entree,
+                Map<String, Boolean> unites,
+                Map<String, Boolean> utilises)
+                throws ReflectiveOperationException, Rejet {
+            if (pile == null) throw new Rejet("invalid_pattern");
+            Object cle = a.quoi().invoke(pile);
+            String raison = anomalie(a, cle, entree);
+            if (raison != null) throw new Rejet(raison);
+            String id = id(a, cle);
+            if (!identifiant(id)) throw new Rejet("invalid_key");
+            boolean fluide = a.fluide().isInstance(cle);
+            if (utilises.getOrDefault(id, fluide) != fluide
+                    || unites.getOrDefault(id, fluide) != fluide) throw new Rejet("mixed_options");
+            unites.put(id, fluide);
+            return id;
+        }
+
+        private static JsonArray entree(
+                Api a,
+                Object[] possibles,
+                long multiplicateur,
+                Stock stock,
+                Map<String, Boolean> unites,
+                Map<String, Boolean> utilises)
+                throws ReflectiveOperationException, Rejet {
+            JsonArray variantes = new JsonArray();
+            Set<String> vues = new HashSet<>();
+            Long total = stock.disponible ? 0L : null;
+            long montant = 0;
+            boolean fluide = false;
+            for (Object possible : possibles) {
+                String id = identifiantPile(a, possible, true, unites, utilises);
+                long n = quantite((long) a.combien().invoke(possible));
+                if (montant != 0 && (montant != n || fluide != unites.get(id)))
+                    throw new Rejet("mixed_options");
+                montant = n;
+                fluide = unites.get(id);
+                if (!vues.add(id)) continue;
+                variantes.add(id);
+                if (total != null) {
+                    Long present = stock.quantite(id, fluide);
+                    if (present == null || present > ENTIER_SUR - total) total = null;
+                    else total += present;
                 }
             }
-            return trame;
+            if (montant > ENTIER_SUR / multiplicateur) throw new Rejet("invalid_amount");
+            JsonArray ligne = new JsonArray();
+            ligne.add(variantes);
+            ligne.add(montant * multiplicateur);
+            ligne.add(total);
+            return ligne;
+        }
+
+        /** Validation atomique. Aucune variante rejetée ne peut influencer la priorité de stock. */
+        private static void pattern(
+                Api a,
+                Object details,
+                JsonObject p,
+                Stock stock,
+                Map<String, Boolean> unites,
+                Map<String, Boolean> utilises)
+                throws ReflectiveOperationException, Rejet {
+            if (details == null) throw new Rejet("invalid_pattern");
+            Object definition = a.definition().invoke(details);
+            if (definition != null) {
+                String type = id(a, definition);
+                if (!identifiant(type)) throw new Rejet("invalid_pattern");
+                p.addProperty("d", type);
+                if (a.nbt().invoke(definition) instanceof CompoundTag nbt
+                        && nbt.contains("recipe", Tag.TAG_STRING)) {
+                    String recette = nbt.getString("recipe");
+                    if (identifiant(recette)) p.addProperty("r", recette);
+                }
+            }
+            Object[] entrees = (Object[]) a.entrees().invoke(details);
+            if (entrees == null || entrees.length == 0 || entrees.length > ENTREES_MAX)
+                throw new Rejet("input_count");
+            Object[] sorties = (Object[]) a.sorties().invoke(details);
+            if (sorties == null || sorties.length == 0 || sorties.length > SORTIES_MAX)
+                throw new Rejet("output_count");
+            JsonArray lignes = new JsonArray();
+            int variantes = 0;
+            for (Object entree : entrees) {
+                if (entree == null) throw new Rejet("invalid_pattern");
+                Object[] possibles = (Object[]) a.possibles().invoke(entree);
+                if (possibles == null || possibles.length == 0) throw new Rejet("invalid_key");
+                if (possibles.length > VARIANTES_MAX)
+                    throw new Rejet("variant_limit", possibles.length);
+                variantes += possibles.length;
+                if (variantes > VARIANTES_PATTERN_MAX) throw new Rejet("variant_budget", variantes);
+                long multiplicateur = quantite((long) a.multiplicateur().invoke(entree));
+                lignes.add(entree(a, possibles, multiplicateur, stock, unites, utilises));
+            }
+            JsonArray produits = new JsonArray();
+            for (Object sortie : sorties) {
+                String id = identifiantPile(a, sortie, false, unites, utilises);
+                JsonArray ligne = new JsonArray();
+                ligne.add(id);
+                ligne.add(quantite((long) a.combien().invoke(sortie)));
+                produits.add(ligne);
+            }
+            p.add("i", lignes);
+            p.add("o", produits);
+        }
+
+        /** Un compteur incomplet pourrait cacher une deuxième clé de même identifiant. */
+        private static Stock stock(Api a, Object grille) {
+            try {
+                Object service = a.stockage().invoke(grille);
+                Object compteur = service == null ? null : a.inventaire().invoke(service);
+                if (compteur instanceof Iterable<?> entrees) {
+                    Stock stock = new Stock();
+                    int lues = 0;
+                    for (Object o : entrees) {
+                        if (++lues > 200_000 || !(o instanceof Object2LongMap.Entry<?> e))
+                            return new Stock();
+                        if (e.getLongValue() == 0) continue;
+                        Object cle = e.getKey();
+                        String id = id(a, cle);
+                        if (!identifiant(id)) return new Stock();
+                        long n = e.getLongValue();
+                        if (n < 0
+                                || n > ENTIER_SUR
+                                || anomalie(a, cle, true) != null
+                                || stock.total.containsKey(id)) {
+                            stock.ambigus.add(id);
+                            stock.total.remove(id);
+                        } else if (!stock.ambigus.contains(id)) {
+                            stock.total.put(id, n);
+                            if (a.fluide().isInstance(cle)) stock.fluides.add(id);
+                        }
+                    }
+                    stock.disponible = true;
+                    return stock;
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                // Sans compteur fiable, conserver les recettes et laisser le stock inconnu.
+            }
+            return new Stock();
+        }
+
+        private static final class Stock {
+            final Map<String, Long> total = new HashMap<>();
+            final Set<String> fluides = new HashSet<>(), ambigus = new HashSet<>();
+            boolean disponible;
+
+            Long quantite(String id, boolean fluide) {
+                if (!disponible
+                        || ambigus.contains(id)
+                        || total.containsKey(id) && fluide != fluides.contains(id)) return null;
+                return total.getOrDefault(id, 0L);
+            }
+
+            /** Objets des patterns d'abord, puis les plus gros stocks (64 et plus). */
+            boolean publier(JsonObject reseau, Map<String, Boolean> utilises, boolean grosStocks) {
+                JsonObject resultat = new JsonObject();
+                JsonArray ambigusUtiles = new JsonArray();
+                int nbAmbigus = ambigus.size();
+                boolean partiel = !disponible;
+                for (var usage : utilises.entrySet()) {
+                    String id = usage.getKey();
+                    Long n = quantite(id, usage.getValue());
+                    if (n == null) {
+                        if (!ambigus.contains(id) && disponible) nbAmbigus++;
+                        if (disponible && ambigusUtiles.size() < 64) ambigusUtiles.add(id);
+                    } else if (n > 0) {
+                        if (resultat.size() >= STOCK_MAX) partiel = true;
+                        else resultat.addProperty(id, n);
+                    }
+                }
+                if (grosStocks) {
+                    List<Map.Entry<String, Long>> gros = new ArrayList<>();
+                    for (var e : total.entrySet()) {
+                        if (e.getValue() >= STOCK_UTILE && !utilises.containsKey(e.getKey()))
+                            gros.add(e);
+                    }
+                    gros.sort((x, y) -> Long.compare(y.getValue(), x.getValue()));
+                    for (var e : gros) {
+                        if (resultat.size() >= STOCK_MAX) {
+                            partiel = true;
+                            break;
+                        }
+                        resultat.addProperty(e.getKey(), e.getValue());
+                    }
+                }
+                JsonArray unites = new JsonArray();
+                for (String id : resultat.keySet()) if (fluides.contains(id)) unites.add(id);
+                reseau.add("stock", resultat);
+                reseau.add("stock_fluides", unites);
+                reseau.add("stock_ambigu", ambigusUtiles);
+                reseau.addProperty("stock_ambigu_total", nbAmbigus);
+                return partiel || nbAmbigus > 0;
+            }
+        }
+
+        /**
+         * Un pattern par grille, une référence par provider. Les doublons restent comptables même
+         * en cas de retrait ultérieur pour respecter la taille de la trame.
+         */
+        private record PatternLu(JsonObject json, Set<String> ids, List<Occurrences> occurrences) {}
+
+        private static final class Occurrences {
+            final JsonObject provider;
+            final List<Integer> indices = new ArrayList<>();
+            int nombre;
+
+            Occurrences(JsonObject provider) {
+                this.provider = provider;
+            }
+
+            void ajouter(int i) {
+                if (nombre++ > 0) incrementer(provider, "doublons", 1);
+                if (indices.size() < REJETS_PROVIDER_MAX) indices.add(i);
+            }
+        }
+
+        private static void incrementer(JsonObject provider, String cle, int delta) {
+            provider.addProperty(cle, provider.get(cle).getAsInt() + delta);
+        }
+
+        private static final class Catalogue {
+            final Api api;
+            final JsonArray providers = new JsonArray();
+            final List<Stock> stocks = new ArrayList<>();
+            final List<PatternLu> patterns = new ArrayList<>();
+            final Map<String, PatternLu> signatures = new HashMap<>();
+            final Map<String, Boolean> utilises = new LinkedHashMap<>();
+            int rejets, omis, taille;
+            boolean tronque, stockPartiel;
+
+            Catalogue(Api api) {
+                this.api = api;
+            }
+
+            void ajouter(JsonObject provider, List<?> details) {
+                int index = providers.size();
+                int g = provider.get("g").getAsInt();
+                provider.addProperty("omis", 0);
+                provider.addProperty("doublons", 0);
+                provider.add("rejets", new JsonArray());
+                providers.add(provider);
+                for (int i = 0; i < details.size(); i++) {
+                    JsonObject json = new JsonObject();
+                    try {
+                        ajouter(details.get(i), json, g, index, provider, i);
+                    } catch (Rejet e) {
+                        omettre(provider, 1);
+                        motif(provider, i, e.code, e.variantes, json);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                        omettre(provider, 1);
+                        motif(provider, i, "read_error", 0, json);
+                    }
+                }
+            }
+
+            private void ajouter(
+                    Object details, JsonObject json, int g, int index, JsonObject provider, int i)
+                    throws ReflectiveOperationException, Rejet {
+                Map<String, Boolean> unites = new LinkedHashMap<>();
+                pattern(api, details, json, stocks.get(g), unites, utilises);
+                String signature = g + "|" + json;
+                PatternLu lu = signatures.get(signature);
+                if (lu == null) {
+                    if (patterns.size() >= PATTERNS_MAX) throw new Rejet("pattern_limit");
+                    if (taille + signature.length() > TAILLE_MAX) throw new Rejet("payload_limit");
+                    taille += signature.length();
+                    json.add("pv", new JsonArray());
+                    lu = new PatternLu(json, unites.keySet(), new ArrayList<>());
+                    patterns.add(lu);
+                    signatures.put(signature, lu);
+                    utilises.putAll(unites);
+                    for (JsonElement ligne : json.getAsJsonArray("i")) {
+                        if (ligne.getAsJsonArray().get(2).isJsonNull()) stockPartiel = true;
+                    }
+                }
+                List<Occurrences> references = lu.occurrences();
+                Occurrences derniere =
+                        references.isEmpty() ? null : references.get(references.size() - 1);
+                if (derniere == null || derniere.provider != provider) {
+                    if (references.size() >= REFERENCES_MAX) throw new Rejet("provider_limit");
+                    derniere = new Occurrences(provider);
+                    references.add(derniere);
+                    lu.json().getAsJsonArray("pv").add(index);
+                }
+                derniere.ajouter(i);
+            }
+
+            private void omettre(JsonObject provider, int nombre) {
+                tronque = true;
+                omis += nombre;
+                incrementer(provider, "omis", nombre);
+            }
+
+            private void motif(
+                    JsonObject provider, int i, String code, int variantes, JsonObject json) {
+                JsonArray liste = provider.getAsJsonArray("rejets");
+                if (liste.size() >= REJETS_PROVIDER_MAX || rejets >= REJETS_MAX) return;
+                JsonObject motif = new JsonObject();
+                motif.addProperty("i", i);
+                motif.addProperty("code", code);
+                if (json.has("r")) motif.add("r", json.get("r"));
+                if (variantes > 0) motif.addProperty("variants", variantes);
+                liste.add(motif);
+                rejets++;
+            }
+
+            private void reduire(int excedent) {
+                // Conserver les lignes entières et une marge pour les motifs ajoutés.
+                int reste = excedent + 2048;
+                while (!patterns.isEmpty() && reste > 0) {
+                    PatternLu retire = patterns.remove(patterns.size() - 1);
+                    reste -= retire.json().toString().length();
+                    for (Occurrences reference : retire.occurrences()) {
+                        omettre(reference.provider, reference.nombre);
+                        incrementer(reference.provider, "doublons", 1 - reference.nombre);
+                        for (int i : reference.indices)
+                            motif(reference.provider, i, "payload_limit", 0, retire.json());
+                    }
+                }
+                Set<String> gardes = new HashSet<>();
+                for (PatternLu lu : patterns) gardes.addAll(lu.ids());
+                utilises.keySet().retainAll(gardes);
+            }
+
+            JsonObject ajuster(JsonObject trame) {
+                JsonArray reseaux = trame.getAsJsonArray("reseaux");
+                trame.addProperty("pattern_format", 2);
+                trame.add("providers", providers);
+                boolean grosStocks = true;
+                while (true) {
+                    for (int g = 0; g < reseaux.size(); g++) {
+                        stockPartiel |=
+                                stocks.get(g)
+                                        .publier(
+                                                reseaux.get(g).getAsJsonObject(),
+                                                utilises,
+                                                grosStocks);
+                    }
+                    JsonArray fluides = new JsonArray(), liste = new JsonArray();
+                    utilises.forEach(
+                            (id, fluide) -> {
+                                if (fluide) fluides.add(id);
+                            });
+                    patterns.forEach(lu -> liste.add(lu.json()));
+                    trame.add("fluides", fluides);
+                    trame.add("patterns", liste);
+                    trame.addProperty("patterns_omis", omis);
+                    trame.addProperty("tronque", tronque);
+                    trame.addProperty("stock_partiel", stockPartiel || tronque);
+                    int excedent = trame.toString().length() - TAILLE_MAX;
+                    if (excedent <= 0) return trame;
+                    stockPartiel = true;
+                    if (grosStocks) grosStocks = false;
+                    else if (!patterns.isEmpty()) reduire(excedent);
+                    else {
+                        // Des métadonnées surdimensionnées ne doivent pas réactiver l'ancien
+                        // relevé.
+                        trame.addProperty("droits_indisponibles", true);
+                        trame.addProperty("tronque", true);
+                        trame.add("providers", new JsonArray());
+                        trame.add("reseaux", new JsonArray());
+                        return trame;
+                    }
+                }
+            }
         }
 
         private static Api api() {
@@ -557,6 +924,23 @@ public final class PatternsMe {
             }
             api = a;
             return a;
+        }
+
+        // Même règle que sur le dédié. Un bloc sans nœud générique peut exposer le
+        // même réseau sur plusieurs faces. Ne jamais en choisir un parmi plusieurs.
+        private static Object grilleExposee(Method noeud, Method grille, Object bloc)
+                throws ReflectiveOperationException {
+            Object direct = noeud.invoke(bloc, new Object[] {null});
+            if (direct != null) return grille.invoke(direct);
+            Object unique = null;
+            for (Direction face : Direction.values()) {
+                Object candidat = noeud.invoke(bloc, face);
+                if (candidat == null) continue;
+                Object courante = grille.invoke(candidat);
+                if (courante == null || (unique != null && unique != courante)) return null;
+                unique = courante;
+            }
+            return unique;
         }
 
         /**
@@ -586,8 +970,7 @@ public final class PatternsMe {
                                 }
                                 if (!acces.autorise(new Lieu(niveau, be.getBlockPos()), bloc))
                                     continue;
-                                Object noeud = a.noeud().invoke(be, new Object[] {null});
-                                grille = noeud == null ? null : a.grille().invoke(noeud);
+                                grille = grilleExposee(a.noeud(), a.grille(), be);
                             } catch (ReflectiveOperationException | RuntimeException e) {
                                 continue;
                             }
@@ -600,45 +983,6 @@ public final class PatternsMe {
             List<Object> grilles = new ArrayList<>(tailles.keySet());
             grilles.sort((x, y) -> Integer.compare(tailles.get(y), tailles.get(x)));
             return grilles.subList(0, Math.min(RESEAUX_MAX, grilles.size()));
-        }
-
-        /** Stock du réseau par identifiant, toutes données NBT confondues (mB pour un fluide). */
-        private static Map<String, Long> stock(Api a, Object grille)
-                throws ReflectiveOperationException {
-            Map<String, Long> stock = new HashMap<>();
-            Object service = a.stockage().invoke(grille);
-            Object compteur = service == null ? null : a.inventaire().invoke(service);
-            if (!(compteur instanceof Iterable<?> entrees)) return stock;
-            int lues = 0;
-            for (Object o : entrees) {
-                if (++lues > 200_000) break;
-                if (!(o instanceof Object2LongMap.Entry<?> e) || e.getLongValue() <= 0) continue;
-                String id = id(a, e.getKey());
-                if (id != null) stock.merge(id, e.getLongValue(), Long::sum);
-            }
-            return stock;
-        }
-
-        /** Objets des patterns d'abord, puis les plus gros stocks (64 et plus). */
-        private static JsonObject stockUtile(
-                Map<String, Long> stock, Set<String> utilises, boolean grosStocks) {
-            JsonObject resultat = new JsonObject();
-            for (String id : utilises) {
-                if (resultat.size() >= STOCK_MAX) return resultat;
-                Long n = stock.get(id);
-                if (n != null && n > 0) resultat.addProperty(id, n);
-            }
-            if (!grosStocks) return resultat;
-            List<Map.Entry<String, Long>> gros = new ArrayList<>();
-            for (Map.Entry<String, Long> e : stock.entrySet()) {
-                if (e.getValue() >= STOCK_UTILE && !utilises.contains(e.getKey())) gros.add(e);
-            }
-            gros.sort((x, y) -> Long.compare(y.getValue(), x.getValue()));
-            for (Map.Entry<String, Long> e : gros) {
-                if (resultat.size() >= STOCK_MAX) break;
-                resultat.addProperty(e.getKey(), e.getValue());
-            }
-            return resultat;
         }
 
         /**
@@ -706,8 +1050,12 @@ public final class PatternsMe {
             if (tache != null) {
                 Class<?> statut = tache.getClass();
                 Object pile = statut.getMethod("crafting").invoke(tache);
+                Object cle = a.quoi().invoke(pile);
+                if (anomalie(a, cle, false) != null) return null;
+                String produit = id(a, cle);
+                if (!identifiant(produit)) return null;
                 var job = new JsonObject();
-                job.addProperty("id", id(a, a.quoi().invoke(pile)));
+                job.addProperty("id", produit);
                 job.addProperty("amount", (long) a.combien().invoke(pile));
                 job.addProperty("total", (long) statut.getMethod("totalItems").invoke(tache));
                 job.addProperty("progress", (long) statut.getMethod("progress").invoke(tache));
@@ -788,81 +1136,12 @@ public final class PatternsMe {
                 Object icone = a.icone().invoke(groupe);
                 if (icone != null) e.addProperty("m", id(a, icone));
                 if (a.nomGroupe().invoke(groupe) instanceof Component nom) {
-                    e.addProperty("nom", nom.getString());
+                    String texte = nom.getString();
+                    if (texte.length() <= 128) e.addProperty("nom", texte);
                 }
             }
             e.addProperty("n", nombre);
             return e;
-        }
-
-        /** Un pattern : type, recette encodée, entrées (variantes, quantité, stock ME), sorties. */
-        private static JsonObject pattern(
-                Api a,
-                Object details,
-                Map<String, Long> stock,
-                Set<String> fluides,
-                Set<String> utilises,
-                StringBuilder signature)
-                throws ReflectiveOperationException {
-            JsonObject p = new JsonObject();
-            Object definition = a.definition().invoke(details);
-            String type = definition == null ? "" : id(a, definition);
-            if (type != null && !type.isEmpty()) p.addProperty("d", type);
-            if (definition != null
-                    && a.nbt().invoke(definition) instanceof CompoundTag nbt
-                    && nbt.contains("recipe", Tag.TAG_STRING)) {
-                p.addProperty("r", nbt.getString("recipe"));
-            }
-            JsonArray entrees = new JsonArray();
-            for (Object entree : (Object[]) a.entrees().invoke(details)) {
-                if (entrees.size() >= ENTREES_MAX) break;
-                Object[] possibles = (Object[]) a.possibles().invoke(entree);
-                if (possibles == null || possibles.length == 0 || possibles[0] == null) continue;
-                JsonArray variantes = new JsonArray();
-                Set<String> vues = new HashSet<>();
-                long enStock = 0;
-                for (Object possible : possibles) {
-                    Object cle = possible == null ? null : a.quoi().invoke(possible);
-                    String id = cle == null ? null : id(a, cle);
-                    if (id == null || !vues.add(id)) continue;
-                    enStock += stock.getOrDefault(id, 0L);
-                    if (variantes.size() >= VARIANTES_MAX) continue;
-                    variantes.add(id);
-                    utilises.add(id);
-                    if (a.fluide().isInstance(cle)) fluides.add(id);
-                }
-                if (variantes.isEmpty()) continue;
-                long quantite =
-                        (Long) a.combien().invoke(possibles[0])
-                                * (Long) a.multiplicateur().invoke(entree);
-                JsonArray ligne = new JsonArray();
-                ligne.add(variantes);
-                ligne.add(quantite);
-                ligne.add(enStock);
-                entrees.add(ligne);
-                signature.append(variantes).append('x').append(quantite).append(';');
-            }
-            JsonArray sorties = new JsonArray();
-            for (Object sortie : (Object[]) a.sorties().invoke(details)) {
-                if (sorties.size() >= SORTIES_MAX) break;
-                Object cle = sortie == null ? null : a.quoi().invoke(sortie);
-                String id = cle == null ? null : id(a, cle);
-                if (id == null) continue;
-                JsonArray ligne = new JsonArray();
-                ligne.add(id);
-                ligne.add((Long) a.combien().invoke(sortie));
-                sorties.add(ligne);
-                utilises.add(id);
-                if (a.fluide().isInstance(cle)) fluides.add(id);
-            }
-            if (sorties.isEmpty()) return null;
-            p.add("i", entrees);
-            p.add("o", sorties);
-            signature
-                    .insert(0, type + "|" + (p.has("r") ? p.get("r").getAsString() : "") + "|")
-                    .append("=>")
-                    .append(sorties);
-            return p;
         }
 
         private static String id(Api a, Object cle) throws ReflectiveOperationException {

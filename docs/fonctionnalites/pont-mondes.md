@@ -31,7 +31,7 @@ Le client lit les Drawers synchronisés à proximité. Les autres indicateurs pr
 ## Lecture des pièces GregTech
 
 Dans `EchangesKubeJS.ReleveMonde`, la peinture est un complément local à la
-trame marquée du serveur 16. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
+trame marquée du serveur 16 ou 17 avec `shared.92`. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
 consulte uniquement les BlockEntities autorisées déjà chargées. Une nouvelle
 trame ou une déconnexion annule le rappel précédent. Vérifier la révocation,
 le changement de bloc et la reconnexion avec `tests.test_mcp_ports`, puis

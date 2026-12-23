@@ -223,37 +223,69 @@ def quantities(stores):
     return values
 
 
-def validation(db, s, visible, seconds, item, location):
-    chronological(db, s, "monde", s.frames["monde"]["t"])
+def validation(db, s, visible, seconds, item, location, *, watch=None):
+    current = s.frames["monde"]["t"]
+    chronological(db, s, "monde", current)
+    keys = {
+        key
+        for key in visible
+        if (not location or key[0] == location) and (not item or key[2] == item)
+    }
+    if not keys:
+        tracking = {"state": "no_visible_stock"}
+    elif watch is None:
+        tracking = {"state": "unknown_collector"}
+    else:
+        tracking = watch.tracking(s.key, current, s.now, keys)
     rows = []
     for stamp, payload in db.execute(
         "SELECT t,payload FROM frames WHERE scope=? AND kind='validation' AND t BETWEEN ? AND ? ORDER BY t DESC LIMIT 64",
-        (s.key, s.now - seconds * 1000, s.now),
+        (s.key, s.now - seconds * 1000, min(s.now, current)),
     ):
         if len(payload) > MAX_FRAME:
             continue
         for row in json.loads(payload):
             pos = tuple(row["position"])
-            if (
-                (not location or pos == location)
-                and (not item or row["item"] == item)
-                and (pos, row["block"], row["item"]) in visible
-                and row["observed_ms"] == stamp
-            ):
+            if (pos, row["block"], row["item"]) in keys and row["observed_ms"] == stamp:
                 rows.append(row)
     if rows:
         last = rows[0]["observed_ms"]
         s.sources["history"] = Source(
             "history.sqlite", "HISTORICAL", last, s.now - last, digest(rows), {"mode": "validation"}
         )
-    return {
-        "summary": f"{len(rows)} écarts de stock mesurés après prévision."
+    if tracking["state"] == "pending":
+        wait = (tracking["next_due_ms"] - s.now + 999) // 1000
+        minutes, seconds_left = divmod(wait, 60)
+        delay = f"{minutes} min {seconds_left:02d} s" if minutes else f"{seconds_left} s"
+        status = (
+            f"Prochain contrôle dans environ {delay} si le suivi reste continu."
+            if wait > 0
+            else "Échéance atteinte. Premier relevé de contrôle attendu."
+        )
+    else:
+        status = {
+            "collecting": "La collecte doit encore établir une tendance.",
+            "interrupted": "Suivi interrompu. Il faut une nouvelle série continue.",
+            "no_projection": "Aucune prévision de baisse programmée sur la sélection visible.",
+            "no_visible_stock": "Aucun stock admissible visible pour cette sélection.",
+            "unknown_collector": "Les échéances en cours ne sont pas connues de ce client.",
+            "awaiting_capture": "Le collecteur et le dernier relevé doivent être synchronisés.",
+        }[tracking["state"]]
+    checks = (
+        f"{len(rows)} vérifications"
+        if len(rows) > 1
+        else "1 vérification"
         if rows
-        else "Pas encore de prévision évaluable sur les stockages visibles.",
+        else "Aucune vérification"
+    )
+    return {
+        "summary": f"{checks} dans la fenêtre. {status}",
+        "tracking": tracking,
         "score": scores(rows) if item else None,
         "observations": rows,
         "limitations": [
-            "Écart en objets, observé moins prévu. Première mesure dans les 7,5 s après échéance. Filtrer par ID pour la moyenne. Réservations et remplacement à l’identique inconnus."
+            "Écart en objets, observé moins prévu. Première mesure dans les 7,5 s après échéance. Filtrer par ID pour la moyenne. Réservations et remplacement à l’identique inconnus.",
+            "Fenêtres parfois superposées. Une perte de vue annule le contrôle. Un ID absent ne démontre ni stock nul ni pénurie.",
         ],
     }
 

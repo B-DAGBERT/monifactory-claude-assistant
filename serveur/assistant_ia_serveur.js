@@ -16,7 +16,7 @@
 // - pas de const dans un bloc d'une fonction qui contient une fermeture ou un try/catch : let ;
 // - les méthodes d'une chaîne Java masquent celles de JavaScript : str() la convertit.
 
-const VERSION_SERVEUR = 16
+const VERSION_SERVEUR = 17
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -2281,7 +2281,9 @@ const PATTERNS_RESEAUX_VUS = 16    // réseaux repérés au plus ; les plus gran
 const PATTERNS_RESEAUX_MAX = 4
 const PATTERNS_PROVIDERS_MAX = 400
 const PATTERNS_MAX = 2000
-const PATTERNS_VARIANTES = 6       // objets acceptés gardés par entrée
+const PATTERNS_VARIANTES = 256     // toutes les options d’une entrée ou aucune
+const PATTERNS_OPTIONS = 512       // plafond cumulé par occurrence
+const PATTERNS_REJETS = 256        // au plus 32 diagnostics par provider
 const PATTERNS_ENTREES = 32
 const PATTERNS_SORTIES = 8
 const PATTERNS_CLES_MAX = 30000    // objets du stock relus au plus par réseau
@@ -2334,6 +2336,22 @@ function positionChargee(travail, pos) {
   return p.every(Number.isSafeInteger) && chunkCharge(travail.source, [Math.floor(p[0] / 16), Math.floor(p[2] / 16)])
 }
 
+// Certains blocs AE2 ne publient leur nœud que sur une face (provider, cellule, CPU).
+// Ne pas choisir arbitrairement un réseau sur un bloc à plusieurs grilles.
+function grilleExposee(entite) {
+  let noeud = entite.getGridNode(null)
+  if (noeud != null) return noeud.getGrid()
+  let faces = directions(), grille = null
+  for (let i = 0; i < faces.length; i++) {
+    let candidat = entite.getGridNode(faces[i])
+    if (candidat == null) continue
+    let courante = candidat.getGrid()
+    if (courante == null || grille != null && !grille.equals(courante)) return null
+    grille = courante
+  }
+  return grille
+}
+
 // Le cache AE2 est celui du réseau. Le point d'accès qui permet de le découvrir
 // doit rester dans la dimension, chargé et accessible jusqu'à l'envoi.
 function grilleDe(travail, entite) {
@@ -2354,8 +2372,7 @@ function grilleDe(travail, entite) {
         return null
       }
     }
-    let noeud = entite.getGridNode(null)
-    return noeud == null ? null : noeud.getGrid()
+    return grilleExposee(entite)
   } catch (e) {
     return null
   }
@@ -2401,7 +2418,7 @@ function commencerPatterns(joueur, demande, nom) {
     source: source, centre: centre, etape: 'chunks', chunks: chunks, chunk: 0, entites: null,
     entite: 0, grilles: [], grille: 0, classes: null, classe: 0, candidats: [], candidat: 0,
     providers: [], patterns: [], signatures: Object.create(null), utilises: Object.create(null),
-    fluides: Object.create(null), masques: 0, tronque: false, stockPartiel: false, omis: 0, erreurs: erreursServeur
+    fluides: Object.create(null), masques: 0, tronque: false, stockPartiel: false, omis: 0, rejets: 0, occurrences: [], octetsPatterns: 0, erreurs: erreursServeur
   }
 }
 
@@ -2442,6 +2459,10 @@ function etapeChunks(travail) {
   if (travail.entites == null) {
     if (travail.chunk >= travail.chunks.length || travail.grilles.length >= PATTERNS_RESEAUX_VUS) {
       travail.grilles.sort(function (a, b) { return b.taille - a.taille })
+      if (travail.grilles.length > PATTERNS_RESEAUX_MAX) {
+        travail.tronque = true
+        travail.grillesPartielles = true
+      }
       travail.grilles = travail.grilles.slice(0, PATTERNS_RESEAUX_MAX)
       travail.etape = 'classes'
       return
@@ -2488,21 +2509,69 @@ function accesCpu(travail, grille, cpu) {
   return min
 }
 
+// Lecture bornée. Les tâches déjà lancées peuvent ne plus avoir d'entrée dans getTasks().
+// getWaitingFor interroge le compteur AE2 en simulation, sans toucher à l'inventaire.
+function attentesCpu(cpu, resultat, pile) {
+  try {
+    let logique = cpu.craftingLogic
+    if (logique == null) return
+    if (!resultat.busy && typeof logique.isCantStoreItems == 'function') {
+      resultat.cant_store_items = logique.isCantStoreItems() == true
+      return
+    }
+    let job = resultat.job
+    if (job == null || !resultat.busy) return
+    if (typeof logique.isJobSuspended == 'function') job.suspended = logique.isJobSuspended() == true
+    let peutLire = typeof logique.getWaitingFor == 'function'
+    let lignes = [], vues = Object.create(null)
+    function examiner(p) {
+      if (p == null || lignes.length >= 8) return
+      let cle = p.what()
+      if (!cleSimple(cle)) return
+      let id = str(cle.getId()), unite = estFluide(cle) ? 'mB' : 'item'
+      if (!idPatternValide(id) || vues[unite + id]) return
+      vues[unite + id] = true
+      let n = Number(logique.getWaitingFor(cle))
+      if (Number.isSafeInteger(n) && n > 0) lignes.push([id, n, unite])
+    }
+    if (peutLire) {
+      examiner(pile)
+      job.waiting = lignes
+      job.waiting_partial = true
+    }
+    let enCours = logique.getJob()
+    if (enCours == null || typeof enCours.getTasks != 'function') return
+    let taches = enCours.getTasks()
+    job.tasks_count = Number(taches.size())
+    if (!peutLire) return
+    let it = taches.entrySet().iterator()
+    for (let i = 0; i < 8 && lignes.length < 8 && it.hasNext(); i++) {
+      let sorties = it.next().getKey().getOutputs()
+      for (let j = 0; j < Math.min(2, sorties.length); j++) examiner(sorties[j])
+    }
+  } catch (e) { /* Champ facultatif absent plutôt qu'une attente inventée. */ }
+}
+
 function lireCpu(travail, grille, cpu) {
   const min = accesCpu(travail, grille, cpu)
   if (min == null) return null
   const resultat = { p: min, sample_ms: Date.now(), busy: cpu.isBusy() == true, active: cpu.isActive() == true,
     bytes: Number(cpu.getAvailableStorage()), coprocessors: Number(cpu.getCoProcessors()) }
   const tache = cpu.getJobStatus()
-  if (tache != null) {
-    let pile = tache.crafting()
-    if (pile != null && cleSimple(pile.what())) {
+  let pile = null
+  if (resultat.busy !== (tache != null)) grille.cpusPartial = true
+  if (tache != null && resultat.busy) {
+    pile = tache.crafting()
+    if (pile != null && cleSimple(pile.what()) && idPatternValide(str(pile.what().getId()))
+        && Number.isSafeInteger(Number(pile.amount())) && Number(pile.amount()) > 0) {
       resultat.job = { id: str(pile.what().getId()), amount: Number(pile.amount()),
+        unit: estFluide(pile.what()) ? 'mB' : 'item',
         total: Number(tache.totalItems()), progress: Number(tache.progress()),
         elapsed_ms: Math.floor(Number(tache.elapsedTimeNanos()) / 1000000) }
     } else grille.cpusPartial = true
   }
   identifierCpu(grille, cpu, resultat)
+  attentesCpu(cpu, resultat, pile)
   travail.controles.push({ cpu: cpu, grille: grille })
   return resultat
 }
@@ -2545,6 +2614,7 @@ function etapeClasses(travail) {
   if (machines.length === 0 || !estConteneurPatterns(machines[0])) return
   for (let i = 0; i < machines.length; i++) {
     if (travail.candidats.length >= PATTERNS_PROVIDERS_MAX) {
+      travail.grillesPartielles = true
       travail.tronque = true
       return
     }
@@ -2587,7 +2657,7 @@ function patternsDuProvider(provider) {
 }
 
 function decrireProviderServeur(provider, lieu, g, nombre) {
-  const e = { p: lieu.p, g: g, n: nombre }
+  const e = { p: lieu.p, g: g, n: nombre, omis: 0, doublons: 0, rejets: [] }
   if (typeof provider.getTerminalIcon == 'function') {
     let icone = provider.getTerminalIcon()
     if (icone != null) e.b = str(icone.getId())
@@ -2605,26 +2675,55 @@ function decrireProviderServeur(provider, lieu, g, nombre) {
 }
 
 // Les AEKey à NBT ne sont pas représentables par le seul ID. Ne pas lire leur contenu.
-function cleSimple(cle) {
-  return cle != null && typeof cle.hasTag == 'function' && cle.hasTag() === false
-    && (typeof cle.getItem == 'function') !== estFluide(cle)
+function verifierCle(cle, sens) {
+  if (cle == null || typeof cle.hasTag != 'function'
+      || (typeof cle.getItem == 'function') === estFluide(cle)) return 'invalid_key'
+  if (cle.hasTag() !== false) return sens === 'input' ? 'tagged_input' : 'tagged_output'
+  // Les capacités Forge peuvent suffire à distinguer deux clés sans tag.
+  if (typeof cle.dropSecondary != 'function' || typeof cle.equals != 'function'
+      || !cle.equals(cle.dropSecondary())) return 'secondary_key'
+  return null
 }
 
-function identifiantPattern(travail, unites, cle) {
-  if (!cleSimple(cle)) return null
+function cleSimple(cle) {
+  try { return verifierCle(cle, 'input') == null } catch (e) { return false }
+}
+
+function idPatternValide(id) {
+  return longueur(id) <= 192 && /^[a-z0-9_.-]+:[a-z0-9_-][a-z0-9_./-]*$/.test(id)
+}
+
+function invalidePattern(rejet, code) {
+  rejet.code = code
+  return null
+}
+
+function identifiantPattern(travail, unites, cle, rejet, sens) {
+  const refus = verifierCle(cle, sens)
+  if (refus != null) return invalidePattern(rejet, refus)
   const id = str(cle.getId())
   const fluide = estFluide(cle)
-  if (id === '' || unites[id] != null && unites[id] !== fluide
-      || travail.utilises[id] && !!travail.fluides[id] !== fluide) return null
+  if (!idPatternValide(id)) return invalidePattern(rejet, 'invalid_key')
+  if (unites[id] != null && unites[id] !== fluide
+      || travail.utilises[id] && !!travail.fluides[id] !== fluide) return invalidePattern(rejet, 'mixed_options')
   unites[id] = fluide
   return id
 }
 
 // Toute alternative doit être représentable, dans la même unité et à la même quantité.
-function entreePattern(travail, grille, entree, unites) {
+function entreePattern(travail, grille, entree, unites, rejet) {
   if (entree == null) return null
   const possibles = entree.getPossibleInputs()
-  if (possibles == null || possibles.length === 0 || possibles.length > PATTERNS_VARIANTES) return null
+  if (possibles == null || possibles.length === 0) return invalidePattern(rejet, 'invalid_key')
+  rejet.options += possibles.length
+  if (possibles.length > PATTERNS_VARIANTES) {
+    rejet.variants = possibles.length
+    return invalidePattern(rejet, 'variant_limit')
+  }
+  if (rejet.options > PATTERNS_OPTIONS) {
+    rejet.variants = rejet.options
+    return invalidePattern(rejet, 'variant_budget')
+  }
   const variantes = []
   const vues = Object.create(null)
   let enStock = grille.compteur == null ? null : 0
@@ -2632,10 +2731,11 @@ function entreePattern(travail, grille, entree, unites) {
   for (let v = 0; v < possibles.length; v++) {
     if (possibles[v] == null) return null
     let cle = possibles[v].what()
-    let id = identifiantPattern(travail, unites, cle)
+    let id = identifiantPattern(travail, unites, cle, rejet, 'input')
     let n = Number(possibles[v].amount())
-    if (id == null || !Number.isSafeInteger(n) || n <= 0
-        || quantite != null && (quantite !== n || fluide !== unites[id])) return null
+    if (id == null) return null
+    if (!Number.isSafeInteger(n) || n <= 0) return invalidePattern(rejet, 'invalid_amount')
+    if (quantite != null && (quantite !== n || fluide !== unites[id])) return invalidePattern(rejet, 'mixed_options')
     quantite = n
     fluide = unites[id]
     if (vues[id]) continue
@@ -2650,13 +2750,13 @@ function entreePattern(travail, grille, entree, unites) {
   }
   const multiplicateur = Number(entree.getMultiplier())
   if (!Number.isSafeInteger(multiplicateur) || multiplicateur <= 0
-      || !Number.isSafeInteger(quantite * multiplicateur)) return null
+      || !Number.isSafeInteger(quantite * multiplicateur)) return invalidePattern(rejet, 'invalid_amount')
   if (enStock == null) travail.stockPartiel = true
   return [variantes, quantite * multiplicateur, enStock]
 }
 
 // Dédupliquer seulement sur une même grille. La quantité en cache est propre à celle-ci.
-function ajouterPattern(travail, details, g, index) {
+function ajouterPattern(travail, details, g, index, rejet) {
   const grille = travail.grilles[g]
   const p = {}
   const definition = details.getDefinition()
@@ -2664,18 +2764,24 @@ function ajouterPattern(travail, details, g, index) {
   if (type !== '') p.d = type
   if (definition != null) {
     let tag = definition.getTag()
-    if (tag != null && contientCle(tag, 'recipe')) p.r = texteNbt(tag, 'recipe')
+    if (tag != null && contientCle(tag, 'recipe')) {
+      let r = texteNbt(tag, 'recipe')
+      if (idPatternValide(r)) {
+        p.r = r
+        rejet.r = r
+      }
+    }
   }
   const entrees = details.getInputs()
   const sorties = details.getOutputs()
-  if (entrees == null || entrees.length === 0 || entrees.length > PATTERNS_ENTREES
-      || sorties == null || sorties.length === 0 || sorties.length > PATTERNS_SORTIES) return false
+  if (entrees == null || entrees.length === 0 || entrees.length > PATTERNS_ENTREES) return invalidePattern(rejet, 'input_count')
+  if (sorties == null || sorties.length === 0 || sorties.length > PATTERNS_SORTIES) return invalidePattern(rejet, 'output_count')
   // Ne publier aucune unité ni priorité de stock d'un pattern rejeté en cours de lecture.
   const unites = Object.create(null)
   const lignes = []
   let signature = g + '|' + type + '|' + (p.r || '') + '|'
   for (let k = 0; k < entrees.length; k++) {
-    let ligne = entreePattern(travail, grille, entrees[k], unites)
+    let ligne = entreePattern(travail, grille, entrees[k], unites, rejet)
     if (ligne == null) return false
     lignes.push(ligne)
     signature += ligne[0].join(',') + 'x' + ligne[1] + ';'
@@ -2683,9 +2789,10 @@ function ajouterPattern(travail, details, g, index) {
   const produits = []
   for (let k = 0; k < sorties.length; k++) {
     if (sorties[k] == null) return false
-    let id = identifiantPattern(travail, unites, sorties[k].what())
+    let id = identifiantPattern(travail, unites, sorties[k].what(), rejet, 'output')
     let n = Number(sorties[k].amount())
-    if (id == null || !Number.isSafeInteger(n) || n <= 0) return false
+    if (id == null) return false
+    if (!Number.isSafeInteger(n) || n <= 0) return invalidePattern(rejet, 'invalid_amount')
     produits.push([id, n])
   }
   p.i = lignes
@@ -2693,7 +2800,10 @@ function ajouterPattern(travail, details, g, index) {
   signature += '=>' + JSON.stringify(produits)
   let deja = travail.signatures[signature]
   if (deja == null) {
-    if (travail.patterns.length >= PATTERNS_MAX) return false
+    if (travail.patterns.length >= PATTERNS_MAX) return invalidePattern(rejet, 'pattern_limit')
+    // Borne aussi la mémoire intermédiaire si des milliers de recettes ont 512 options.
+    if (travail.octetsPatterns + longueur(signature) > TAILLE_MAX) return invalidePattern(rejet, 'payload_limit')
+    travail.octetsPatterns += longueur(signature)
     Object.keys(unites).forEach(function (id) {
       travail.utilises[id] = true
       if (unites[id]) travail.fluides[id] = true
@@ -2702,30 +2812,51 @@ function ajouterPattern(travail, details, g, index) {
     travail.signatures[signature] = deja
     p.pv = []
     travail.patterns.push(p)
+    travail.occurrences.push(Object.create(null))
   }
   const pv = travail.patterns[deja].pv
   if (pv.indexOf(index) < 0) {
-    if (pv.length >= 16) return false
+    if (pv.length >= 16) return invalidePattern(rejet, 'provider_limit')
     pv.push(index)
-  }
+    travail.occurrences[deja][index] = { n: 0, indices: [] }
+  } else travail.providers[index].doublons++
+  let occur = travail.occurrences[deja][index]
+  occur.n++
+  if (occur.indices.length < 32) occur.indices.push(rejet.i)
   return true
 }
 
-function ajouterPatterns(travail, details, g, index) {
-  for (let i = 0; i < details.length; i++) {
-    try {
-      if (details[i] != null && ajouterPattern(travail, details[i], g, index)) continue
-    } catch (e) {
-      noterErreurServeur('pattern', e)
-    }
-    travail.omis++
-    travail.tronque = true
-    travail.stockPartiel = true
+// i désigne le rang dans getAvailablePatterns(), jamais un numéro de case physique.
+function noterRejetPattern(travail, index, rejet) {
+  let provider = travail.providers[index]
+  provider.omis += rejet.n || 1
+  travail.omis += rejet.n || 1
+  travail.tronque = true
+  travail.stockPartiel = true
+  if (rejet.i != null && provider.rejets.length < 32 && travail.rejets < PATTERNS_REJETS) {
+    provider.rejets.push({ i: rejet.i, code: rejet.code, r: rejet.r, variants: rejet.variants })
+    travail.rejets++
   }
 }
 
-// Un provider par pas : un provider d'une autre dimension ou sans droit reste masqué.
+function occurrencePattern(travail) {
+  const lot = travail.lot
+  const i = lot.i++
+  const rejet = { i: i, code: 'invalid_pattern', options: 0 }
+  if (lot.i >= lot.details.length) travail.lot = null
+  try {
+    let details = lot.details[i]
+    if (details != null && ajouterPattern(travail, details, lot.g, lot.index, rejet)) return
+  } catch (e) {
+    rejet.code = 'read_error'
+    noterErreurServeur('pattern', e)
+  }
+  noterRejetPattern(travail, lot.index, rejet)
+}
+
+// Recontrôler le budget de tick entre deux occurrences, même sur les grands providers.
 function etapeProvider(travail) {
+  if (travail.lot != null) return occurrencePattern(travail)
   if (travail.candidat >= travail.candidats.length) {
     travail.etape = 'stock'
     travail.grille = 0
@@ -2746,7 +2877,7 @@ function etapeProvider(travail) {
     travail.providers.push(decrireProviderServeur(provider, lieu, g, details.length))
     travail.controles.push({ provider: provider, lieu: lieu })
     travail.grilles[g].providers++
-    ajouterPatterns(travail, details, g, index)
+    if (details.length) travail.lot = { i: 0, details: details, g: g, index: index }
   } catch (e) {
     noterErreurServeur('provider', e)
   }
@@ -2782,8 +2913,7 @@ function etapeStock(travail) {
     let fluide = estFluide(cle)
     if (grille.ambigus[id]) continue
     if (grille.total[id] != null || !Number.isSafeInteger(n)
-        || !fluide && typeof cle.getItem != 'function'
-        || typeof cle.hasTag != 'function' || cle.hasTag() != false
+        || !cleSimple(cle)
         || travail.utilises[id] && !!travail.fluides[id] !== fluide) {
       grille.ambigus[id] = true
       delete grille.total[id]
@@ -2860,7 +2990,11 @@ function envoyerPatterns(joueur, travail) {
     let maintenant = grilleDe(travail, grille.acces)
     if (maintenant == null || !grille.g.equals(maintenant)) return refuserPatterns(joueur, travail)
   }
+  const cpusComplets = travail.grilles.length > 0 && !travail.grillesPartielles
+    && !travail.masques && !erreursServeur.length
+    && travail.grilles.every(function (g) { return g.cpus != null && !g.cpusPartial })
   let patterns = travail.patterns
+  let detailsRetires = false
   let grosStocks = true
   let json = ''
   for (let essai = 0; essai < 8; essai++) {
@@ -2868,6 +3002,7 @@ function envoyerPatterns(joueur, travail) {
       v: 1, version_serveur: VERSION_SERVEUR, n: travail.n, debut: travail.debut,
       t: Date.now(), dimension: travail.dimension, joueur: travail.centre,
       reseaux: reseauxPatterns(travail, grosStocks), providers: travail.providers,
+      pattern_format: 2, cpu_survey_complete: cpusComplets,
       patterns: patterns, patterns_omis: travail.omis, fluides: Object.keys(travail.fluides), masques: travail.masques,
       tronque: travail.tronque, stock_partiel: travail.stockPartiel, erreurs: erreursServeur
     })
@@ -2876,12 +3011,38 @@ function envoyerPatterns(joueur, travail) {
     if (grosStocks) {
       grosStocks = false
     } else {
-      travail.omis += patterns.length - Math.floor(patterns.length / 2)
-      patterns = patterns.slice(0, Math.floor(patterns.length / 2))
+      // Les associations supprimées sont des occurrences, même avec plusieurs providers.
+      // Retirer d'abord les détails facultatifs. Ne jamais couper une entrée de recette.
+      if (travail.rejets > 32 && !detailsRetires) {
+        detailsRetires = true
+        travail.providers.forEach(function (p) { p.rejets = [] })
+        travail.rejets = 0
+        continue
+      }
+      let reste = Math.max(2048, longueur(json) - TAILLE_MAX + 2048)
+      while (patterns.length && reste > 0) {
+        let p = patterns.pop(), occurrences = travail.occurrences.pop()
+        reste -= longueur(JSON.stringify(p))
+        for (let j = 0; j < p.pv.length; j++) {
+          let index = p.pv[j], occur = occurrences[index]
+          travail.providers[index].doublons -= occur.n - 1
+          for (let k = 0; k < occur.indices.length; k++) {
+            noterRejetPattern(travail, index, { i: occur.indices[k], code: 'payload_limit' })
+          }
+          if (occur.n > occur.indices.length) noterRejetPattern(travail, index, { n: occur.n - occur.indices.length })
+        }
+      }
+      let gardes = Object.create(null)
+      patterns.forEach(function (p) {
+        p.i.forEach(function (ligne) { ligne[0].forEach(function (id) { gardes[id] = true }) })
+        p.o.forEach(function (ligne) { gardes[ligne[0]] = true })
+      })
+      travail.utilises = gardes
+      Object.keys(travail.fluides).forEach(function (id) { if (!gardes[id]) delete travail.fluides[id] })
       travail.tronque = true
     }
   }
-  if (!dansLimite(json)) return
+  if (!dansLimite(json)) return refuserPatterns(joueur, travail)
   const data = {}
   let parties = 0
   for (let i = 0; i < longueur(json); i += TAILLE_PARTIE) {

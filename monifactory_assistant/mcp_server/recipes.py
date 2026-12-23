@@ -33,6 +33,8 @@ _NOT_RECIPE = re.compile(r"^emi:|^emi_loot:|loot|multiblock_info$|:info$|diagram
 # Only for unextended exports. An exact pack file and matching EMI recipe are both required.
 _AE2 = "6b670770bcf3c430502de6d2e94f39f2b890b7c36feb6ce9281bc2c3351bc746"
 _GT = "d6560d8b695828a763389d3f45e0210ef70c1892c7b1633ac458544905df1a0d"
+_CIRCUITS = "96df6fe26e12795b92c0424878e8d9e24fcf6711143a1ab54f3b8e6ab76b0a70"
+_CIRCUIT_TAG = re.compile(r"#gtceu:circuits/(ulv|lv|mv|hv|ev|iv|luv|zpm|uv|uhv|uev)")
 _MAX_PART = 32 * 1024**2
 _MAX_TOTAL = 96 * 1024**2
 _MAX_ROWS = 512
@@ -177,7 +179,7 @@ class RecipeIndex(GameIndex):
         self.ambiguous = set()
         self.skipped = 0
         self.fluids = {"minecraft:water", "minecraft:lava"}
-        self.ae2_rule = self.gt_rule = False
+        self.ae2_rule = self.gt_rule = self.circuit_rule = False
         self._watch(directory / "machines_recettes.txt", 1024**2)
         super().__init__(directory)
         # Le fichier de catégories est un export externe. Ne pas propager de libellés
@@ -189,6 +191,9 @@ class RecipeIndex(GameIndex):
         }
         if directory.name == "assistant" and directory.parent.name == "kubejs":
             pack = directory.parent.parent
+            self.circuit_rule = self._matches(
+                pack / "kubejs/startup_scripts/registry/item_registry.js", _CIRCUITS
+            )
             self.ae2_rule = self._matches(pack / "kubejs/server_scripts/mods/AE2.js", _AE2)
             self.gt_rule = self._matches(pack / "mods/gtceu-1.20.1-7.5.3.jar", _GT)
             if self.ae2_rule:
@@ -377,6 +382,27 @@ class RecipeIndex(GameIndex):
         if spec in self.ambiguous_tags:
             return self.ambiguous_tags[spec]
         return [i for i in self.tree.tag_members(spec) if identifier(i)]
+
+    def universal_hint(self, spec):
+        # Le client 24 peut ne publier que trois membres d'un tag. Le registre local
+        # décrit le pack de départ, pas les datapacks actifs ni les choix d'AE2.
+        if not self.circuit_rule or spec in self.ambiguous_tags:
+            return None
+        match = _CIRCUIT_TAG.fullmatch(spec)
+        if not match:
+            return None
+        tier = match[1]
+        members = self.tree._tag_table().get("emi:/tag/item/gtceu/circuits/" + tier)
+        if not members:
+            return None
+        item = f"kubejs:{tier}_universal_circuit"
+        if item in self.fluids:
+            return None
+        return {
+            "item": item,
+            "source": "item_registry.js#96df6fe2",
+            "visible_in_emi_export": item in members,
+        }
 
     def consumers(self, item):
         for key in [item, *self.tags_by_item.get(item, ())]:
@@ -1007,6 +1033,9 @@ def _comparison(index, recipe, line, target, need, stock, observed, detail):
         readiness = "candidate"
     result["readiness"] = readiness
     if detail != "summary":
+        for row in rows:
+            if hint := index.universal_hint(row["spec"]):
+                row["universal_candidate"] = hint
         result.update(
             inputs=rows,
             outputs=produced,
@@ -1047,6 +1076,11 @@ def query(
     if ids is not None:
         return {
             "summary": f"{len(ids)} identifiants visibles dans EMI.",
+            **(
+                {"universal_candidate": hint}
+                if item.startswith("#") and (hint := index.universal_hint(item))
+                else {}
+            ),
             "catalog": index.coverage(),
             "observations": [
                 {"item": i, "recipes": len(index.by_output.get(i, ())), "stock_seen": stock.get(i)}

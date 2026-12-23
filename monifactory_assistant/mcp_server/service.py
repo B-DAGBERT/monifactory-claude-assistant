@@ -14,6 +14,7 @@ from . import (
     chains,
     forecast,
     inspection,
+    jobs,
     multiblocks,
     patterns,
     ports,
@@ -109,6 +110,12 @@ def envelope(name, q, s, report, estimated):
             and "states" in report
             or name == "machines"
             and report.get("coverage_count")
+            or name == "patterns"
+            and (
+                report.get("pattern_coverage", {}).get("complete")
+                or getattr(q, "mode", None) == "jobs"
+                and report.get("job_tracking", {}).get("cpu_coverage_complete")
+            )
         )
     ):
         status = "UNKNOWN"
@@ -232,6 +239,9 @@ def envelope(name, q, s, report, estimated):
                 break
             if len(encode(out.get(key))) > 240 and key not in (
                 "waiting_outputs",
+                "pattern_coverage",
+                "job_tracking",
+                "autocraft",
                 "compatibility",
                 "iv_project",
                 "readiness",
@@ -269,6 +279,14 @@ def envelope(name, q, s, report, estimated):
                     "type",
                     "state",
                     "step",
+                    "provider_index",
+                    "definition_index",
+                    "input_index",
+                    "option_count",
+                    "offset",
+                    "occurrences",
+                    "gap",
+                    "reason_counts",
                 )
                 if k in rec
             }
@@ -301,8 +319,20 @@ class Service:
             self.history.close()
 
     def call(self, name, q):
+        # Sur un réseau vide ou inaccessible, éviter de construire tout l'index EMI.
+        # Si la construction est nécessaire, reprendre les droits après le chargement.
+        s = None
+        prepare_patterns = (
+            name == "patterns"
+            and getattr(q, "mode", None) not in ("coverage", "jobs", "variants")
+            and (self.reader.index is None or not self.reader.index.valid())
+        )
+        if prepare_patterns:
+            s = Snapshot(self.reader)
+            prepare_patterns = bool(s.scope and s.me().get("patterns"))
         if (
-            name in ("recipes", "production", "patterns")
+            name in ("recipes", "production")
+            or prepare_patterns
             or name == "audit"
             and q.detail == "detailed"
             or name in ("transport", "machines")
@@ -318,7 +348,9 @@ class Service:
                 # La capture qualifie l'absence de source. Les CPU et providers
                 # autorisés restent consultables pendant l'export des recettes.
                 pass
-        s = Snapshot(self.reader)
+            s = None
+        if s is None:
+            s = Snapshot(self.reader)
         if self.history and s.scope:
             self.history.start()
         standalone = (
@@ -480,20 +512,37 @@ class Service:
         if name in ("recipes", "production", "patterns"):
             base = s.surveys()[1]
             if name == "patterns":
-                try:
-                    index = s.catalog()
-                except Unavailable as exc:
-                    s.limits.append(str(exc))
-                    index = None
-                report = patterns.query(
-                    index, s.me(), q.item, base, q.detail, getattr(q, "quantity", 1)
-                )
+                data = s.me()
+                mode = getattr(q, "mode", "analysis")
+                survey = None
+                if mode == "coverage":
+                    return patterns.coverage(data, q.detail)
+                if mode == "variants":
+                    return patterns.variants(data, q.item)
+                if mode == "jobs":
+                    survey = patterns.survey_of(data)
+                    if not survey:
+                        return patterns.query(None, data, q.item, base, q.detail)
+                    status, limits = patterns._cpu_status(
+                        data, q.item, patterns._by_grid(survey), limit=jobs.MAX_CPUS
+                    )
+                    report = {**status, "limitations": limits, "diagnosis": []}
+                else:
+                    try:
+                        index = s.catalog() if data.get("patterns") else None
+                    except Unavailable as exc:
+                        s.limits.append(str(exc))
+                        index = None
+                    report = patterns.query(
+                        index, data, q.item, base, q.detail, getattr(q, "quantity", 1)
+                    )
                 if self.history:
                     try:
                         self.history.compare_jobs(s, report)
                     except (Unavailable, OSError, sqlite3.Error):
                         s.limits.append("Historique CPU indisponible.")
-                return report
+                jobs.annotate_jobs(report, data, survey)
+                return jobs.only(report) if mode == "jobs" else report
             index = s.catalog()
             available = stock.indicative(s, index)
             if name == "recipes":
@@ -526,6 +575,8 @@ class Service:
                                 "seen": len(changes["observations"]),
                                 "examples": changes["observations"][:4],
                             }
+                            if changes.get("flow"):
+                                report["buffer_changes"]["flow"] = changes["flow"]
                             report["limitations"].extend(changes["limitations"])
                     except (Unavailable, OSError, sqlite3.Error):
                         s.limits.append("Historique des tampons indisponible.")

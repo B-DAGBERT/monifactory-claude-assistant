@@ -54,6 +54,11 @@ public class PeinturesGregTechTest {
     }
 
     public static void main(String[] args) throws Exception {
+        var v17 = frame();
+        v17.addProperty("v", 17);
+        assert !PeinturesGregTech.cibles(v17, System.currentTimeMillis()).isEmpty();
+        v17.addProperty("v", 18);
+        assert PeinturesGregTech.cibles(v17, System.currentTimeMillis()).isEmpty();
         var bus = new MetaMachine();
         var tank = new MetaMachine();
         var p = new BlockPos(3, 60, 4);

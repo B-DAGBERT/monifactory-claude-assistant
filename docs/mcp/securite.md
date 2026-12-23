@@ -1,5 +1,11 @@
 # Sécurité du serveur local
 
+## Relevés AE2 en V3.2
+
+Un nœud de réseau est recherché après les contrôles d’accès au bloc local. Si plusieurs faces exposent des réseaux distincts sans nœud générique, ce bloc est écarté de la découverte. Le serveur dédié revérifie les accès avant l’envoi. En cas de retrait, il renvoie une trame de refus sans emplacement, stock, provider ni CPU. Les anciennes preuves ne permettent pas de poursuivre une comparaison.
+
+Les diagnostics des clés à NBT ou à capacité distincte fournissent un motif de rejet. Les tags, les noms de CPU, les auteurs et les liens de tâches ne figurent pas dans ces diagnostics. Les quantités attendues lisibles sont bornées et la liste est partielle. L’historique des CPU conserve une projection des positions, des identités et des compteurs. Voir [le suivi des tâches](autocrafts-v32.md).
+
 ## Capacités et frontières
 
 Les douze outils demandent des **lectures**. Aucun n’envoie de commande, clic, demande de fabrication ou paquet au jeu. Les simulations restent en mémoire. Le processus enfant lancé par Codex communique sur ses flux standard. Il n’ouvre aucun port ni client distant. La configuration et le téléchargement des dépendances sont des opérations distinctes du serveur. L’envoi des résultats au modèle dépend du client Codex et de son compte.

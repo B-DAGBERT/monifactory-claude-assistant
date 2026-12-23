@@ -14,6 +14,7 @@ from monifactory_assistant.production.recipes import (
     Resource,
 )
 
+from . import pattern_coverage
 from .recipes import number, position
 from .stock import network_stock
 
@@ -45,7 +46,13 @@ def _coverage(data, grid, survey):
         if g is None or g >= survey.grids:
             return False
         if g == grid:
-            if not position(provider.get("p")) or number(provider.get("n")) != counts[i]:
+            duplicates = (
+                number(provider.get("doublons"), 0) if pattern_coverage.extended(data) else 0
+            )
+            if (
+                not position(provider.get("p"))
+                or number(provider.get("n")) != counts[i] + duplicates
+            ):
                 return False
             seen += 1
     return seen == number(network.get("providers"))
@@ -93,14 +100,14 @@ def _conflicting_inputs(patterns, survey, grid, counts):
 
 
 def _zero_inputs(data, survey, grid, relevant):
-    """Un zéro explicite du serveur 16 porte sur la clé simple lue dans le cache AE2.
+    """Un zéro explicite des serveurs 16 et 17 porte sur la clé simple lue dans le cache AE2.
 
     Le relevé agrégé n'énumère que des piles positives. Conserver la distinction
     entre absence de clé et compte nul, y compris si le parseur fusionne deux slots.
     """
     network = data["reseaux"][grid]
     if (
-        number(data.get("version_serveur")) != 16
+        number(data.get("version_serveur")) not in (16, 17)
         or number(data.get("patterns_omis")) != 0
         or data.get("stock_partiel") is not False
         or not isinstance(data.get("fluides"), list)

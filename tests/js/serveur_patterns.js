@@ -5,7 +5,7 @@
 // Usage : node serveur_patterns.js <script serveur> <fichier de sortie JSON> [normal|vide|autre-dimension]
 const fs = require("fs"), vm = require("vm")
 const scenario = process.argv[4] || 'normal'
-const demande = scenario === 'identites-demande' || scenario === 'identites-demande-retrait'
+const demande = scenario.startsWith('identites-demande')
 // Une ArrayList Java : copie d'une collection, lue par indice ou par itérateur.
 class ArrayList {
   constructor(x) { this.items = Array.from(x.items || x) }
@@ -29,7 +29,7 @@ const handlers = {}, ticks = [], sent = []
 const ids = new Map()
 function cle(id, fluide) {
   if (!ids.has(id)) {
-    const k = { getId: () => ({ toString: () => id }), hasTag: () => false }
+    const k = { getId: () => ({ toString: () => id }), hasTag: () => false, dropSecondary() { return this }, equals(k) { return k === this } }
     if (fluide) k.getFluid = () => ({})
     else k.getItem = () => ({})
     ids.set(id, k)
@@ -123,6 +123,7 @@ if (scenario === 'ambigus') {
   stock.set('test:nbt', 256)
   stock.set('test:fluide', 5000)
   const cles = compteur.keySet()
+  delete cle('test:fluide').getItem
   cle('test:fluide').getFluid = () => ({})
   cle('test:nbt').hasTag = () => true
   cles.items.push({getId: () => 'test:commun', getFluid: () => ({}), hasTag: () => false})
@@ -150,9 +151,31 @@ if (demande) {
     entree(['gtceu:polyethylene'], 144, 1, true)
   ], [pile('ae2:cell_component_16k', 1)])
   const c4 = pattern('ae2:processing_pattern', null, [entree(['ae2:cell_component_1k'], 3, 1)], [pile('ae2:cell_component_4k', 1)])
-  visible.getLogic = () => ({ getAvailablePatterns: () => collection([c16]) })
-  visible.getTerminalGroup = () => groupe('gtceu:ev_assembler', 'EV Assembler')
-  buffer.getAvailablePatterns = () => collection([c4])
+  const lot = [c16]
+  if (scenario === 'identites-demande-v17') {
+    const choix = Array.from({length: 257}, (_,i) => 'example:choice_' + i)
+    const many = (inputs, r) => pattern('ae2:crafting_pattern', r, inputs, [pile('example:result', 1)])
+    const variants = n => entree(choix.slice(0,n), 1, 1)
+    cle('private:capability').dropSecondary = () => cle('private:separate')
+    cle('private:tag').hasTag = () => true
+    lot.push(c16, many([variants(256)], 'example:ok'),
+      many([variants(257)], 'example:too_many'),
+      many([variants(256), variants(256), variants(1)], 'example:budget'),
+      many([entree(['private:capability'],1,1)], 'invalid recipe'),
+      many([entree(['private:tag'],1,1)], 'example:tagged'))
+  }
+  if (scenario === 'identites-demande-grand') {
+    lot.splice(0)
+    const many = Array.from({length: 256}, (_,i) => 'example:input_' + 'x'.repeat(65) + i)
+    for (let i=0; i<29; i++) {
+      const row = pattern('ae2:crafting_pattern', 'example:result_' + i, [entree(many,1,1)], [pile('example:result_' + i, 1)])
+      lot.push(row, row)
+    }
+    buffer.getAvailablePatterns = () => collection(lot)
+  }
+  visible.getLogic = () => ({ getAvailablePatterns: () => collection(lot) })
+  visible.getTerminalGroup = () => groupe('gtceu:ev_assembler', scenario === 'identites-demande-trop-grand' ? 'x'.repeat(600001) : 'EV Assembler')
+  if (scenario !== 'identites-demande-grand') buffer.getAvailablePatterns = () => collection([c4])
   stock.set('ae2:cell_component_4k', 1)
   stock.set('minecraft:glass', 2)
   stock.set('ae2:engineering_processor', 1)
@@ -187,6 +210,10 @@ function cpu(min, max, visible) {
 }
 const cpus = [cpu(4, 5, false), cpu(6, 8, true), cpu(9, 90, false), cpu(64, 64, false)]
 let tache = {}, lecturesPrivees = 0, cpuLu = false
+if (scenario === 'identites-demande-v17') {
+  const patternAttendu = pattern('ae2:processing_pattern', null, [], [pile('ae2:cell_component_4k', 2), pile('private:tag',1)])
+  tache.getTasks = () => ({ size: () => 1, entrySet: () => collection([{getKey: () => patternAttendu}]) })
+}
 if (scenario.startsWith('identites')) {
   for (const c of cpus) {
     const privee = c !== cpus[1]
@@ -194,6 +221,13 @@ if (scenario.startsWith('identites')) {
     c.getJobStatus = () => { cpuLu = true; return lireStatut() }
     c.getGrid = () => principal
     c.craftingLogic = {
+      ...(scenario === 'identites-demande-v17' ? {
+        getWaitingFor(k) {
+          if (privee || String(k.getId()).startsWith('private:')) lecturesPrivees++
+          return String(k.getId()) === 'ae2:cell_component_4k' ? 2 : 0
+        },
+        isJobSuspended() { return false }
+      } : {}),
       getJob: () => {
         if (privee) lecturesPrivees++
         return tache
@@ -202,14 +236,45 @@ if (scenario.startsWith('identites')) {
     }
   }
 }
+if (scenario === 'identites-demande-final') {
+  const c = cpus[1]
+  c.craftingLogic.isJobSuspended = () => true
+  c.craftingLogic.getWaitingFor = () => 1
+  tache.getTasks = () => { throw Error('Plan partiellement lisible') }
+}
+if (scenario === 'identites-demande-sans-tache' || scenario === 'identites-demande-restes') {
+  const c = cpus[1]
+  c.getJobStatus = () => null
+  c.isBusy = () => scenario !== 'identites-demande-restes'
+  c.craftingLogic.isCantStoreItems = () => true
+}
+if (scenario === 'identites-demande-plafond') {
+  const entries = Array.from({length: 9}, (_, i) => ({
+    getKey() {
+      if (i>=8) lecturesPrivees++
+      return pattern('ae2:processing_pattern', null, [], [pile('example:water_' + i, 1, true),pile('example:unused',1),pile('private:extra',1)])
+    }
+  }))
+  tache.getTasks = () => ({ size: () => 9, entrySet: () => collection(entries) })
+  cpus[1].craftingLogic.getWaitingFor = k => {
+    if (String(k.getId()).startsWith('private:')) lecturesPrivees++
+    return String(k.getId()).startsWith('example:water') ? 144 : 0
+  }
+}
 principal.getCraftingService = () => ({
   getCpus: () => demande ? { ...collection([cpus[1]]), size: () => 1 } : { ...collection(cpus), size: () => cpus.length }
 })
 let accesRefuses = 0
 const noeud = (g, x = 1) => ({
   ...entiteBloc(x, 64, 2),
-  getGridNode() {
+  getGridNode(face) {
     if (g === refuse) accesRefuses++
+    if (scenario.startsWith('faces-')) {
+      if (face == null || face < 4) return null
+      if (face === 5 && (scenario === 'faces-ambigues' || (scenario === 'faces-retrait' && stockLu))) {
+        return { getGrid: () => refuse }
+      }
+    }
     return { getGrid: () => g }
   }
 })
@@ -224,6 +289,7 @@ const player = { level, getName: () => ({ getString: () => 'Ben' }), getX: () =>
 const Java = { loadClass: name => ({
   ...(scenario.startsWith('identites') ? require('./identites_serveur') : {}),
   'java.util.ArrayList': ArrayList, 'net.minecraft.core.BlockPos': BlockPos,
+  'net.minecraft.core.Direction': { values: () => tableauJava([0,1,2,3,4,5], 'Direction') },
   'com.gregtechceu.gtceu.common.machine.owner.MachineOwner': { canOpenOwnerMachine: (j,m) => !m.prive }
 })[name] || (() => { throw new Error('classe inconnue ' + name) })() }
 // Horloge simulée : chaque lecture avance d'une milliseconde, le budget par tick se fait sentir.
@@ -244,7 +310,7 @@ if (scenario === 'identites-retrait-provider' || scenario === 'identites-demande
 if (scenario === 'identites-retrait-grille') level.mayInteract =
   (p, pos) => !(stockLu && pos.x === 1) && autorise(p, pos)
 let stockLu = false
-if (scenario === 'identites-retrait-provider' || scenario === 'identites-retrait-grille' || scenario === 'identites-demande-retrait') {
+if (scenario === 'faces-retrait' || scenario === 'identites-retrait-provider' || scenario === 'identites-retrait-grille' || scenario === 'identites-demande-retrait') {
   const cles = compteur.keySet
   compteur.keySet = () => { stockLu = true; return cles() }
 }

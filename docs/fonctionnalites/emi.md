@@ -90,6 +90,8 @@ si ME en possède un et la perte du relevé ME lors d’une nouvelle connexion.
 
 ## Diagnostic MCP
 
+En 3.2, [les Universal Circuits](../mcp/recettes.md#circuits-universels) font l’objet d’un rapprochement en lecture seule. `RecipeIndex.universal_hint` contrôle l’empreinte du registre local et `patterns._circuit_review` vérifie les alternatives de la carte. Le client 24 raccourcit certaines listes EMI à trois choix. Ne pas étendre le stock mobilisable avec ce seul indice. Rejouer [les cas de circuits](../../tests/test_mcp_v32_circuits.py) et [la couverture AE2](../../tests/test_mcp_v32_coverage.py).
+
 Le lecteur V3 traite les compléments au passage du lecteur commun `game.recipes.RecipeIndex.catalog_lines`. Il vérifie la génération et les totaux avant publication, puis exclut les ID contradictoires. Les tests de reprise et de variantes figurent dans [la qualification](../mcp/qualification-v3.md).
 
 En 3.1, les lots calculés à partir du stock distinguent les amorces, les outils réutilisables et les retours incertains. Le [test du Macerator](../../tests/test_mcp_v31_ore_crushing.py) vérifie la correspondance entre la catégorie EMI de broyage et le type natif de la machine. Voir [les conventions de calcul](../mcp/recettes.md).

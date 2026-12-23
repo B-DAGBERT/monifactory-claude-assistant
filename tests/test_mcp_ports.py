@@ -183,6 +183,15 @@ class Ports(Game, JavaContract):
             self.assertEqual(machine["handler_group"], part["handler_group"])
             self.assertEqual(machine["paint"]["raw"], part["paint"]["raw"])
 
+    def test_shared_92_accepts_16_and_17_without_reusing_old_paint_evidence(self):
+        self.update("etat", version_mod="1.0.0-shared.92")
+        self.assertEqual(self.call()["observations"][0]["paint"]["raw"], RED)
+        self.update("monde", v=17)
+        self.update("base", version_serveur=17)
+        self.assertEqual(self.call()["observations"][0]["paint"]["raw"], RED)
+        self.update("etat", version_mod="1.0.0-shared.91")
+        self.assertEqual(self.call()["observations"][0]["paint"]["reason"], "unsupported_client")
+
     def test_legacy_and_conflicting_distinct(self):
         self.update("etat", version_mod="1.0.0-shared.90")
         self.assertIs(self.call(p=LEFT)["observations"][0]["distinct"], True)

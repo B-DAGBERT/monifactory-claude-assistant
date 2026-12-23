@@ -1,5 +1,61 @@
 # MCP Monifactory · comparaison V2 et V3
 
+## Du lecteur 3.1 au lecteur 3.2 · 23 décembre 2026
+
+**Le premier diagnostic d’une grille vide évite l’indexation EMI.** Sur deux grilles sans provider, le premier appel à `patterns` lit 20 807 octets en 6 lectures, contre 33 675 079 octets en 18 lectures avec la version 3.1. La médiane passe de 954,15 à 4,33 ms. La réponse reste `UNKNOWN`. Ce gain ne s’applique pas à l’analyse EMI d’une grille pleine.
+
+### Douze outils sur une copie solo
+
+Les chronométrages précèdent l’ajout de la vérification des Universal Circuits. La capture commune ne contient pas de carte à évaluer. Le lecteur 3.1 de `b677a35` et le lecteur 3.2 utilisent la même copie de qualification, les mêmes arguments, une horloge figée et le même historique initial. Le premier outil alterne entre les versions. Pour chaque outil et version, trois premiers appels dans trois processus distincts mesurent le froid. Trois autres processus font chacun un tour d’amorçage puis cinq tours comptés, soit quinze mesures à chaud. Les 216 appels mesurés par version aboutissent sans erreur de protocole. Les douze statuts concordent, dont trois `UNKNOWN` pour `patterns`, `transport` et `mining`.
+
+Chaque paire donne la médiane et le P95 en millisecondes. Pour trois essais, le P95 est le maximum. Les colonnes stdio couvrent l’aller-retour local après initialisation. Les mesures directes utilisent quinze passages du service dans le même processus après amorçage. Les octets sont les médianes de 18 réponses JSON compactes hors enveloppe JSON-RPC.
+
+| Outil         |         Froid 3.1 |         Froid 3.2 |     Chaud 3.1 |     Chaud 3.2 |    Direct 3.1 |    Direct 3.2 | Octets 3.1 / 3.2 |
+| ------------- | ----------------: | ----------------: | ------------: | ------------: | ------------: | ------------: | ---------------: |
+| `game_status` |      7,48 / 10,55 |       8,75 / 9,28 |   3,70 / 8,02 |  3,83 / 17,98 |   3,45 / 8,86 |   3,17 / 3,79 |    3 636 / 3 703 |
+| `machines`    |     12,87 / 27,73 |     21,07 / 25,18 |   2,68 / 5,13 |   3,23 / 5,75 |   2,49 / 5,29 |   2,21 / 2,79 |    3 428 / 3 428 |
+| `power`       |       6,22 / 7,05 |       5,19 / 6,68 |   1,78 / 4,51 |   1,94 / 7,20 |   1,16 / 1,61 |   1,01 / 1,37 |    2 974 / 2 974 |
+| `audit`       |     13,82 / 17,55 |     20,70 / 24,98 |   3,16 / 9,83 |  3,75 / 14,61 |   2,62 / 5,71 |   2,33 / 2,95 |    8 355 / 8 355 |
+| `recipes`     | 1031,73 / 1074,41 | 1055,50 / 1823,11 |   4,15 / 8,12 |   4,38 / 8,15 |   3,34 / 5,24 |   3,20 / 6,21 |    5 112 / 5 112 |
+| `patterns`    |  954,15 / 1083,15 |       4,33 / 4,41 |   3,47 / 8,54 |   2,13 / 3,75 |   2,91 / 3,92 |   1,43 / 2,33 |    2 395 / 2 160 |
+| `multiblocks` |       4,63 / 5,03 |     12,25 / 13,26 |   1,52 / 5,64 |   1,52 / 2,24 |   0,85 / 0,97 |   0,77 / 2,59 |    2 762 / 2 762 |
+| `stock`       |       2,80 / 3,67 |       2,54 / 3,97 |   1,18 / 1,86 |   1,10 / 2,60 |   0,47 / 0,90 |   0,47 / 0,60 |    1 250 / 1 250 |
+| `production`  | 1160,97 / 1175,96 | 1165,29 / 1205,60 | 26,91 / 30,18 | 25,84 / 31,26 | 28,67 / 95,31 | 26,06 / 76,55 |    7 623 / 7 623 |
+| `transport`   |       3,74 / 4,97 |       7,61 / 8,57 |   1,69 / 4,25 |   1,55 / 3,26 |   0,85 / 1,31 |   0,77 / 1,31 |    1 832 / 1 832 |
+| `mining`      |      9,49 / 10,77 |     11,46 / 14,34 |   1,64 / 4,63 |   1,56 / 4,06 |   0,92 / 1,84 |   0,90 / 3,36 |    2 078 / 2 078 |
+| `history`     |     10,19 / 16,95 |     32,68 / 35,53 |  2,11 / 17,45 |   2,00 / 4,20 |   1,63 / 2,51 |   1,52 / 3,16 |    3 019 / 3 019 |
+
+| Coût                            |               3.1 |               3.2 | Mesure                                           |
+| ------------------------------- | ----------------: | ----------------: | ------------------------------------------------ |
+| Démarrage et initialisation     |   363,19 / 550,85 |   365,77 / 679,87 | 39 processus, ms                                 |
+| Découverte des outils           |       2,08 / 3,43 |       1,58 / 6,96 | 39 processus, ms                                 |
+| Temps CPU cumulé                | 1877,66 / 2164,02 | 1844,73 / 2107,80 | 3 processus, ms par processus avec les six tours |
+| Pic mémoire                     |   181,05 / 181,55 |   181,19 / 181,38 | 3 processus avec les six tours, Mio              |
+| Temps CPU à froid               |  448,79 / 1621,74 |  452,38 / 1688,45 | 36 processus, ms par processus                   |
+| Pic mémoire à froid             |    64,84 / 181,14 |    64,82 / 181,27 | 36 processus, Mio                                |
+| Indexation EMI isolée           | 1040,68 / 1106,10 | 1054,58 / 1071,37 | 3 reconstructions, ms                            |
+| Résumé de base de Discussion    |       0,19 / 0,52 |       0,19 / 0,48 | 30 appels locaux, ms                             |
+| Catalogue des outils            |            23 474 |            23 627 | Octets JSON des douze contrats                   |
+| Descriptions                    |             1 515 |             1 573 | Octets UTF-8                                     |
+| Somme des médianes des réponses |            44 464 |            44 296 | Octets                                           |
+
+Les deux lecteurs lisent 33 679 915 octets en 43 opérations au premier circuit complet et 4 368 octets en 24 opérations au deuxième. Les mesures comptent les lectures logiques des fichiers de l’assistant. Ce circuit utilise `recipes` avant `patterns` et charge donc EMI dans les deux versions. Les pics de démarrage, notamment pour `history`, varient fortement avec la charge. Le détail des calculs et les nouvelles vérifications ne permettent pas de conclure à une accélération générale. Aucune mesure du coût en tokens, du délai du modèle ou de la latence complète de Discussion.
+
+### Grille synthétique avec 1 000 définitions
+
+Le [banc reproductible](../../tests/benchmarks/mcp_v32.py) utilise 100 providers, dix CPU, six emplacements avec 23 écarts et une trame de 107 711 octets. L’horloge est réelle et les fichiers sont renouvelés avant chaque essai. Les 20 appels directs suivent un premier passage. La taille concerne le résultat paginé du service.
+
+| Mode           | Médiane / P95 en ms | Octets | Appels au catalogue sur 21 passages |
+| -------------- | ------------------: | -----: | ----------------------------------: |
+| Analyse 3.1    |       48,89 / 75,46 |  9 886 |                                  42 |
+| Analyse 3.2    |       55,74 / 76,25 | 10 683 |                                  22 |
+| Couverture 3.2 |       15,07 / 39,84 |  3 756 |                                   0 |
+| CPU 3.2        |       20,53 / 34,52 |  5 049 |                                   0 |
+
+La médiane d’analyse complète augmente de 6,85 ms sur ce passage. Le lecteur 3.2 fournit notamment la synthèse des tâches et des champs de contrôle supplémentaires. Le coût propre de chaque ajout n’a pas été isolé. Le nombre d’appels au catalogue inclut les consultations du cache. Les modes ciblés ne vérifient pas les recettes dans EMI. Ils répondent chacun en un appel pour la synthèse, avec pagination des détails.
+
+La [qualification V3.2](qualification-v3.md) distingue ce banc des mesures sur AE2 dans Forge et des contrôles restant en partie.
+
 ## Serveur 16 · nouvelle campagne du 20 décembre 2026
 
 Le changement le plus utile concerne les calculs avec plusieurs étapes. Sur les cas synthétiques ciblés, le lecteur donne neuf réponses justes supplémentaires sur douze calculables. La mesure en jeu confirme que les compteurs d’activité et les identités de tâche sont lisibles sur le serveur dédié. Elle ne permet pas de créditer un gain de fabrication à cette version.

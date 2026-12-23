@@ -88,6 +88,22 @@ Les [règles de stock](../fonctionnalites/stock-local.md#diagnostic-mcp)
 s’appliquent également à `production`. Vérifier ces comparaisons avec
 `python -m unittest -v tests.test_mcp_stock_v2 tests.test_mcp_recipes`.
 
+## Vérifier une carte AE2 en V3.2
+
+Consulter d’abord [la couverture et les variantes](outils.md#v32--couverture-ae2). Les producteurs au format 2 acceptent au plus 256 alternatives par entrée et 512 par occurrence. Un dépassement écarte le pattern entier. La vue `analysis` présente au plus douze choix par entrée. Le mode `variants` donne accès aux autres choix publiés. Le planificateur garde son budget propre de 256 choix pour le parcours. La possibilité d’un remplacement dépend de la recette et de la configuration de la carte.
+
+Un [autocraft observé](autocrafts-v32.md) peut avoir déjà réservé une partie des ingrédients. La simulation de `patterns` estime les besoins d’une nouvelle commande. Un déficit calculé ne suffit donc pas à expliquer le blocage de la commande observée.
+
+### Circuits universels
+
+Le client 24 raccourcit certaines listes EMI à trois choix dans `decrireIngredient`. La requête `recipes` sur un tag tel que `#gtceu:circuits/mv` peut omettre `kubejs:mv_universal_circuit`. Le serveur MCP vérifie séparément l’empreinte de `kubejs/startup_scripts/registry/item_registry.js` dans le pack local. Cette version déclare les Universal Circuits de ULV à UEV. Le fichier est surveillé et son contenu n’est jamais exécuté par le MCP.
+
+- `universal_candidate` indique l’objet déclaré par ce registre et `visible_in_emi_export` sa présence effective dans la liste exportée. La valeur peut apparaître pour le tag ou sur la ligne d’entrée de la recette. Elle ne modifie ni le coût ni les stocks affectés au calcul.
+- Dans `patterns` en mode `analysis`, `circuit_review` compare l’entrée d’un Crafting Pattern à la recette identifiée. Il faut une sortie et une quantité concordantes, un tag de tier connu et des choix attribuables à ce tag. Une entrée fixe explicitement requise par la recette ne doit pas être remplacée. Un Processing Pattern ou un circuit programmé ne bénéficie d’aucune substitution implicite.
+- `visible_in_pattern` indique si le circuit universel figure dans les alternatives observées. `verify_universal_circuit` invite à vérifier une carte qui ne le montre pas. Comparer les substitutions activées et le tag du serveur. L’absence de diagnostic ne garantit rien sur une carte omise ou ambiguë.
+
+Voir les [tests de correspondance et de révocation](../../tests/test_mcp_v32_circuits.py).
+
 ## Diagnostiquer une machine IDLE ou un pattern
 
 Pour le bloc visé et le groupe qui l’entoure, utiliser `machines`.

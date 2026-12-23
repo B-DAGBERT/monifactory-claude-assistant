@@ -6,9 +6,9 @@ aucun clic, n’envoie aucun paquet et ne prolonge jamais un rayon de sélection
 
 ## Provenance et heures
 
-Les JAR `shared.90` et `shared.91` avec le [script client 24](../../jeu/assistant_ia.js)
+Les JAR `shared.90`, `shared.91` et `shared.92` avec le [script client 24](../../jeu/assistant_ia.js)
 marquent les relevés aussi dans le mode historique, sans déplacer les fichiers.
-Le [script serveur 16](../../serveur/assistant_ia_serveur.js) conserve les mesures
+Le [script serveur 17](../../serveur/assistant_ia_serveur.js) conserve les mesures
 GregTech des versions 14 et 15. Sur serveur dédié, seul son administrateur peut le mettre à jour.
 En solo, le JAR lit lui-même les réseaux ME sur le thread du serveur intégré.
 Le premier relevé automatique ME attend 20 s en solo pour laisser les chunks
@@ -140,7 +140,7 @@ Avec le script serveur 16, `decrireBloc` et `etatMachine` identifient les machin
 proches. `lireMachineBase` fournit les liens et peut signaler `ds=1`. Une valeur
 absente laisse Distinct inconnu. La peinture de `tuyaux` concerne le tuyau seul.
 
-Avec le client 24 et le JAR `shared.91`,
+Avec le client 24 et le JAR `shared.91` sur serveur 16 ou `shared.92` sur serveur 16 ou 17,
 [EchangesKubeJS](../../mod/src/main/java/fr/assistantia/EchangesKubeJS.java)
 retire tout champ réseau `peintures`. Après contrôle de la marque de connexion,
 de la dimension et des droits, [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
@@ -229,6 +229,16 @@ La progression concerne le travail global, y compris les intermédiaires.
 Elle ne prouve ni réception du résultat, ni cause d’attente. Le relevé ne
 demande aucun autocraft et n’extrait ni nom de CPU, ni auteur, ni NBT libre.
 
+### Format 2 sur serveur 17 et en solo avec shared.92
+
+Dans le pack testé, un bloc AE2 peut renvoyer un nœud nul à `getGridNode(null)` et exposer sa grille sur une ou plusieurs faces. Après les contrôles d’accès, les deux producteurs essaient dans ce cas les six directions. Une face sans nœud est ignorée. Si deux nœuds exposent des grilles différentes ou qu’une lecture échoue, ce point d’accès est écarté. Le dédié reprend le contrôle à l’envoi.
+
+Pour une entrée, les deux producteurs vérifient toutes les alternatives de même quantité et de même unité, jusqu’à 256 propositions et 512 sur l’ensemble de la recette. Une clé doit être sans tag et rester identique après `dropSecondary()`. Une entrée illisible invalide toute la définition. Les quantités de plusieurs clés équivalentes ne sont pas cumulées deux fois.
+
+`pattern_format=2` ajoute par provider les compteurs `omis`, `doublons` et le tableau `rejets`, limité à 32 lignes par provider et 256 par trame. Le lecteur rapproche les associations distinctes, les doublons et les refus de `n`. Les suppressions pour respecter le budget incluent toutes les occurrences de chaque définition retirée. En cas de conflit, une absence de recette reste indéterminée. [Modes de diagnostic et motifs](outils.md#v32--couverture-ae2).
+
+Sur le serveur 17, `cpu_survey_complete` distingue les limites des patterns d’une perte de visibilité CPU. Les droits, les dates, les clés simples et la cohérence des identités restent obligatoires. La sélection des retours attendus explore la sortie finale et au plus deux sorties de huit entrées de plan, pour huit retours positifs au plus. Les détails sont facultatifs. [Suivi des autocrafts](autocrafts-v32.md).
+
 ## Continuité des observations avec le serveur 16
 
 Les nouveaux champs sont facultatifs. Chaque identifiant est un entier compris entre 1 et
@@ -276,9 +286,10 @@ Un masque de faces de réception de Fluid Pipe ne permet pas de chiffrer une arr
 1. Vérifier la version du pack et les prérequis Forge, KubeJS, FTB Chunks et GregTech.
    Pour ME, vérifier la version AE2 embarquée et les droits sur les nœuds utilisés.
 2. Sauvegarder le script existant **hors** de `kubejs/server_scripts`. Vérifier l'empreinte
-   SHA-256 de l'archive puis de son unique entrée `kubejs/server_scripts/assistant_ia_serveur.js`
+   SHA-256 de l'archive 17 puis de son unique entrée `kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js`
    après extraction dans un répertoire temporaire. Deux archives étiquetées 15 ont existé.
-   Seule la variante de `fb670dd` contient le calcul `canauxLibres` repris par la version 16.
+   La variante de `fb670dd` contient le calcul `canauxLibres` repris en 16 et 17.
+   Pour Nitroserv, suivre la [procédure du propriétaire](../../README.md) et préserver le sous-dossier.
 3. Après autorisation, remplacer uniquement ce fichier puis recharger les scripts ou
    redémarrer le serveur. Contrôler `monde.v`, `base.version_serveur` et
    `patterns_me.version_serveur` sur des trames distantes nouvelles. Vérifier les erreurs
@@ -380,7 +391,7 @@ Forge s’est arrêté normalement (code 0). Le contrôleur a signalé le relev�
 incomplet (code 1). Ne pas réutiliser les mesures de ce lancement pour une
 comparaison de latence à charge équivalente.
 
-**PENDING sur serveur dédié.** Pour reproduire le contrôle, conserver une
+**PENDING sur serveur dédié lors de cet essai V2.** Ce chemin historique de test est remplacé sur Nitroserv par le [sous-dossier de l’installation actuelle](installation.md#migration-v3-du-lecteur-local). Pour reproduire le contrôle sur une copie V2, conserver une
 copie du script précédent, installer uniquement
 `kubejs/server_scripts/assistant_ia_serveur.js` après autorisation de
 l’administrateur et vérifier son empreinte. Après rechargement, contrôler

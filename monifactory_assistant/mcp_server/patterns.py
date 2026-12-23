@@ -7,7 +7,7 @@ from collections import Counter, defaultdict, deque
 from monifactory_assistant.game.craft_tree import Possessions, tier_of_machine
 from monifactory_assistant.game.patterns import KINDS, Pattern, PatternCheck, Survey, read_survey
 
-from . import autocraft
+from . import autocraft, pattern_coverage
 from .reasons import signal
 from .recipes import (
     RecipeIndex,
@@ -32,7 +32,7 @@ _PROVIDER_BLOCKS = {
 _MOLECULAR_MISMATCH = "molecular_pattern_mismatch"
 
 
-def _raw_pattern(row):
+def _raw_pattern(row, modern=False):
     """Le parseur du jeu tolère des lignes manquantes. Ici, ne jamais les chiffrer à zéro."""
     if not isinstance(row, dict):
         return False
@@ -41,12 +41,14 @@ def _raw_pattern(row):
         return False
     if len(inputs) > 32 or len(outputs) > 8 or len(providers) > 16:
         return False
+    if modern and (not inputs or not outputs or not providers):
+        return False
     return (
         all(
             isinstance(line, list)
             and len(line) in (2, 3)
             and isinstance(line[0], list)
-            and 1 <= len(line[0]) <= 6
+            and 1 <= len(line[0]) <= (256 if modern else 6)
             and all(identifier(key) for key in line[0])
             and number(line[1])
             and (len(line) == 2 or line[2] is None or number(line[2]) is not None)
@@ -56,7 +58,10 @@ def _raw_pattern(row):
             isinstance(line, list) and len(line) == 2 and identifier(line[0]) and number(line[1])
             for line in outputs
         )
+        and sum(len(line[0]) for line in inputs) <= 512
         and all(number(i) is not None for i in providers)
+        and (not modern or all(number(line[1]) < 2**53 for line in inputs + outputs))
+        and (not modern or len(providers) == len(set(providers)))
     )
 
 
@@ -71,11 +76,12 @@ def _duplicate_grid(grids):
     return False
 
 
-def survey_of(data: dict) -> Survey | None:
+def survey_of(data: dict, *, validate_counts=True) -> Survey | None:
     grids = data.get("reseaux")
     if (
         not isinstance(grids, list)
         or data.get("masques")
+        or data.get("blocs_masques")
         or data.get("droits_indisponibles")
         or _duplicate_grid(grids)
         or any(
@@ -92,10 +98,37 @@ def survey_of(data: dict) -> Survey | None:
         return None
     if len(patterns) > 2000 or len(providers) > 400:
         raise ValueError("Relevé de patterns hors limites.")
+    modern = pattern_coverage.extended(data)
+    if modern:
+        fluids = data.get("fluides")
+        if (
+            not 1 <= len(grids) <= 4
+            or any(g.get("node_authorized") is not True for g in grids)
+            or not isinstance(fluids, list)
+            or any(not identifier(key) for key in fluids)
+        ):
+            return None
+        fluids = set(fluids)
     valid = []
     for row in patterns:
-        if not _raw_pattern(row):
+        if not _raw_pattern(row, modern):
             continue
+        if modern:
+            if any(
+                len({key in fluids for key in line[0]}) > 1
+                or len(line) == 3
+                and line[2] is not None
+                and line[2] >= 2**53
+                for line in row["i"]
+            ):
+                continue
+            if any(
+                i >= len(providers) or not isinstance(providers[int(i)], dict) for i in row["pv"]
+            ):
+                continue
+            provider_grids = {number(providers[int(i)].get("g"), len(grids)) for i in row["pv"]}
+            if len(provider_grids) != 1 or max(provider_grids) >= len(grids):
+                continue
         # Le parseur conserve le suffixe des définitions inconnues. Une clé telle
         # que test:processing ne prouve pas le type natif ae2:processing_pattern.
         definition = row.get("d")
@@ -118,7 +151,7 @@ def survey_of(data: dict) -> Survey | None:
             and len(pattern.outputs) <= 8
             and len(pattern.providers) <= 16
             and all(
-                len(ids) <= 6 and all(identifier(i) for i in ids) and number(q)
+                len(ids) <= (256 if modern else 6) and all(identifier(i) for i in ids) and number(q)
                 for ids, q in pattern.inputs
             )
             and all(identifier(i) and number(q) for i, q in pattern.outputs)
@@ -127,7 +160,48 @@ def survey_of(data: dict) -> Survey | None:
         else:
             survey.truncated = True
     survey.patterns = safe
+    if modern and validate_counts and not pattern_coverage.counts(data, survey):
+        survey.truncated = True
     return survey
+
+
+def coverage(data, detail):
+    survey = survey_of(data, validate_counts=False)
+    if not survey:
+        return query(None, data, None, {}, detail)
+    return pattern_coverage.counts(data, survey, detail)
+
+
+def variants(data, item):
+    survey = survey_of(data)
+    if not survey:
+        return query(None, data, item, {}, "normal")
+    rows = []
+    for rank, pattern in enumerate(survey.patterns):
+        if item not in dict(pattern.outputs):
+            continue
+        for slot, (ids, amount) in enumerate(pattern.inputs):
+            for start in range(0, len(ids), 12):
+                rows.append(
+                    {
+                        "definition_index": rank,
+                        "provider_indices": list(pattern.providers),
+                        "input_index": slot,
+                        "quantity": amount,
+                        "unit": "mB" if ids[0] in survey.fluids else "item",
+                        "offset": start,
+                        "option_count": len(ids),
+                        "options": list(ids[start : start + 12]),
+                    }
+                )
+    return {
+        "summary": f"{len(rows)} groupe(s) de variantes visibles pour {item}.",
+        "observations": rows,
+        "limitations": [
+            "Les variantes d’une entrée sont des alternatives, pas des quantités à additionner."
+        ]
+        + (["Couverture AE2 partielle."] if survey.truncated else []),
+    }
 
 
 def providers_for(survey: Survey, pattern: Pattern) -> list[dict]:
@@ -264,6 +338,52 @@ def _match(index, check, pattern):
     return rows, len(candidates) > _MAX_CANDIDATES
 
 
+def _circuit_review(index, pattern, survey):
+    """Un candidat du pack ne prouve ni substitution ni couverture du besoin."""
+    if not pattern.recipe_id or pattern.kind != "crafting" or not index.circuit_rule:
+        return []
+    line = index.by_id.get(pattern.recipe_id)
+    if not line or not any(
+        out["item"] == pattern.primary and out["amount"] == pattern.made and out["chance"] == 1
+        for out in outputs(line)
+    ):
+        return []
+    recipe = parsed(line)
+    if recipe is None or recipe.category != "minecraft:crafting":
+        return []
+    results = []
+    requirements = Counter()
+    for part in recipe.inputs:
+        if part.spec.startswith("#gtceu:circuits/"):
+            requirements[part.spec] += part.quantity
+    for spec, needed in requirements.items():
+        hint = index.universal_hint(spec)
+        if not hint:
+            continue
+        target = hint["item"]
+        members = set(index.members(spec)) | {target}
+        if any(part.spec in members for part in recipe.inputs):
+            continue
+        slots = [
+            (slot, ids, amount)
+            for slot, (ids, amount) in enumerate(pattern.inputs)
+            if members.issuperset(ids) and not survey.fluids.intersection(ids)
+        ]
+        if sum(amount for _, _, amount in slots) != needed:
+            continue
+        for slot, ids, amount in slots:
+            results.append(
+                {
+                    **hint,
+                    "tag": spec,
+                    "input_index": slot,
+                    "quantity": amount,
+                    "visible_in_pattern": target in ids,
+                }
+            )
+    return results
+
+
 def _grids(survey, pattern):
     return {p["grid"] for p in providers_for(survey, pattern) if p["grid"] is not None}
 
@@ -332,8 +452,11 @@ def _trace(survey, target, by_grid):
     }
 
 
-def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
+def _cpu_status(data: dict, item: str | None, by_grid: dict, *, limit=16) -> tuple[dict, list[str]]:
     """Les CPU ne sont connus que si le collecteur a pu vérifier chaque bloc du cluster."""
+    from . import jobs as job_info
+
+    limit = min(job_info.MAX_CPUS, max(1, limit))
     jobs = []
     seen = {}
     epochs = set()
@@ -397,6 +520,9 @@ def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
                     value = number(source.get(key))
                     if value and value < 2**53:
                         row[key] = value
+            extended = raw.get("node_authorized") is True and data.get("version_serveur") == 17
+            if extended and type(cpu.get("cant_store_items")) is bool:
+                row["cant_store_items"] = cpu["cant_store_items"]
             job = cpu.get("job")
             if isinstance(job, dict) and identifier(job.get("id")):
                 progress = number(job.get("progress"))
@@ -419,6 +545,15 @@ def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
                 epoch = number(job.get("job_epoch"))
                 if raw.get("node_authorized") is True and epoch and epoch < 2**53:
                     details["job_epoch"] = epoch
+                if extended:
+                    if job.get("unit") in ("item", "mB"):
+                        details["unit"] = job["unit"]
+                        expected_unit = "mB" if job["id"] in (data.get("fluides") or []) else "item"
+                        if expected_unit != job["unit"]:
+                            details["patterns_seen"] = 0
+                    elif "unit" in job:
+                        partial = True
+                    details.update(job_info.waiting(job))
                 row["job"] = details
             elif cpu["busy"]:
                 partial = True
@@ -444,9 +579,7 @@ def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
             "CPU non relevés ou partiellement accessibles. Aucun nombre total de jobs déduit."
         )
     if jobs:
-        limitations.append(
-            "Un instantané CPU ne confirme ni blocage durable, ni attentes, ni réception."
-        )
+        limitations.append("Un relevé CPU isolé ne prouve ni blocage durable ni réception.")
     selected.sort(key=lambda r: (not r["busy"], r["grid"], r["position"]))
     return {
         "cpus_seen": len(jobs) if jobs or not partial else None,
@@ -454,8 +587,8 @@ def _cpu_status(data: dict, item: str, by_grid: dict) -> tuple[dict, list[str]]:
         "cpus_partial": partial,
         "cpu_identity_conflict": conflict,
         "cpus_matching": len(selected) if jobs or not partial else None,
-        "cpus_truncated": len(selected) > 16,
-        "crafting_cpus": selected[:16],
+        "cpus_truncated": len(selected) > limit,
+        "crafting_cpus": selected[:limit],
     }, limitations
 
 
@@ -470,18 +603,21 @@ def _by_grid(survey):
 
 def _cpu_availability(data, grid, item):
     """Un CPU occupé par cette sortie reste un indice, jamais une preuve de blocage."""
+    from . import jobs
+
     current = data["reseaux"][grid]
-    status, _ = _cpu_status(
-        {"debut": data.get("debut"), "t": data.get("t"), "reseaux": [current]}, None, {}
-    )
+    one_grid = {**data, "reseaux": [current]}
+    status, _ = _cpu_status(one_grid, None, {})
     cpus = status["crafting_cpus"]
-    if any(cpu["active"] and not cpu["busy"] for cpu in cpus):
+    if any(cpu["active"] and not cpu["busy"] and not cpu.get("cant_store_items") for cpu in cpus):
         state = "idle_seen"
     elif (
         status["cpus_partial"]
         or current.get("cpus_partial") is not False
         or data.get("erreurs")
         or data.get("tronque")
+        and not jobs.cpu_coverage(one_grid, status)
+        or any(cpu.get("cant_store_items") for cpu in cpus)
     ):
         state = "unknown"
     elif not cpus:
@@ -490,7 +626,13 @@ def _cpu_availability(data, grid, item):
         state = "inactive"
     else:
         state = "busy"
-    matches = sum(c["busy"] and c.get("job", {}).get("item") == item for c in cpus)
+    expected_unit = "mB" if item in (data.get("fluides") or []) else "item"
+    matches = sum(
+        c["busy"]
+        and c.get("job", {}).get("item") == item
+        and c["job"].get("unit", expected_unit) == expected_unit
+        for c in cpus
+    )
     if not matches and (status["cpus_partial"] or state == "unknown"):
         matches = None
     return {"status": state, "matching_jobs": matches}
@@ -540,9 +682,13 @@ def query(
     limits = [
         "L’icône du groupe AE2 indique une association possible. Contrôler le raccordement physique.",
         "Stocks par entrée au relevé, sans garantie de réservation, de NBT ou de disponibilité.",
-    ] + (index.limits() if index is not None else ["Comparaison EMI indisponible."])
+    ]
+    if index is not None:
+        limits.extend(index.limits())
+    elif survey.patterns:
+        limits.append("Comparaison EMI indisponible.")
     if data.get("patterns_omis"):
-        limits.append("Patterns non représentables exclus. Vérifier les variantes dans AE2.")
+        limits.append("Des occurrences ont été omises. Consulter patterns en mode coverage.")
     if data.get("stock_partiel") or survey.truncated or survey.masked or data.get("erreurs"):
         limits.append("Relevé AE2 partiel, protégé ou tronqué.")
     by_grid = _by_grid(survey)
@@ -643,12 +789,22 @@ def query(
             "matches_visible_content": bool(exact) if index is not None else None,
             "warnings": sorted(set(warnings)),
         }
+        if index is not None and (circuits := _circuit_review(index, pattern, survey)):
+            if any(not choice["visible_in_pattern"] for choice in circuits):
+                entry["warnings"].append("verify_universal_circuit")
+            if detail != "summary":
+                entry["circuit_review"] = circuits
         if candidate:
             entry.update(index.meta(candidate))
         if detail != "summary":
             entry["inputs"] = [
                 {
-                    "options": list(ids),
+                    "options": list(ids[:12]),
+                    **(
+                        {"option_count": len(ids), "more_options": "patterns/variants"}
+                        if len(ids) > 12
+                        else {}
+                    ),
                     "quantity": amount,
                     "unit": "mB" if ids[0] in survey.fluids else "item",
                     "seen_at_capture": number(pattern.stocked(slot)) if quantities_known else None,
@@ -680,6 +836,11 @@ def query(
                         else "Vérifier la machine desservie et son tier avant de déplacer le pattern.",
                     }
                 )
+    if counts["verify_universal_circuit"]:
+        limits.append(
+            "Circuit universel déclaré par le pack local, absent des choix AE2 visibles. "
+            "Vérifier le tag sur le serveur et les substitutions de la carte avant toute modification."
+        )
     if limited:
         limits.append(f"Au moins un produit dépasse {_MAX_CANDIDATES} recettes candidates.")
     results.sort(
@@ -700,7 +861,7 @@ def query(
         + (
             f"{suspect} avec type de machine suspect."
             if index is not None
-            else "Compatibilité EMI inconnue."
+            else ("Compatibilité EMI inconnue." if survey.patterns else "Aucun contenu à comparer.")
         ),
         "observations": results or cpu_status["crafting_cpus"],
         "diagnosis": diagnoses,

@@ -2,6 +2,16 @@
 
 Ce bilan est historique. Voir la [qualification V3](qualification-v3.md), la [comparaison V2 et V3](comparaison-v2-v3.md) ainsi que la [qualification V2](qualification-v2.md).
 
+## Rejouer la version 3.2
+
+Exécuter aussi les contrôles ci-dessous. Le banc AE2 compare les modes sur 1 000 définitions synthétiques et 100 providers. Les essais Java utilisent JDK 17. La [qualification](qualification-v3.md) distingue ces contrôles des essais sur copie.
+
+```sh
+python -m unittest -v tests.test_kubejs_rhino tests.test_server_patterns tests.test_mcp_v32_solo tests.test_mcp_v32_coverage tests.test_mcp_v32_circuits tests.test_mcp_v32_jobs
+python -m unittest -v tests.test_mcp_v32_flux tests.test_mcp_v32_forecast tests.test_mcp_ports
+python -m tests.benchmarks.mcp_v32
+```
+
 ## Rejouer la version 3.1
 
 Exécuter les [commandes de qualification](qualification-v3.md#reproduction-et-effectifs) avec le JDK 17, puis les contrôles complémentaires depuis la racine. Les modules de test utilisent des montages isolés. Le dernier banc avance une horloge synthétique durant 61 minutes virtuelles et vérifie aussi les échéances invalidées par une clé absente.

@@ -1,4 +1,4 @@
-# V3.1 · Ce qu’il faut observer en jeu
+# V3.2 · Ce qu’il faut observer en jeu
 
 La version du lecteur apparaît dans `game_status.compatibility.mcp`, y compris quand Minecraft est fermé. Un nouveau client Codex utilise le code du dossier configuré. Un ancien processus peut conserver son schéma ou le verrou du collecteur. Pour les comparaisons longues, vérifier que le processus qui collecte connaît les modes de V3.1. Le jeu peut rester ouvert.
 
@@ -13,14 +13,14 @@ Les preuves fraîches expirent après 4 s pour l’identité Forge, 5 s pour l�
 
 ## Faut-il mettre à jour le serveur dédié ?
 
-| Observation actuelle                                  | Décision                                                                                                                                                                                             |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Partie non confirmée ou `readiness.server_16=unknown` | Relever une trame de proximité en jeu. Une ancienne capture ne détermine pas la version actuelle.                                                                                                    |
-| `older`                                               | Les informations déjà exposées restent utiles. Pour les identités de poste, grille, CPU et tâche ainsi que le témoin de retrait des droits AE2 du script 16, prévoir la mise à jour du script dédié. |
-| `reported`                                            | La proximité annonce 16. Vérifier `base_server`, `patterns_server`, les dates, les droits et les champs effectivement lus. Une version seule ne constitue aucune preuve d’identité.                  |
-| `conflict` ou `different`                             | Relire des trames concordantes avant tout verdict. Comparer les empreintes des scripts si nécessaire. Ne pas remplacer une version inconnue à l’aveugle.                                             |
+| Observation actuelle                                  | Décision                                                                                                                                                                            |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Partie non confirmée ou `readiness.server_17=unknown` | Relever une trame de proximité en jeu. Une ancienne capture ne détermine pas la version actuelle.                                                                                   |
+| `older`                                               | Le serveur 16 fournit les identités des tâches et les refus d’accès. Pour les motifs par provider, les variantes étendues et les retours attendus, prévoir le serveur 17.           |
+| `reported`                                            | La proximité annonce 17. Vérifier `base_server`, `patterns_server`, les dates, les droits et les champs effectivement lus. Une version seule ne constitue aucune preuve d’identité. |
+| `conflict` ou `different`                             | Relire des trames concordantes avant tout verdict. Comparer les empreintes des scripts si nécessaire. Ne pas remplacer une version inconnue à l’aveugle.                            |
 
-Le [mode opératoire de migration et de retour arrière](installation.md#migration-v3-du-lecteur-local) concerne uniquement le propriétaire du serveur. L’unique fichier est `kubejs/server_scripts/assistant_ia_serveur.js`. Les deux versions 15 connues n’offrent pas les mêmes indications de canaux libres. Le JAR `shared.90` et le script client 24 restent compatibles. En solo, Forge peut lire les patterns lui-même. Les identifiants de tâche spécifiques à la passerelle dédiée peuvent manquer.
+Le [mode opératoire de migration et de retour arrière](installation.md#migration-v3-du-lecteur-local) concerne uniquement le propriétaire du serveur. L’unique fichier est `kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js`. Les deux versions 15 connues n’offrent pas les mêmes indications de canaux libres. Le JAR `shared.90` et le script client 24 restent compatibles. En solo, Forge peut lire les patterns lui-même. Les identifiants de tâche spécifiques à la passerelle dédiée peuvent manquer.
 
 ## Mesures utiles par question
 
@@ -36,6 +36,8 @@ Le [mode opératoire de migration et de retour arrière](installation.md#migrati
 | Hier                                              | Une fenêtre régulière d’environ une minute chacun des deux jours, aux mêmes postes, à environ 24 h d’intervalle.                                                                                                | Comparer les fractions d’états WORKING. L’historique court ne permet pas de reconstruire hier après coup. Un changement de session exclut une identité d’appareil certaine.                                      |
 
 Un utilisateur connecté ne suffit pas à révéler les réservations internes, les variantes NBT absentes des totaux, le détail privé du plan de fabrication AE2 ou l’origine finale des transferts. Les preuves Windows, Mac Intel et l’effet causal sur les FPS et TPS exigent chacune l’environnement et le protocole correspondants. Aucune opération de jeu n’est effectuée par ces contrôles.
+
+Pour la V3.2, vérifier `pattern_format=2` et examiner les [écarts par provider](outils.md#v32--couverture-ae2) après le premier relevé. Si un autocraft est déjà actif, un second relevé peut confirmer sa progression. Ne pas en lancer pour le contrôle. Une grille masquée ne permet aucun bilan. Une trame avec omissions de patterns peut conserver une [couverture CPU indépendante](autocrafts-v32.md).
 
 ## Contrôler une lecture partielle
 

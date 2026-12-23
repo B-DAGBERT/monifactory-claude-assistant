@@ -60,6 +60,7 @@ class Recipes(Page):
 
 
 class Patterns(Page):
+    mode: Literal["analysis", "coverage", "jobs", "variants"] = "analysis"
     item: Id | None = None
     quantity: Count = 1
 
@@ -149,7 +150,7 @@ TOOLS = {
     ),
     "patterns": (
         Patterns,
-        "Contrôler par grille les patterns, providers, CPU, blocages et dépendances d'une quantité de sortie AE2.",
+        "AE2. analysis vérifie les recettes et dépendances, coverage les écarts par provider, jobs les autocrafts et retours CPU, variants les alternatives d’une sortie.",
     ),
     "multiblocks": (
         Structures,
@@ -228,8 +229,13 @@ def parse(name, arguments):
         )
     ):
         raise ValueError("ID GregTech IV et détail requis.")
-    if name == "patterns" and not q.item and "quantity" in arguments:
-        raise ValueError("Indiquer une sortie AE2.")
+    if name == "patterns":
+        if q.mode == "variants" and not q.item:
+            raise ValueError("Indiquer une sortie AE2 pour ses variantes.")
+        if q.mode == "coverage" and q.item:
+            raise ValueError("La couverture concerne tous les providers.")
+        if "quantity" in arguments and (not q.item or q.mode != "analysis"):
+            raise ValueError("Indiquer une sortie AE2 en mode analysis.")
     return q
 
 

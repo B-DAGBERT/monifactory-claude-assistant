@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from fractions import Fraction
+from threading import Lock
 
 from .trends import MAX_INTERVAL
 
 HORIZONS = (15, 30, 60)
+INTERVAL_MS = 60_000
 
 
 def _rounded(value):
@@ -187,15 +189,31 @@ class Watch:
     """Suivi en mémoire du collecteur élu. Un trou annule les échéances en cours."""
 
     def __init__(self):
+        self.lock = Lock()
         self.session = self.last = self.scheduled = None
         self.visible = {}
         self.pending = {}
+        self.state = "collecting"
 
     def observe(self, session, t, values):
+        with self.lock:
+            return self._observe(session, t, values)
+
+    def _observe(self, session, t, values):
         if self.session != session or self.last is None or not 0 < t - self.last <= MAX_INTERVAL:
+            self.state = "interrupted" if self.session == session else "collecting"
             self.pending.clear()
             self.visible.clear()
             self.scheduled = t
+        elif missing := self.visible.keys() - values.keys():
+            # Ne pas conserver une échéance pendant une perte de vue, même
+            # si le même ID réapparaît plus tard sur le même bloc.
+            for due, entries in list(self.pending.items()):
+                remaining = [entry for entry in entries if entry[0] not in missing]
+                if remaining:
+                    self.pending[due] = remaining
+                else:
+                    del self.pending[due]
         self.session, self.last = session, t
         self.visible = {k: self.visible.get(k, t) for k in values}
         completed = []
@@ -222,12 +240,17 @@ class Watch:
         return completed
 
     def due(self, t):
-        return self.last == t and self.scheduled is not None and t - self.scheduled >= 60000
+        return self.last == t and self.scheduled is not None and t - self.scheduled >= INTERVAL_MS
 
     def schedule(self, t, risks):
+        with self.lock:
+            self._schedule(t, risks)
+
+    def _schedule(self, t, risks):
         if not self.due(t):
             return
         self.scheduled = t
+        self.state = "no_projection"
         for row in risks[:64]:
             key = (tuple(row["position"]), row["block"], row["item"])
             first = self.visible.get(key)
@@ -239,15 +262,53 @@ class Watch:
                     (key, first, minutes, point["balance"])
                 )
 
+    def tracking(self, session, stamp, now, keys):
+        """Les échéances appartiennent au seul processus qui assure la collecte."""
+        with self.lock:
+            if self.session != session or self.last is None:
+                return {"state": "unknown_collector"}
+            if now - self.last > MAX_INTERVAL:
+                return {"state": "interrupted"}
+            if self.last != stamp or now < self.last:
+                return {"state": "awaiting_capture"}
+            active = self.visible.keys() & keys
+            if not active:
+                return {"state": "awaiting_capture"}
+            horizons = {}
+            for due, entries in sorted(self.pending.items()):
+                for key, first, minutes, _ in entries:
+                    if key in active and self.visible[key] == first:
+                        horizon = horizons.setdefault(
+                            str(minutes), {"pending": 0, "next_due_ms": due}
+                        )
+                        horizon["pending"] += 1
+            result = {"sample_ms": self.last, "next_attempt_ms": self.scheduled + INTERVAL_MS}
+            if horizons:
+                result.update(
+                    state="pending",
+                    horizons=horizons,
+                    next_due_ms=min(v["next_due_ms"] for v in horizons.values()),
+                )
+            elif all(self.visible[k] > self.scheduled for k in active):
+                result["state"] = "collecting"
+            else:
+                result["state"] = self.state
+            return result
+
 
 def scores(rows):
     results = {}
     for minutes in HORIZONS:
-        errors = [row["error"] for row in rows if row["minutes"] == minutes]
+        checks = [row for row in rows if row["minutes"] == minutes]
+        errors = [row["error"] for row in checks]
         if errors:
+            empty = [r for r in checks if r["forecast"] == 0]
             results[str(minutes)] = {
                 "n": len(errors),
                 "mean_absolute_error": _rounded(sum(map(abs, errors)) / len(errors)),
                 "mean_error": _rounded(sum(errors) / len(errors)),
+                "max_absolute_error": max(map(abs, errors)),
+                "predicted_empty": len(empty),
+                "positive_after_predicted_empty": sum(r["actual"] > 0 for r in empty),
             }
     return results

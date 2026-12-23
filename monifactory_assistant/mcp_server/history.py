@@ -12,7 +12,7 @@ from pathlib import Path
 
 from monifactory_assistant.game.world_scope import scope_file
 
-from . import activity, buffers
+from . import activity, buffers, jobs
 from .activity import MAX_FRAME
 from .forecast import Watch, comparison, forecasts
 from .reasons import signal
@@ -123,6 +123,7 @@ class History:
         self.stop = threading.Event()
         self.thread = None
         self.last = {}
+        self.cpu_revision = None
         self.next_activity = None
         self.watch = Watch()
 
@@ -184,6 +185,11 @@ class History:
 
     def capture(self, db):
         s = Snapshot(self.reader)
+        last_cpu = self.last.get("cpu")
+        if last_cpu and (not s.scope or last_cpu[0] != s.key):
+            with db:
+                db.execute("DELETE FROM frames WHERE scope=? AND kind='cpu'", (last_cpu[0],))
+            self.last.pop("cpu", None)
         if not s.scope:
             self.watch = Watch()
             self.next_activity = None
@@ -225,42 +231,32 @@ class History:
             records.append((s.key, kind, key[1], raw))
         # Garder uniquement la projection fermée des CPU autorisés, jamais la grille ni ses stocks.
         me = s.me()
-        if (
-            me
-            and not (me.get("tronque") or me.get("erreurs"))
-            and self.last.get("cpu") != (s.key, int(me["t"]))
-        ):
-            from .patterns import _cpu_status
-
-            status, _ = _cpu_status(me, None, {})
-            if (
-                status["crafting_cpus"]
-                and not status["cpus_truncated"]
-                and not status["cpus_partial"]
-            ):
-                records.append(
-                    (
-                        s.key,
-                        "cpu",
-                        int(me["t"]),
-                        json.dumps(status["crafting_cpus"], separators=(",", ":")).encode(),
-                    )
-                )
         if s.revoked:
             return
-        # Une disparition, même transitoire, interdit de renouer deux tâches
-        # à partir des seuls index de grille. Un CPU au repos est lui-même une borne.
-        interrupt = (
-            not me
-            or me.get("tronque")
-            or me.get("erreurs")
-            or self.last.get("cpu") != (s.key, int(me["t"]))
-            and not any(r[1] == "cpu" for r in records)
-        )
-        if interrupt:
+        revision = s.sources["patterns_me"].revision if me else None
+        current = (s.key, me["t"]) if me else None
+        unchanged = current and self.last.get("cpu") == current and revision == self.cpu_revision
+        previous = self.last.get("cpu")
+        if me and not unchanged:
+            from .patterns import _cpu_status
+
+            status, _ = _cpu_status(me, None, {}, limit=jobs.MAX_CPUS)
+            if status["crafting_cpus"] and jobs.cpu_coverage(me, status):
+                payload = json.dumps(
+                    jobs.sample(status["crafting_cpus"]), separators=(",", ":")
+                ).encode()
+                if len(payload) <= MAX_FRAME and (not previous or previous[1] <= me["t"]):
+                    records.append((s.key, "cpu", me["t"], payload))
+        # Une perte de droit, un export disparu ou une réécriture à la même
+        # date interrompent la série. Un CPU au repos est lui-même une borne.
+        if not unchanged and (not any(r[1] == "cpu" for r in records) or current == previous):
             with db:
                 db.execute("DELETE FROM frames WHERE scope=? AND kind='cpu'", (s.key,))
-            self.last.pop("cpu", None)
+            # Ne pas accepter au prochain passage une même trame déjà jugée antérieure.
+            if previous and current and current[1] < previous[1]:
+                self.cpu_revision = None
+            else:
+                self.last.pop("cpu", None)
         if not records:
             return
         s.verify()
@@ -306,84 +302,39 @@ class History:
                     self.next_activity = (key, t + (5 if saved else 1) * activity.MINUTE)
         for key, kind, t, _ in records:
             self.last[kind] = (key, t)
+            if kind == "cpu":
+                self.cpu_revision = revision
 
     def compare_jobs(self, s, report):
-        cpus = report.get("crafting_cpus")
-        if not cpus or report.get("cpus_partial") or report.get("cpus_truncated"):
+        if not report.get("crafting_cpus"):
             return
         me = s.me()
-        if not me or me.get("tronque") or me.get("erreurs"):
+        if not jobs.cpu_coverage(me, report):
             return
         self.guard()
         if not self.path.exists():
             return
+        frames = []
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.4)) as db:
             db.execute("PRAGMA trusted_schema=OFF")
             activity.chronological(db, s, "cpu", me["t"])
-            previous = db.execute(
-                "SELECT payload FROM frames WHERE scope=? AND kind='cpu' AND t>=? AND t<? ORDER BY t DESC LIMIT 1",
-                (s.key, s.now - HOUR, int(me["t"])),
-            ).fetchone()
-        if not previous or len(previous[0]) > MAX_FRAME:
-            return
-        rows = json.loads(previous[0])
-        for cpu in cpus:
-            for old in rows:
-                if old["position"] != cpu["position"]:
-                    continue
-                if not all(r.get("active") and r.get("busy") and r.get("job") for r in (old, cpu)):
-                    continue
-                a, b = old["job"], cpu["job"]
-                epochs = [(old.get(k), cpu.get(k)) for k in ("grid_epoch", "cpu_epoch")]
-                epochs.append((a.get("job_epoch"), b.get("job_epoch")))
-                if any(x != y for x, y in epochs):
-                    continue
-                confirmed = all(number(x) for x, _ in epochs)
-                if not confirmed and old["grid"] != cpu["grid"]:
-                    continue
-                if not all(
-                    a.get(k) is not None and a[k] == b.get(k) for k in ("item", "total", "amount")
-                ):
-                    continue
-                if not all(
-                    number(job.get(k)) is not None
-                    for job in (a, b)
-                    for k in ("progress", "elapsed_ms")
-                ):
-                    continue
-                span = cpu["sample_ms"] - old["sample_ms"]
-                if (
-                    not 0 < span <= 360000
-                    or b["elapsed_ms"] <= a["elapsed_ms"]
-                    or b["progress"] < a["progress"]
-                    or b["progress"] > b["total"]
-                    or abs(b["elapsed_ms"] - a["elapsed_ms"] - span) > (1500 if confirmed else 0)
-                ):
-                    continue
-                moved = b["progress"] - a["progress"]
-                cpu["trend"] = {
-                    "status": "advanced" if moved else "unchanged_samples",
-                    "span_ms": span,
-                    "progress_delta": moved if confirmed else None,
-                    "same_job_confirmed": True if confirmed else None,
-                    "basis": "job_identity" if confirmed else "sample_values_only",
-                }
-                if not confirmed:
-                    report["limitations"].append(
-                        "Valeurs CPU seulement. Tâche non identifiable, aucune continuité déduite."
-                    )
-                elif not moved and span >= 60000 and b["progress"] < b["total"]:
-                    report["diagnosis"].append(
-                        {
-                            "cause": "Progression CPU identique sur deux relevés",
-                            "priority": "P2",
-                            "confidence": "possible",
-                            "evidence": [cpu["position"], b["item"], span],
-                            "correction": "Contrôler les entrées, la machine desservie et le retour du produit.",
-                            "risk": "Une attente volontaire est possible. Éviter de relancer en double.",
-                        }
-                    )
-                break
+            previous = me["t"]
+            for captured, raw in db.execute(
+                "SELECT t,CASE WHEN length(payload)<=? THEN payload END FROM frames "
+                "WHERE scope=? AND kind='cpu' AND t>=? AND t<? ORDER BY t DESC LIMIT ?",
+                (MAX_FRAME, s.key, s.now - HOUR, me["t"], jobs.MAX_SAMPLES - 1),
+            ):
+                if not isinstance(raw, bytes) or previous - captured > jobs.MAX_GAP_MS:
+                    break
+                try:
+                    frame = jobs.by_position(json.loads(raw), captured)
+                except (ValueError, RecursionError):
+                    break
+                if not frame:
+                    break
+                frames.append(frame)
+                previous = captured
+        jobs.compare(report, frames, allow_legacy="version_serveur" not in me)
 
     def balances(self, s, item, seconds, location=None):
         _, base = s.surveys()
@@ -391,6 +342,10 @@ class History:
         if not base or base.get("tronque") or not self.path.exists():
             return {
                 "summary": "Deux relevés de base exploitables sont nécessaires.",
+                "flow": {
+                    "partial": True,
+                    "coverage": "truncated" if (base or {}).get("tronque") else "unavailable",
+                },
                 "observations": [],
             }
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.4)) as db:
@@ -405,6 +360,7 @@ class History:
             if mode == "validation":
                 return {
                     "summary": "Stockage visible et historique requis pour valider la prévision.",
+                    "tracking": {"state": "unavailable"},
                     "observations": [],
                 }
             return activity.report(s, [], [], mode)
@@ -414,7 +370,7 @@ class History:
             db.execute("PRAGMA trusted_schema=OFF")
             if mode == "validation":
                 return activity.validation(
-                    db, s, activity.quantities(stores), seconds, item, location
+                    db, s, activity.quantities(stores), seconds, item, location, watch=self.watch
                 )
             frames = activity.recent(db, s, world["t"], raw, seconds)
             if mode == "yesterday":

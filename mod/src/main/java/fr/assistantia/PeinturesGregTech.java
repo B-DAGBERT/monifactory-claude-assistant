@@ -45,10 +45,11 @@ final class PeinturesGregTech {
     /** Sur le rédacteur, après contrôle de la marque Forge et de la dimension du paquet. */
     static List<Cible> cibles(JsonObject trame, long reception) {
         try {
+            long version = entier(trame.get("v"));
             long age = reception - entier(trame.get("t"));
             if (age < -1500
                     || age >= 15000
-                    || entier(trame.get("v")) != 16
+                    || (version != 16 && version != 17)
                     || !new com.google.gson.JsonPrimitive(false)
                             .equals(trame.get("droits_indisponibles"))
                     || trame.getAsJsonArray("blocs_masques").size() != 0) return List.of();

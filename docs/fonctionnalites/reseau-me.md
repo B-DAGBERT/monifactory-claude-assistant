@@ -156,6 +156,8 @@ et les extractions natives effectuées.
 
 ## Diagnostic MCP
 
+En V3.2, contrôler les [occurrences par provider](../mcp/outils.md#v32--couverture-ae2) et [les tâches actives](../mcp/autocrafts-v32.md) indépendamment. Le script serveur 17 et `PatternsMe.Lecture` du JAR solo `shared.92` produisent le format 2. Le lecteur passe par `patterns.survey_of`, `pattern_coverage.counts`, `jobs` et `History.compare_jobs`. Rejouer `tests.test_mcp_v32_coverage`, `tests.test_mcp_v32_solo`, `tests.test_mcp_v32_jobs` et `tests.test_server_patterns`.
+
 La V3 simule une nouvelle quantité séparément par grille. Le serveur 16 omet les patterns à représentation incertaine et transmet un témoin vide lors d’un refus détecté. Seuls des identifiants concordants de grille, CPU et tâche permettent une comparaison de progression. Contrôler `first_gap` et la réception séparément. Voir [les contrats](../mcp/outils.md).
 
 La simulation accepte un zéro explicite exact dans la grille. Un CPU attribué à deux grilles suspend la conclusion. Rejouer [les cas de reprise](../../tests/test_mcp_v3_reprise.py) et vérifier la portée par [deux relevés](../mcp/mesures-v3.md).

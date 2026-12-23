@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from . import __version__
-from .ports import PAINT_MOD
+from . import __version__, jobs
+from .ports import PAINT_MOD, PREVIOUS_PAINT_MOD
 from .recipes import number
 from .snapshots import Source, digest
 
@@ -44,16 +44,21 @@ def readiness(world=None, base=None, me=None, conflict=False):
     from .patterns import _cpu_status
 
     version = number((world or {}).get("v"))
+
+    def compare(target):
+        if conflict:
+            return "conflict"
+        if not version:
+            return "unknown"
+        if version < target:
+            return "older"
+        return "reported" if version == target else "different"
+
     result = {
-        "server_16": "conflict"
-        if conflict
-        else "unknown"
-        if not version
-        else "older"
-        if version < 16
-        else "reported"
-        if version == 16
-        else "different",
+        "server_16": compare(16),
+        "server_17": compare(17),
+        "pattern_format": number((me or {}).get("pattern_format")),
+        "patterns_omitted": number((me or {}).get("patterns_omis")),
         "base_server": number((base or {}).get("version_serveur")),
         "patterns_server": number((me or {}).get("version_serveur")),
         "identified_jobs_seen": None,
@@ -74,6 +79,8 @@ def readiness(world=None, base=None, me=None, conflict=False):
         return result
     if version and version < 16:
         checks.append("server_16_for_identity")
+    if version and version < 17:
+        checks.append("server_17_for_pattern_diagnostics")
     if base:
         result["active_tick_counters"] = sum(
             number(m.get("active_ticks")) is not None for m in base["machines"]
@@ -81,7 +88,7 @@ def readiness(world=None, base=None, me=None, conflict=False):
         if any(not number(m.get("machine_epoch")) for m in base["machines"]):
             checks.append("machine_identity")
     if me:
-        cpus, _ = _cpu_status(me, None, {})
+        cpus, _ = _cpu_status(me, None, {}, limit=jobs.MAX_CPUS)
         cpu_samples = not (
             cpus["cpus_partial"]
             or cpus["cpus_truncated"]
@@ -89,7 +96,9 @@ def readiness(world=None, base=None, me=None, conflict=False):
             or me.get("masques")
             or me.get("droits_indisponibles")
         )
-        complete = cpu_samples and not (me.get("tronque") or me.get("patterns_omis"))
+        complete = jobs.cpu_coverage(me, cpus)
+        if me.get("patterns_omis"):
+            checks.append("pattern_coverage")
         result["cpu_coverage_complete"] = complete
         if isinstance(me.get("providers"), list):
             result["providers_reported"] = len(me["providers"])
@@ -151,8 +160,8 @@ def producers(s):
         for k, v in versions.items()
         if v is not None
         and v != EXPECTED[k]
-        and not (k == "server" and v == 16)
-        and not (k == "mod" and v == "1.0.0-shared.90")
+        and not (k == "server" and v in (16, 17))
+        and not (k == "mod" and v in ("1.0.0-shared.90", PREVIOUS_PAINT_MOD))
     ]
     status = "unknown" if None in versions.values() else "matched"
     if mismatch:
@@ -205,9 +214,9 @@ def producers(s):
             "expected": EXPECTED,
             "status": status,
             "different": mismatch,
-            "supported_server": [15, 16],
-            "recommended_server": 16,
-            "supported_mod": ["1.0.0-shared.90", PAINT_MOD],
+            "supported_server": [15, 16, 17],
+            "recommended_server": 17,
+            "supported_mod": ["1.0.0-shared.90", PREVIOUS_PAINT_MOD, PAINT_MOD],
         },
         "collection_errors": errors,
         "catalog": catalog,
