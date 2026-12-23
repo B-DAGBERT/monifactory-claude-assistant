@@ -53,7 +53,7 @@ def _measurements(s, world):
     if s.conflicts:
         return {}, "conflicting_surveys"
     server = number(world.get("v"))
-    if server not in (16, 17):
+    if server not in (16, 17, 18):
         return {}, "unsupported_server"
     mod = s.state.get("version_mod")
     if mod != PAINT_MOD and not (mod == PREVIOUS_PAINT_MOD and server == 16):

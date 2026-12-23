@@ -1,8 +1,30 @@
 # Qualification du MCP Monifactory V3
 
+## Correctif du lecteur 3.2 et script dédié 18 · 23 décembre 2026
+
+**Serveur 17 en partie, lecture partielle vérifiée.** Un nouveau processus stdio 3.2 a parcouru toutes les pages de couverture et d’analyse d’une même révision malgré des providers exclus. Les sorties secondaires et les identifiants de recette ont aussi été comparés. Les compteurs et les motifs de refus concernent les providers visibles. La vue ne permet pas de confirmer l’absence d’une recette ni de déduire le stock global. Deux observations ont confirmé la continuité d’une tâche, suivie du retour du CPU au repos puis d’une nouvelle tâche. Une deuxième tâche a progressé entre deux relevés puis a été signalée en pause. Aucune livraison n’a été vérifiée.
+
+**Continuité des mesures.** Un changement de métadonnées quelques secondes après publication pouvait supprimer la tendance. Le test a reproduit la perte à contenu inchangé. Après correction, la relecture conserve les deux points. Une modification du contenu, de la date d’écriture ou du fichier à date de mesure identique coupe toujours la série. La preuve antérieure est invalidée dans tous les cas.
+
+**Serveur 18 sur copie locale uniquement.** Forge 47.4.13 a chargé les 147 scripts serveur de la copie sans erreur de chargement KubeJS. Le banc sans joueur utilise les fonctions de collecte du script, deux grilles AE2, un CPU, un Pattern Provider et une Assembler Matrix formée avec un Pattern Core ExtendedAE 1.4.11. Le destinataire et la décision d’autorisation sont simulés. Le lecteur Python a vérifié les quatre trames.
+
+| Cas                      | Observation                                                                                                                         |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Accès autorisé           | Une carte de crafting pour quatre Torches dans le cœur et une définition de processing sur l’autre grille.                          |
+| Cœur exclu initialement  | Seul le provider ordinaire reste lisible. Le CPU reste observable, la couverture globale reste partielle et le stock ME est écarté. |
+| Accès retiré avant envoi | Avis de refus vide, sans grille, CPU ni pattern.                                                                                    |
+| Accès rétabli            | Les deux providers et la recette de Torch sont de nouveau lisibles.                                                                 |
+
+Les contrôles ont réussi sur Mac avec 382 tests MCP, 102 tests ciblés et 73 scénarios. Ces suites se recouvrent. La dernière qualification intégrale du dépôt figure dans le bilan précédent. Le transport vers un vrai client du serveur 18 et la couverture effective des cœurs sur la partie personnelle restent à vérifier après [mise à jour par le propriétaire](installation.md#migration-v3-du-lecteur-local). Le JAR et le script client restent inchangés.
+
+| Fichier contrôlé                                                                    | SHA-256                                                            |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `serveur/assistant_ia_serveur.js` en LF                                             | `9a30aab04fa0fed87f1acfce50fe4cd4785d8a40a25d2b4807c67c49eb5b43da` |
+| `Monifactory-serveur-18.zip`, une entrée sous `kubejs/server_scripts/assistant_ia/` | `4cd610c8c61f924e17414b185bf56e62739aa8539a51a4bdb18847634efd552e` |
+
 ## Lecteur 3.2 · 23 décembre 2026
 
-**Qualification locale réussie sur Mac Apple Silicon. Qualification de la partie sur serveur 17 en attente.** Le lecteur 3.2 et les douze outils ont été vérifiés avec un nouveau client stdio et par découverte dans Codex. L’ancien processus testé reste en 3.1. Le script serveur 17 a été essayé sur une copie locale. Aucun changement à distance.
+**Qualification initiale réussie sur Mac Apple Silicon.** Le lecteur 3.2 et les douze outils ont été vérifiés avec un nouveau client stdio et par découverte dans Codex. L’ancien processus testé reste en 3.1. Le script serveur 17 a été essayé sur une copie locale avant la vérification en partie décrite plus haut. Aucun changement à distance.
 
 | Contrôle                                        | Résultat et preuve                                                                                                                                                                                                                                                                              | Limite                                                                                                                 |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |

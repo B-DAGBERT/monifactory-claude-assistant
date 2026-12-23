@@ -57,12 +57,14 @@ def readiness(world=None, base=None, me=None, conflict=False):
     result = {
         "server_16": compare(16),
         "server_17": compare(17),
+        "server_18": compare(18),
         "pattern_format": number((me or {}).get("pattern_format")),
         "patterns_omitted": number((me or {}).get("patterns_omis")),
         "base_server": number((base or {}).get("version_serveur")),
         "patterns_server": number((me or {}).get("version_serveur")),
         "identified_jobs_seen": None,
         "providers_reported": None,
+        "providers_masked": number((me or {}).get("masques")),
         "cpu_coverage_complete": None,
         "active_tick_counters": None,
         "next_checks": [],
@@ -97,8 +99,18 @@ def readiness(world=None, base=None, me=None, conflict=False):
             or me.get("droits_indisponibles")
         )
         complete = jobs.cpu_coverage(me, cpus)
-        if me.get("patterns_omis"):
+        if me.get("patterns_omis") or me.get("masques"):
             checks.append("pattern_coverage")
+        if (
+            version == 17
+            and result["providers_masked"]
+            and base
+            and any(
+                block.get("b") == "expatternprovider:assembler_matrix_pattern"
+                for block in base.get("me", [])
+            )
+        ):
+            checks.append("server_18_for_matrix")
         result["cpu_coverage_complete"] = complete
         if isinstance(me.get("providers"), list):
             result["providers_reported"] = len(me["providers"])
@@ -115,7 +127,8 @@ def readiness(world=None, base=None, me=None, conflict=False):
                 for grid in me["reseaux"]
             )
         )
-        if complete or partial_patterns:
+        comparable = jobs.cpu_samples_allowed(me, cpus)
+        if comparable or partial_patterns:
             identified = sum(
                 bool(
                     cpu.get("active")
@@ -130,10 +143,10 @@ def readiness(world=None, base=None, me=None, conflict=False):
                 result["identified_jobs_seen"] = identified
         if not complete:
             checks.append("complete_me_survey")
-        elif not result["identified_jobs_seen"]:
-            checks.append("active_job_identity")
-        else:
+        if comparable and result["identified_jobs_seen"]:
             checks.append("second_sample_same_job")
+        elif complete:
+            checks.append("active_job_identity")
     return result
 
 
@@ -160,7 +173,7 @@ def producers(s):
         for k, v in versions.items()
         if v is not None
         and v != EXPECTED[k]
-        and not (k == "server" and v in (16, 17))
+        and not (k == "server" and v in (16, 17, 18))
         and not (k == "mod" and v in ("1.0.0-shared.90", PREVIOUS_PAINT_MOD))
     ]
     status = "unknown" if None in versions.values() else "matched"
@@ -214,8 +227,8 @@ def producers(s):
             "expected": EXPECTED,
             "status": status,
             "different": mismatch,
-            "supported_server": [15, 16, 17],
-            "recommended_server": 17,
+            "supported_server": [15, 16, 17, 18],
+            "recommended_server": 18,
             "supported_mod": ["1.0.0-shared.90", PREVIOUS_PAINT_MOD, PAINT_MOD],
         },
         "collection_errors": errors,

@@ -42,6 +42,8 @@ Les révisions des fichiers de droits sont surveillées dès la tentative de lec
 
 Un script 16 qui constate le retrait pendant son scan envoie un témoin vide pour remplacer la vue cliente dans la même session. Aucun contenu de grille ni tag n’est transmis dans ce refus. Une clé de pattern à variante non représentable entraîne l’omission de ce pattern et des indicateurs de troncature. Le cache ne peut pas apprendre une révocation qui n’a pas encore été signalée par le jeu, notamment avec un ancien serveur ou sans nouveau scan.
 
+Pour `patterns_me` uniquement, les scripts 17 et 18 au format 2 peuvent écarter des providers avant toute lecture de leurs cartes. Le lecteur accepte alors une vue partielle si le contrat de filtrage est cohérent, sans erreur, avec nœuds autorisés, comptage par grille vérifié et sans attestation de couverture CPU globale. Les positions et cartes exclues restent inconnues. Le lecteur écarte aussi le stock ME et les quantités en cache des entrées. Toute révocation, tout masque de bloc, toute grille refusée ou tout contrat de filtrage inconnu empêche cette lecture partielle. Les règles des coffres, des machines et des anciens formats restent inchangées.
+
 Les réponses contiennent des positions, ressources et repères temporels privés, même quand les identifiants de portée sont opaques. Conserver les captures nécessaires localement pour la durée de la qualification, puis éliminer les doublons créés pour l’essai. Ne pas partager les rapports personnels, trames, configurations ou sauvegardes. Une projection de stock, un historique ou un calcul de charge ne confère aucun droit d’action.
 
 ## V3.1 · Portée des comparaisons

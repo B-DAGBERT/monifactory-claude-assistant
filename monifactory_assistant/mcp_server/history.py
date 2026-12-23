@@ -124,6 +124,7 @@ class History:
         self.thread = None
         self.last = {}
         self.cpu_revision = None
+        self._me_fingerprint = (None, None)
         self.next_activity = None
         self.watch = Watch()
 
@@ -183,6 +184,16 @@ class History:
             activity.prepare(db, now_ms())
             db.execute("DELETE FROM frames WHERE t<?", (now_ms() - HOUR,))
 
+    def _cpu_sample_revision(self, s, me):
+        # Sur macOS, ctime peut changer quelques secondes après la réception.
+        # Snapshot a relu et contrôlé la source avec le timbre complet. Seul
+        # l'historique peut reconnaître le même fichier et le même contenu.
+        revision = s.sources["patterns_me"].revision
+        if revision != self._me_fingerprint[0]:
+            _, (inode, mtime, size, _) = s.observed_files["patterns_me"]
+            self._me_fingerprint = (revision, digest((inode, mtime, size, me)))
+        return self._me_fingerprint[1]
+
     def capture(self, db):
         s = Snapshot(self.reader)
         last_cpu = self.last.get("cpu")
@@ -233,7 +244,7 @@ class History:
         me = s.me()
         if s.revoked:
             return
-        revision = s.sources["patterns_me"].revision if me else None
+        revision = self._cpu_sample_revision(s, me) if me else None
         current = (s.key, me["t"]) if me else None
         unchanged = current and self.last.get("cpu") == current and revision == self.cpu_revision
         previous = self.last.get("cpu")
@@ -241,7 +252,7 @@ class History:
             from .patterns import _cpu_status
 
             status, _ = _cpu_status(me, None, {}, limit=jobs.MAX_CPUS)
-            if status["crafting_cpus"] and jobs.cpu_coverage(me, status):
+            if status["crafting_cpus"] and jobs.cpu_samples_allowed(me, status):
                 payload = json.dumps(
                     jobs.sample(status["crafting_cpus"]), separators=(",", ":")
                 ).encode()
@@ -309,7 +320,7 @@ class History:
         if not report.get("crafting_cpus"):
             return
         me = s.me()
-        if not jobs.cpu_coverage(me, report):
+        if not jobs.cpu_samples_allowed(me, report):
             return
         self.guard()
         if not self.path.exists():

@@ -6,6 +6,9 @@
 const fs = require("fs"), vm = require("vm")
 const scenario = process.argv[4] || 'normal'
 const demande = scenario.startsWith('identites-demande')
+const v17 = scenario.startsWith('identites-demande-v17')
+const masque = scenario === 'identites-demande-v17-masque'
+const matrice = scenario.startsWith('identites-demande-matrice')
 // Une ArrayList Java : copie d'une collection, lue par indice ou par itérateur.
 class ArrayList {
   constructor(x) { this.items = Array.from(x.items || x) }
@@ -104,6 +107,7 @@ if (scenario === 'incomplets') {
   visible.getLogic = () => ({ getAvailablePatterns: () => collection([maceration(), ...incomplets, baton]) })
 }
 const protege = provider(5, [maceration()], 'gtceu:lv_macerator', 'LV Macerator', 0)
+if (masque) protege.getLogic = () => { lecturesPrivees++; throw Error('Provider interdit') }
 const buffer = {
   getAvailablePatterns: () => collection([maceration(), acide]),
   getPos: () => new BlockPos(4, 64, 2), getLevel: () => level,
@@ -139,7 +143,30 @@ function grille(taille, classes) {
 }
 const cable = { name: 'CableBusBlockEntity' }, machineGt = { name: 'MEPatternBufferPartMachine' }
 const blocProvider = { name: 'PatternProviderBlockEntity' }, part = { name: 'PatternProviderPart' }
-const principal = grille(30, new Map([[cable, [{}]], [blocProvider, demande ? [visible] : [visible, protege]], [machineGt, [buffer]], [part, []]]))
+class PatternCore {
+  getBlockPos() { return new BlockPos(10,64,2) }
+  getLevel() { return level }
+  getGrid() { return scenario.endsWith('-grille') ? petit : principal }
+  isVisibleInTerminal() { return !scenario.endsWith('-cache') }
+  getTerminalPatternInventory() { throw Error('Aucun accès direct aux slots') }
+  getTerminalGroup() { return groupe('expatternprovider:assembler_matrix_pattern', 'Pattern Core') }
+  equals(other) { return other === this }
+  getAvailablePatterns() {
+    if (scenario.endsWith('-interdit') || scenario.endsWith('-bloc') || !this.isVisibleInTerminal() || this.getGrid() !== principal) lecturesPrivees++
+    return collection([baton])
+  }
+}
+const coeur = new PatternCore()
+const classes = new Map([[cable, [{}]], [blocProvider, demande && !masque ? [visible] : [visible, protege]], [machineGt, [buffer]], [part, []]])
+if (matrice) {
+  classes.set(PatternCore,[coeur])
+  const bloc = level.getBlock
+  level.getBlock = pos => pos.x === 10 ? {
+    id: scenario.endsWith('-bloc') ? 'ae2:drive' : 'expatternprovider:assembler_matrix_pattern',
+    entity: stockLu && scenario.endsWith('-remplacement') ? new PatternCore() : coeur
+  } : bloc(pos)
+}
+const principal = grille(30, classes)
 const petit = grille(3, new Map([[cable, [{}]]]))
 if (demande) {
   // Deux grilles entièrement lisibles. Seule la seconde contient les 1k.
@@ -152,7 +179,7 @@ if (demande) {
   ], [pile('ae2:cell_component_16k', 1)])
   const c4 = pattern('ae2:processing_pattern', null, [entree(['ae2:cell_component_1k'], 3, 1)], [pile('ae2:cell_component_4k', 1)])
   const lot = [c16]
-  if (scenario === 'identites-demande-v17') {
+  if (v17) {
     const choix = Array.from({length: 257}, (_,i) => 'example:choice_' + i)
     const many = (inputs, r) => pattern('ae2:crafting_pattern', r, inputs, [pile('example:result', 1)])
     const variants = n => entree(choix.slice(0,n), 1, 1)
@@ -210,7 +237,7 @@ function cpu(min, max, visible) {
 }
 const cpus = [cpu(4, 5, false), cpu(6, 8, true), cpu(9, 90, false), cpu(64, 64, false)]
 let tache = {}, lecturesPrivees = 0, cpuLu = false
-if (scenario === 'identites-demande-v17') {
+if (v17) {
   const patternAttendu = pattern('ae2:processing_pattern', null, [], [pile('ae2:cell_component_4k', 2), pile('private:tag',1)])
   tache.getTasks = () => ({ size: () => 1, entrySet: () => collection([{getKey: () => patternAttendu}]) })
 }
@@ -221,7 +248,7 @@ if (scenario.startsWith('identites')) {
     c.getJobStatus = () => { cpuLu = true; return lireStatut() }
     c.getGrid = () => principal
     c.craftingLogic = {
-      ...(scenario === 'identites-demande-v17' ? {
+      ...(v17 ? {
         getWaitingFor(k) {
           if (privee || String(k.getId()).startsWith('private:')) lecturesPrivees++
           return String(k.getId()) === 'ae2:cell_component_4k' ? 2 : 0
@@ -288,13 +315,14 @@ const chunks = scenario === 'vide' ? {} : {
 const player = { level, getName: () => ({ getString: () => 'Ben' }), getX: () => 8.5, getY: () => 64, getZ: () => 8.5, sendData: (c, d) => sent.push([c, d]) }
 const Java = { loadClass: name => ({
   ...(scenario.startsWith('identites') ? require('./identites_serveur') : {}),
+  'com.glodblock.github.extendedae.common.tileentities.matrix.TileAssemblerMatrixPattern': PatternCore,
   'java.util.ArrayList': ArrayList, 'net.minecraft.core.BlockPos': BlockPos,
   'net.minecraft.core.Direction': { values: () => tableauJava([0,1,2,3,4,5], 'Direction') },
   'com.gregtechceu.gtceu.common.machine.owner.MachineOwner': { canOpenOwnerMachine: (j,m) => !m.prive }
 })[name] || (() => { throw new Error('classe inconnue ' + name) })() }
 // Horloge simulée : chaque lecture avance d'une milliseconde, le budget par tick se fait sentir.
 let horloge = 1790000000000
-const ctx = { Java, console, Platform: { isLoaded: () => scenario === 'ftb-indisponible' }, Date: { now: () => ++horloge },
+const ctx = { Java, console, Platform: { isLoaded: id => id === 'expatternprovider' ? matrice : scenario === 'ftb-indisponible' }, Date: { now: () => ++horloge },
   NetworkEvents: { dataReceived: (c, f) => { handlers[c] = f } }, ServerEvents: { tick: f => ticks.push(f) } }
 vm.createContext(ctx)
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx)
@@ -303,6 +331,8 @@ const data = { getInt: k => ({ n: 3 })[k], contains: k => k === 'n' || k === 'di
 handlers['assistant_ia_patterns']({ data, player })
 let tours = 0
 const autorise = level.mayInteract
+if (matrice) level.mayInteract = (p,pos) => autorise(p,pos) && !(pos.x === 10 &&
+  (scenario.endsWith('-interdit') || stockLu && scenario.endsWith('-retrait')))
 if (scenario === 'identites-retrait-cpu') level.mayInteract =
   (p, pos) => !(cpuLu && pos.x === 7) && autorise(p, pos)
 if (scenario === 'identites-retrait-provider' || scenario === 'identites-demande-retrait') level.mayInteract =
@@ -310,7 +340,7 @@ if (scenario === 'identites-retrait-provider' || scenario === 'identites-demande
 if (scenario === 'identites-retrait-grille') level.mayInteract =
   (p, pos) => !(stockLu && pos.x === 1) && autorise(p, pos)
 let stockLu = false
-if (scenario === 'faces-retrait' || scenario === 'identites-retrait-provider' || scenario === 'identites-retrait-grille' || scenario === 'identites-demande-retrait') {
+if (matrice || scenario === 'faces-retrait' || scenario === 'identites-retrait-provider' || scenario === 'identites-retrait-grille' || scenario === 'identites-demande-retrait') {
   const cles = compteur.keySet
   compteur.keySet = () => { stockLu = true; return cles() }
 }

@@ -13,12 +13,15 @@ Les preuves fraîches expirent après 4 s pour l’identité Forge, 5 s pour l�
 
 ## Faut-il mettre à jour le serveur dédié ?
 
-| Observation actuelle                                  | Décision                                                                                                                                                                            |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Partie non confirmée ou `readiness.server_17=unknown` | Relever une trame de proximité en jeu. Une ancienne capture ne détermine pas la version actuelle.                                                                                   |
-| `older`                                               | Le serveur 16 fournit les identités des tâches et les refus d’accès. Pour les motifs par provider, les variantes étendues et les retours attendus, prévoir le serveur 17.           |
-| `reported`                                            | La proximité annonce 17. Vérifier `base_server`, `patterns_server`, les dates, les droits et les champs effectivement lus. Une version seule ne constitue aucune preuve d’identité. |
-| `conflict` ou `different`                             | Relire des trames concordantes avant tout verdict. Comparer les empreintes des scripts si nécessaire. Ne pas remplacer une version inconnue à l’aveugle.                            |
+| Observation actuelle                                  | Décision                                                                                                                                                                                |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Partie non confirmée ou `readiness.server_18=unknown` | Relever la version du voisinage en jeu.                                                                                                                                                 |
+| Serveur 16 ou plus ancien                             | Les témoins d’identité arrivent en 16. Les motifs de rejet par provider, les variantes étendues et les retours attendus requièrent au moins le script 17.                               |
+| `server_17=reported`                                  | Le lecteur corrigé affiche les providers et CPU autorisés même si d’autres providers sont exclus. Passer au script 18 pour lire les Pattern Cores de l’Assembler Matrix.                |
+| `server_18=reported`                                  | Vérifier les dates, les droits et la concordance de `base_server` et `patterns_server`. Chercher le bloc `expatternprovider:assembler_matrix_pattern` dans les providers de `coverage`. |
+| Versions en conflit ou inconnues                      | Attendre des relevés concordants et vérifier les empreintes des scripts avant de décider.                                                                                               |
+
+Le conseil `server_18_for_matrix` suppose que le serveur 17 signale des exclusions et que la base montre un Pattern Core. Le nombre de providers exclus ne suffit pas à les attribuer à la Matrix. Aucune modification de droits n’est nécessaire pour ce contrôle.
 
 Le [mode opératoire de migration et de retour arrière](installation.md#migration-v3-du-lecteur-local) concerne uniquement le propriétaire du serveur. L’unique fichier est `kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js`. Les deux versions 15 connues n’offrent pas les mêmes indications de canaux libres. Le JAR `shared.90` et le script client 24 restent compatibles. En solo, Forge peut lire les patterns lui-même. Les identifiants de tâche spécifiques à la passerelle dédiée peuvent manquer.
 
@@ -37,7 +40,7 @@ Le [mode opératoire de migration et de retour arrière](installation.md#migrati
 
 Un utilisateur connecté ne suffit pas à révéler les réservations internes, les variantes NBT absentes des totaux, le détail privé du plan de fabrication AE2 ou l’origine finale des transferts. Les preuves Windows, Mac Intel et l’effet causal sur les FPS et TPS exigent chacune l’environnement et le protocole correspondants. Aucune opération de jeu n’est effectuée par ces contrôles.
 
-Pour la V3.2, vérifier `pattern_format=2` et examiner les [écarts par provider](outils.md#v32--couverture-ae2) après le premier relevé. Si un autocraft est déjà actif, un second relevé peut confirmer sa progression. Ne pas en lancer pour le contrôle. Une grille masquée ne permet aucun bilan. Une trame avec omissions de patterns peut conserver une [couverture CPU indépendante](autocrafts-v32.md).
+Pour la V3.2, vérifier `pattern_format=2` et examiner les [écarts par provider](outils.md#v32--couverture-ae2) après le premier relevé. Si un autocraft est déjà actif, un second relevé peut confirmer sa progression. Ne pas en lancer pour le contrôle. Une grille refusée ne permet aucun bilan. Avec des providers exclus sur une grille autorisée en format 2, lire les comptes visibles et conserver le statut partiel. Une trame avec omissions de patterns peut conserver une [couverture CPU indépendante](autocrafts-v32.md).
 
 ## Contrôler une lecture partielle
 

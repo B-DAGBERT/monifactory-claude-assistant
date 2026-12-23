@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from .pattern_coverage import FORMAT_2_SERVERS, provider_masks
 from .recipes import identifier, number, position
 
 MAX_CPUS = 64
@@ -14,15 +15,19 @@ PLATEAU_MS = 60_000
 
 
 def cpu_coverage(data, status):
-    """Les omissions de patterns ne sont isolables que sur preuve distincte du serveur 17."""
+    """Un échantillon de CPU visibles ne certifie pas la couverture de toutes les grilles."""
+    return not data.get("masques") and cpu_samples_allowed(data, status)
+
+
+def cpu_samples_allowed(data, status):
+    """Autoriser la comparaison des CPU vérifiés, sans déduire d'absence ailleurs."""
     grids = data.get("reseaux")
+    masked = provider_masks(data)
     if (
         not isinstance(grids, list)
         or not 1 <= len(grids) <= 4
         or data.get("erreurs")
-        or data.get("masques")
-        or data.get("droits_indisponibles")
-        or data.get("blocs_masques")
+        or masked is None
         or status.get("cpus_partial") is not False
         or status.get("cpus_truncated") is not False
         or status.get("cpu_identity_conflict")
@@ -41,7 +46,7 @@ def cpu_coverage(data, status):
         )
     if (
         data.get("erreurs") != []
-        or number(data.get("masques")) != 0
+        or "masques" not in data
         or any(g.get("cpus_partial") is not False for g in grids)
     ):
         return False
@@ -52,7 +57,11 @@ def cpu_coverage(data, status):
             and not data.get("patterns_omis")
             and "cpu_survey_complete" not in data
         )
-    if version != 17 or data.get("cpu_survey_complete") is not True:
+    # Les scripts 17 et 18 invalident leur témoin global dès le premier provider exclu.
+    # Les clusters publiés ont toutefois été contrôlés individuellement à l'envoi.
+    if masked:
+        return True
+    if version not in FORMAT_2_SERVERS or data.get("cpu_survey_complete") is not True:
         return False
     return data.get("tronque") is False or (
         data.get("tronque") is True and number(data.get("patterns_omis"), 0) > 0
@@ -87,7 +96,7 @@ def waiting(raw_job):
             kept[key, unit] = None
         else:
             kept[key, unit] = {"item": key, "amount": int(amount), "unit": unit}
-    # En V17, seules quelques clés peuvent être interrogées. Même une liste
+    # Sur ces versions, seules quelques clés peuvent être interrogées. Même une liste
     # vide correctement transmise n'atteste pas l'absence de retour en cours.
     return dict(details, waiting=[v for v in kept.values() if v], waiting_partial=True)
 
@@ -278,7 +287,7 @@ def annotate_jobs(report, data, survey=None):
             job["progress_percent"] = round(100 * progress / total, 8)
             job["progress_basis"] = "fixed_scale" if total == 2**31 - 1 else "internal_work"
         trend = cpu.get("trend", {})
-        if coverage and trend.get("same_job_confirmed"):
+        if trend.get("same_job_confirmed"):
             states[trend["status"]] += 1
         if not cpu["active"]:
             cpu["next_check"] = "Vérifier que le CPU est actif et relié au réseau."

@@ -6,6 +6,8 @@ from collections import Counter
 
 from .recipes import identifier, number, position
 
+FORMAT_2_SERVERS = (17, 18)
+
 REASONS = frozenset(
     {
         "tagged_input",
@@ -29,8 +31,55 @@ REASONS = frozenset(
 
 def extended(data):
     return data.get("pattern_format") == 2 and (
-        "version_serveur" not in data or data["version_serveur"] == 17
+        "version_serveur" not in data or data["version_serveur"] in FORMAT_2_SERVERS
     )
+
+
+def provider_masks(data):
+    """Nombre de providers déjà exclus par le producteur, ou None si l'accès est incertain."""
+    if data.get("droits_indisponibles", False) is not False or data.get("blocs_masques", []) != []:
+        return None
+    masked = number(data.get("masques", 0))
+    if not masked:
+        return masked
+    # Sur les dédiés 17 et 18, etapeProvider saute le candidat AVANT de lire ses cartes.
+    # Un refus à la revalidation remplace au contraire toute la trame par un avis vide.
+    grids, providers = data.get("reseaux"), data.get("providers")
+    if (
+        number(data.get("v")) != 1
+        or data.get("version_serveur") not in FORMAT_2_SERVERS
+        or not extended(data)
+        or data.get("cpu_survey_complete") is not False
+        or data.get("erreurs") != []
+        or not isinstance(grids, list)
+        or not 1 <= len(grids) <= 4
+        or not isinstance(providers, list)
+        or len(providers) + masked > 400
+        or not isinstance(data.get("patterns"), list)
+        or not isinstance(data.get("fluides"), list)
+        or number(data.get("patterns_omis")) is None
+        or type(data.get("tronque")) is not bool
+    ):
+        return None
+    visible = Counter()
+    for provider in providers:
+        if (
+            not isinstance(provider, dict)
+            or not position(provider.get("p"))
+            or (grid := number(provider.get("g"))) is None
+            or grid >= len(grids)
+        ):
+            return None
+        visible[grid] += 1
+    for i, grid in enumerate(grids):
+        if (
+            not isinstance(grid, dict)
+            or grid.get("node_authorized") is not True
+            or number(grid.get("providers")) != visible[i]
+            or any(grid.get(k) for k in ("droits_indisponibles", "masques", "blocs_masques"))
+        ):
+            return None
+    return masked
 
 
 def _details(provider, total, omitted, remaining):
@@ -64,7 +113,7 @@ def counts(data, survey, detail=None):
     incomplete = (
         not survey.grids
         or len(survey.patterns) != len(data["patterns"])
-        or number(data.get("masques")) != 0
+        or number(data.get("masques")) is None
         or data.get("erreurs") != []
         or type(data.get("tronque")) is not bool
         or declared is None
@@ -130,7 +179,13 @@ def counts(data, survey, detail=None):
             grid_counts[i] != number(g.get("providers")) for i, g in enumerate(data["reseaux"])
         )
     complete = not (
-        incomplete or invalid or gaps or declared or survey.truncated or data.get("erreurs")
+        incomplete
+        or invalid
+        or gaps
+        or declared
+        or survey.masked
+        or survey.truncated
+        or data.get("erreurs")
     )
     if detail is None:
         return complete
@@ -140,7 +195,7 @@ def counts(data, survey, detail=None):
         limits.append("CONFLICT Les comptes par provider ne concordent pas avec la trame.")
     if not modern:
         limits.append(
-            "Sans le format 2, un écart peut aussi venir de doublons. Le serveur 17 précise les motifs."
+            "Sans le format 2, un écart peut aussi venir de doublons. Les serveurs 17 et 18 précisent les motifs."
         )
     elif rejected:
         limits.append(
@@ -161,6 +216,7 @@ def counts(data, survey, detail=None):
         "pattern_coverage": {
             "definitions": len(survey.patterns),
             "providers": len(rows),
+            "masked_providers": survey.masked,
             "occurrences": None if missing else total,
             "associations": associations.total(),
             "gap": None if missing else gaps,
@@ -168,7 +224,8 @@ def counts(data, survey, detail=None):
             "omissions_reported": declared,
             "duplicates": duplicates if modern else None,
             "reasons": dict(reasons),
-            "reasons_complete": detailed and not invalid and not incomplete,
+            "visible_reasons_complete": detailed and not invalid and not incomplete,
+            "reasons_complete": detailed and not invalid and not incomplete and not survey.masked,
             "complete": complete,
             "count_conflict": invalid,
         },

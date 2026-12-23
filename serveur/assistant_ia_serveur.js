@@ -7,7 +7,7 @@
 //   câbles, blocs AE2 et autres blocs.
 // - Patterns AE2 des réseaux ME proches, à la demande du mod (canal assistant_ia_patterns).
 // LECTURE SEULE : ce script ne modifie rien dans le monde.
-// À déposer dans kubejs/server_scripts/ sur le serveur, puis /reload (ou redémarrer le serveur).
+// Fichier unique dans kubejs/server_scripts/assistant_ia/ sur le serveur.
 //
 // Pièges de ce Rhino (KubeJS 6), comme dans le script client :
 // - les listes internes de Java refusent les appels : liste() les copie dans une ArrayList ;
@@ -16,7 +16,7 @@
 // - pas de const dans un bloc d'une fonction qui contient une fermeture ou un try/catch : let ;
 // - les méthodes d'une chaîne Java masquent celles de JavaScript : str() la convertit.
 
-const VERSION_SERVEUR = 17
+const VERSION_SERVEUR = 18
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -2272,7 +2272,7 @@ ServerEvents.tick(function (event) {
 
 // ---------- Patterns AE2 des réseaux ME proches (demandés par le mod) ----------
 // Le joueur ouvre le menu de l'assistant (au plus toutes les 20 s) ou joue depuis 5 min : on relit
-// les Pattern Providers (AE2, ExtendedAE) et les ME Pattern Buffers des réseaux ME dont un bloc est
+// les Pattern Providers, Pattern Cores ExtendedAE et ME Pattern Buffers des réseaux ME dont un bloc est
 // à moins de 4 chunks du joueur, leurs patterns encodés et le stock utile du réseau. Lecture seule,
 // mêmes droits que les autres relevés, quelques millisecondes de serveur par tick.
 
@@ -2309,7 +2309,7 @@ function texteNbt(d, cle) {
   return str(premiere('NBT', [() => d.getString(cle), () => d.m_128461_(cle)]))
 }
 
-// Pattern Provider (bloc ou part, AE2 et ExtendedAE) ou ME Pattern Buffer de GregTech.
+// Pattern Provider, Pattern Core de l'Assembler Matrix ou ME Pattern Buffer de GregTech.
 function estConteneurPatterns(machine) {
   return machine != null && typeof machine.getTerminalPatternInventory == 'function'
     && typeof machine.getTerminalGroup == 'function'
@@ -2630,9 +2630,27 @@ function niveauEntite(entite) {
   return premiere('monde du provider', [() => entite.getLevel(), () => entite.m_58904_()])
 }
 
+// Le Pattern Core est lui-même une BlockEntity et un ICraftingProvider, sans getLogic().
+// Ne pas traiter un conteneur inconnu comme une machine AE2 ou contourner le propriétaire GT.
+let typeCoeurMatrice = null
+function estCoeurMatrice(provider) {
+  if (typeCoeurMatrice == null) {
+    typeCoeurMatrice = false
+    if (Platform.isLoaded('expatternprovider')) {
+      try {
+        typeCoeurMatrice = Java.loadClass('com.glodblock.github.extendedae.common.tileentities.matrix.TileAssemblerMatrixPattern')
+      } catch (e) { /* Addon sans ce type de bloc. */ }
+    }
+  }
+  return typeCoeurMatrice !== false && provider instanceof typeCoeurMatrice
+}
+
 function lieuProvider(provider) {
-  let pos = null, level = null, gt = false
-  if (typeof provider.getLogic == 'function' && typeof provider.getBlockEntity == 'function') {
+  let pos = null, level = null, gt = false, matrice = estCoeurMatrice(provider)
+  if (matrice) {
+    pos = positionEntite(provider)
+    level = niveauEntite(provider)
+  } else if (typeof provider.getLogic == 'function' && typeof provider.getBlockEntity == 'function') {
     let entite = provider.getBlockEntity()
     if (entite != null) {
       pos = positionEntite(entite)
@@ -2644,7 +2662,21 @@ function lieuProvider(provider) {
     gt = true
   }
   if (pos == null || level == null) return null
-  return { pos: pos, p: coordonnees(pos), dimension: str(level.dimension), level: level, gt: gt }
+  return { pos: pos, p: coordonnees(pos), dimension: str(level.dimension), level: level, gt: gt, matrice: matrice }
+}
+
+function accesProvider(travail, provider, lieu, g) {
+  if (lieu == null || lieu.dimension !== travail.dimension || !positionChargee(travail, lieu.pos)
+      || travail.autorise(lieu.pos) !== true) return false
+  if (lieu.gt) return droitMachine(travail.joueur, provider) === true
+  if (!lieu.matrice) return true
+  // Ne lire que les cartes que ce cœur expose sur cette grille. Ne pas parcourir le cluster.
+  try {
+    let bloc = lieu.level.getBlock(lieu.pos)
+    return str(bloc.id) === 'expatternprovider:assembler_matrix_pattern'
+      && provider.equals(bloc.entity) && provider.isVisibleInTerminal() === true
+      && travail.grilles[g].g.equals(provider.getGrid())
+  } catch (e) { return false }
 }
 
 function patternsDuProvider(provider) {
@@ -2866,16 +2898,14 @@ function etapeProvider(travail) {
   let provider = candidat[0], g = candidat[1]
   try {
     let lieu = lieuProvider(provider)
-    if (lieu == null || lieu.dimension !== travail.dimension || !positionChargee(travail, lieu.pos)
-        || travail.autorise(lieu.pos) !== true
-        || lieu.gt && droitMachine(travail.joueur, provider) !== true) {
+    if (!accesProvider(travail, provider, lieu, g)) {
       travail.masques++
       return
     }
     let details = patternsDuProvider(provider)
     let index = travail.providers.length
     travail.providers.push(decrireProviderServeur(provider, lieu, g, details.length))
-    travail.controles.push({ provider: provider, lieu: lieu })
+    travail.controles.push({ provider: provider, lieu: lieu, g: g })
     travail.grilles[g].providers++
     if (details.length) travail.lot = { i: 0, details: details, g: g, index: index }
   } catch (e) {
@@ -3074,8 +3104,7 @@ function etapeControle(travail) {
   const c = travail.controles[travail.controle++]
   if (c.cpu != null) {
     if (accesCpu(travail, c.grille, c.cpu) == null) travail.etape = 'refus'
-  } else if (!positionChargee(travail, c.lieu.pos) || travail.autorise(c.lieu.pos) !== true
-      || c.lieu.gt && droitMachine(travail.joueur, c.provider) !== true) {
+  } else if (!accesProvider(travail, c.provider, c.lieu, c.g)) {
     travail.etape = 'refus'
   }
 }

@@ -132,23 +132,39 @@ def envelope(name, q, s, report, estimated):
     else:
         status = "RECENT" if "RECENT" in states else "LIVE"
     # La pagination dépend du contenu et des paramètres, jamais d'un chemin fourni par le client.
-    signature = digest(
-        (
-            s.key,
-            name,
-            q.model_dump(exclude={"cursor", "limit", "expected_proof"}),
-            digest(encode(rows)),
-            digest(encode((diag, report))),
-            tuple((k, v.revision, v.status) for k, v in sorted(s.sources.items()) if k != "etat"),
-        )
+    content = (
+        s.key,
+        name,
+        q.model_dump(exclude={"cursor", "limit", "expected_proof"}),
+        digest(encode(rows)),
+        digest(encode((diag, report))),
     )
+    sources = tuple((k, v.revision, v.status) for k, v in sorted(s.sources.items()) if k != "etat")
+    signature = digest((*content, sources))
     if q.expected_proof and q.expected_proof != signature:
         raise Unavailable("Les observations ont changé depuis cette preuve.")
+    cursor_signature = signature
+    if (
+        name == "patterns"
+        and not s.conflicts
+        and s.frames.get("monde")
+        and s.frames.get("patterns_me")
+    ):
+        # Le voisinage contrôle les droits à chaque page, mais ne fournit pas les cartes.
+        # Sa seule rotation ne doit pas rendre un grand réseau impossible à parcourir.
+        # La preuve explicite reste liée à toutes les révisions, y compris le voisinage.
+        cursor_signature = digest(
+            (
+                *content,
+                tuple(src for src in sources if src[0] != "monde"),
+                s.frames["monde"].get("v"),
+            )
+        )
     start = 0
     if q.cursor:
         expected, offset = q.cursor.split(":")
         start = int(offset)
-        if expected != signature or not 0 < start < len(rows):
+        if expected != cursor_signature or not 0 < start < len(rows):
             raise Unavailable("Page périmée ou incorrecte. Recommencer sans cursor.")
     cuts = set()
     out = _clean(
@@ -302,7 +318,7 @@ def envelope(name, q, s, report, estimated):
         observations=page,
         returned=len(page),
         truncated=bool(cuts) or offset < len(rows),
-        next_cursor=signature + ":" + str(offset) if offset < len(rows) else None,
+        next_cursor=cursor_signature + ":" + str(offset) if offset < len(rows) else None,
     )
     if len(encode(out)) > budget:
         raise Unavailable("Enveloppe trop grande. Préciser la demande ou choisir detailed.")

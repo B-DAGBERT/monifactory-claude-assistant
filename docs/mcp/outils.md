@@ -87,7 +87,7 @@ cuve par contrôleur. [Collecte et règles natives](collecte.md#peinture-des-bus
 
 ## V3 · Cibles, contraintes et preuves
 
-La négociation stdio annonce `3.1`. Les douze noms et les appels V2 restent admis. Lire `status`, `scope`, `sources`, `source_skew_ms`, `limitations`, `truncated` et les dates avant les chiffres. Une preuve relie les paramètres au contenu, aux diagnostics et aux révisions des sources. Pour paginer, conserver les filtres et le niveau de détail. Après changement de révision, reprendre sans curseur et sans réutiliser l’ancienne preuve.
+La négociation stdio annonce `3.2`. Les douze noms et les appels V2 restent admis. Lire `status`, `scope`, `sources`, `source_skew_ms`, `limitations`, `truncated` et les dates avant les chiffres. Une preuve relie les paramètres au contenu, aux diagnostics et aux révisions des sources. Pour paginer, conserver les filtres et le niveau de détail. Après changement de révision, reprendre sans curseur et sans réutiliser l’ancienne preuve.
 
 ### Dimensionner une ligne
 
@@ -178,6 +178,10 @@ Pour faire le tour d’une base, commencer par les trois lectures suivantes. Ell
 
 `pattern_coverage` distingue les définitions de recettes, les associations distinctes à des providers et les occurrences annoncées par AE2. Une recette installée sur deux providers de la même grille donne une définition et deux associations. Une seconde copie sur le premier provider ajoute une occurrence et un doublon. Le format 2 retranche les doublons avant de calculer `gap`. Un écart du serveur 16 reste inexpliqué à l’échelle de l’occurrence.
 
+`masked_providers` compte les providers exclus avant lecture. Les occurrences, doublons et écarts portent uniquement sur les providers visibles. `visible_reasons_complete` indique si leurs refus sont tous détaillés. En présence d’exclusions, `complete` et `reasons_complete` restent faux même si `gap` vaut zéro.
+
+Le curseur de `patterns` tolère le seul renouvellement du voisinage à version, session, résultat et autres sources inchangés. Chaque page revalide les droits et la fraîcheur. Une nouvelle trame ME invalide le curseur. Un appel avec `expected_proof` reste lié à toutes les révisions, y compris celle du voisinage.
+
 En format 2, lire `rejections` en détail. `index` désigne le rang dans la liste d’AE2 à partir de zéro. L’emplacement physique d’une carte reste inconnu. `recipe` ne figure que si l’ID de recette est disponible et valide. `reasons_complete=false` interdit de ventiler l’intégralité des refus.
 
 | Motif                                                                                           | Contrôle utile                                                                                                                    |
@@ -193,7 +197,7 @@ En analyse, les grandes listes présentent douze choix et `more_options` invite 
 
 ## V3.1 · Mesures locales et simulation
 
-Avec `game_status`, vérifier `readiness` et `coverage`. Les capacités dépendent des champs présents. Les premières preuves d’identité apparaissent avec le serveur 16. Le serveur 17 complète le diagnostic. Voir [les mesures et les délais de collecte](mesures-v3.md).
+Avec `game_status`, vérifier `readiness` et `coverage`. Les capacités dépendent des champs présents. Les premières preuves d’identité apparaissent avec le serveur 16. Le serveur 17 complète le diagnostic. Le 18 reconnaît les Pattern Cores ExtendedAE. Voir [les mesures et les délais de collecte](mesures-v3.md).
 
 | Outil     | Exemple                                                             | Résultat et limites                                                                                                                                                                                   |
 | --------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

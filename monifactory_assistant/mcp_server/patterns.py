@@ -80,9 +80,7 @@ def survey_of(data: dict, *, validate_counts=True) -> Survey | None:
     grids = data.get("reseaux")
     if (
         not isinstance(grids, list)
-        or data.get("masques")
-        or data.get("blocs_masques")
-        or data.get("droits_indisponibles")
+        or pattern_coverage.provider_masks(data) is None
         or _duplicate_grid(grids)
         or any(
             not isinstance(grid, dict)
@@ -138,8 +136,14 @@ def survey_of(data: dict, *, validate_counts=True) -> Survey | None:
             and definition.rpartition(":")[2] in KINDS.values()
         ):
             row = {**row, "d": ""}
+        if data.get("masques"):
+            # La troisième valeur de chaque entrée vient du cache global de la grille.
+            row = {**row, "i": [line[:2] for line in row["i"]]}
         valid.append(row)
-    survey = read_survey({**data, "patterns": valid})
+    source = {**data, "patterns": valid}
+    if data.get("masques"):
+        source.update(reseaux=[{} for _ in grids], noms={}, tronque=True)
+    survey = read_survey(source)
     if not survey:
         return None
     if len(patterns) != len(survey.patterns) or data.get("patterns_omis"):
@@ -520,7 +524,10 @@ def _cpu_status(data: dict, item: str | None, by_grid: dict, *, limit=16) -> tup
                     value = number(source.get(key))
                     if value and value < 2**53:
                         row[key] = value
-            extended = raw.get("node_authorized") is True and data.get("version_serveur") == 17
+            extended = (
+                raw.get("node_authorized") is True
+                and data.get("version_serveur") in pattern_coverage.FORMAT_2_SERVERS
+            )
             if extended and type(cpu.get("cant_store_items")) is bool:
                 row["cant_store_items"] = cpu["cant_store_items"]
             job = cpu.get("job")
@@ -614,6 +621,7 @@ def _cpu_availability(data, grid, item):
     elif (
         status["cpus_partial"]
         or current.get("cpus_partial") is not False
+        or data.get("masques")
         or data.get("erreurs")
         or data.get("tronque")
         and not jobs.cpu_coverage(one_grid, status)
@@ -633,7 +641,7 @@ def _cpu_availability(data, grid, item):
         and c["job"].get("unit", expected_unit) == expected_unit
         for c in cpus
     )
-    if not matches and (status["cpus_partial"] or state == "unknown"):
+    if not matches and (status["cpus_partial"] or state == "unknown" or data.get("masques")):
         matches = None
     return {"status": state, "matching_jobs": matches}
 

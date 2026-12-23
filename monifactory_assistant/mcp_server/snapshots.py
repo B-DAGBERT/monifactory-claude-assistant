@@ -17,6 +17,7 @@ from monifactory_assistant.paths import ROOT
 from monifactory_assistant.production.acquisition import active_scope, capture_stamp, read_capture
 from monifactory_assistant.production.knowledge import SourceSnapshot, build_knowledge
 
+from .pattern_coverage import provider_masks
 from .recipes import RecipeIndex, identifier, number, position
 
 # Limites de fraîcheur de l'observation, indépendantes de la date de modification du fichier.
@@ -273,15 +274,15 @@ class Snapshot:
                 if data.get("droits_indisponibles") is not False and name == "monde":
                     self.revoked = True
                     raise Unavailable("Droits de lecture non confirmés.")
-                if (
+                if name == "patterns_me":
+                    if provider_masks(data) is None:
+                        raise Unavailable("Protections signalées, vue détaillée écartée.")
+                elif (
                     data.get("droits_indisponibles")
                     or data.get("masques")
                     or data.get("blocs_masques")
                 ):
-                    # Les masques de la sonde ME écartent toute sa grille. Ils ne
-                    # modifient pas les droits FTB d'un coffre lu par le monde.
-                    if name != "patterns_me":
-                        self.revoked = True
+                    self.revoked = True
                     raise Unavailable("Protections signalées, vue détaillée écartée.")
             if not historical and (
                 age is None or age < -1500 or "recu" in data and (not receipt or receipt > self.now)
@@ -359,6 +360,11 @@ class Snapshot:
             )
             if status == "HISTORICAL" and not historical:
                 raise Unavailable("Relevé périmé, exclu de l'analyse courante.")
+            if name == "patterns_me" and data.get("masques"):
+                self.limits.append(
+                    f"{int(data['masques'])} provider(s) exclus par le serveur. "
+                    "Comptes limités aux providers et CPU visibles. Stock ME non exploité."
+                )
             if (
                 name == "inventaire_joueur"
                 and personal_inventory(self.state, data, self.now) is self.state

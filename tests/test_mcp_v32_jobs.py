@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 from monifactory_assistant.mcp_server import history, jobs, patterns
 from monifactory_assistant.mcp_server.service import Service
-from monifactory_assistant.mcp_server.snapshots import Snapshot, now_ms
+from monifactory_assistant.mcp_server.snapshots import Replaced, Snapshot, now_ms
+from monifactory_assistant.production.acquisition import capture_stamp
 from tests.mcp_client import connection
 from tests.test_mcp_recipes import CELL, PE, pattern
 from tests.test_mcp_server import Game, save
@@ -104,6 +105,31 @@ class Timeline(Game):
                     self.record(20)
                 self.assertNotIn("trend", self.report(40)["crafting_cpus"][0])
 
+    def test_filtered_provider_and_verified_cpu_are_independent(self):
+        self.me.update(pattern_format=2, masques=1, cpu_survey_complete=False)
+        self.record(0)
+        self.job["progress"] += 4
+        report = self.report(30)
+        jobs.annotate_jobs(report, self.me)
+        self.assertEqual(report["job_tracking"]["advanced"], 1)
+        self.assertFalse(report["job_tracking"]["cpu_coverage_complete"])
+        self.assertTrue(report["crafting_cpus"][0]["trend"]["same_job_confirmed"])
+        for i, (target, edit) in enumerate(
+            (
+                (self.me, {"droits_indisponibles": True}),
+                (self.me["reseaux"][0], {"cpus_partial": True}),
+                (self.me["reseaux"][0], {"node_authorized": False}),
+                (self.me, {"cpu_survey_complete": True}),
+                (self.job, {"job_epoch": 43}),
+            )
+        ):
+            with self.subTest(edit=edit):
+                start = 60 * (i + 1)
+                self.record(start)
+                with patch.dict(target, edit):
+                    self.record(start + 20)
+                self.assertNotIn("trend", self.report(start + 40)["crafting_cpus"][0])
+
     def test_cpu_idle_missing_or_replaced_between_matching_samples(self):
         first = self.me["reseaux"][0]
         changes = (
@@ -142,6 +168,71 @@ class Timeline(Game):
         with patch.dict(self.job, job_epoch=99):
             self.record(20)
         self.assertNotIn("trend", self.report(40)["crafting_cpus"][0])
+
+    def test_metadata_refresh_alone_keeps_the_same_cpu_sample_after_revalidation(self):
+        self.me.update(pattern_format=2, masques=1, cpu_survey_complete=False)
+        path = self.directory / "patterns_me.json"
+        self.record(0)
+        self.job["progress"] += 1
+        with self.at(20):
+            self.history.capture(self.db)
+            first = Snapshot(self.reader)
+            self.assertTrue(first.me())
+            inode, mtime, size, ctime = capture_stamp(path)
+
+            def stamp(p):
+                return (inode, mtime, size, ctime + 1) if p == path else capture_stamp(p)
+
+            with (
+                patch("monifactory_assistant.mcp_server.snapshots.capture_stamp", stamp),
+                patch("monifactory_assistant.production.acquisition.capture_stamp", stamp),
+            ):
+                # La preuve antérieure ne survit pas. La nouvelle lecture doit tout vérifier.
+                with self.assertRaises(Replaced):
+                    first.verify()
+                self.history.capture(self.db)
+                fresh = Snapshot(self.reader)
+                report = patterns.query(None, fresh.me(), CELL, {}, "detailed")
+                self.history.compare_jobs(fresh, report)
+                fresh.verify()
+                self.assertEqual(report["crafting_cpus"][0]["trend"]["progress_delta"], 1)
+                self.assertEqual(
+                    self.db.execute("SELECT COUNT(*) FROM frames WHERE kind='cpu'").fetchone()[0],
+                    2,
+                )
+
+    def test_different_payload_or_file_at_the_same_time_still_cuts_the_cpu_timeline(self):
+        path = self.directory / "patterns_me.json"
+        for i, change in enumerate(("data", "inode", "mtime")):
+            with self.subTest(change=change):
+                self.record(i * 60)
+                with self.at(i * 60 + 20):
+                    self.history.capture(self.db)
+                    inode, mtime, size, ctime = capture_stamp(path)
+                    if change == "data":
+                        self.job["progress"] += 1
+                        save(self.directory, self.data)
+                        self.assertEqual(capture_stamp(path)[2], size)
+
+                    def stamp(p):
+                        if p != path:
+                            return capture_stamp(p)
+                        return (
+                            inode + (change == "inode"),
+                            mtime + (change == "mtime"),
+                            size,
+                            ctime + 1,
+                        )
+
+                    with (
+                        patch("monifactory_assistant.mcp_server.snapshots.capture_stamp", stamp),
+                        patch("monifactory_assistant.production.acquisition.capture_stamp", stamp),
+                    ):
+                        self.history.capture(self.db)
+                        fresh = Snapshot(self.reader)
+                        report = patterns.query(None, fresh.me(), CELL, {}, "normal")
+                        self.history.compare_jobs(fresh, report)
+                        self.assertNotIn("trend", report["crafting_cpus"][0])
 
     def test_out_of_order_export_does_not_restart_the_series_on_retry(self):
         self.record(0)

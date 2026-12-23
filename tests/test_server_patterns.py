@@ -201,7 +201,7 @@ class ServerPatternsTests(unittest.TestCase):
 
     def test_cached_items_never_sum_different_units_or_tagged_variants(self):
         frame = run("ambigus")["trame"]
-        self.assertEqual(frame["version_serveur"], 17)
+        self.assertEqual(frame["version_serveur"], 18)
         for grid in frame["reseaux"]:
             self.assertEqual(set(grid["stock_ambigu"]), {"test:commun", "test:nbt"})
             self.assertNotIn("test:commun", grid["stock"])
@@ -227,9 +227,31 @@ class ServerPatternsTests(unittest.TestCase):
         self.assertEqual(self.sent["accesRefuses"], 0)
         self.assertTrue(all(g["node_authorized"] for g in self.frame["reseaux"]))
 
+    def test_matrix_core_requires_the_visible_block_and_its_own_grid(self):
+        for suffix in ("", "-interdit", "-cache", "-grille", "-bloc"):
+            with self.subTest(suffix=suffix):
+                result = run("identites-demande-matrice" + suffix)
+                self.assertEqual(result["lecturesPrivees"], 0)
+                frame = result["trame"]
+                self.assertEqual(frame["masques"], int(bool(suffix)))
+                self.assertEqual(len(frame["providers"]), 2 if suffix else 3)
+                self.assertTrue(frame["reseaux"][0]["cpus"])
+                sticks = [p for p in frame["patterns"] if p.get("r") == "minecraft:stick"]
+                if suffix:
+                    self.assertFalse(sticks)
+                    self.assertNotIn([10, 64, 2], [p["p"] for p in frame["providers"]])
+                else:
+                    self.assertEqual(len(sticks), 1)
+                    core = frame["providers"][sticks[0]["pv"][0]]
+                    self.assertEqual(core["p"], [10, 64, 2])
+                    self.assertEqual(core["b"], "expatternprovider:assembler_matrix_pattern")
+                    self.assertEqual(core["n"], 1)
+
     def test_lost_permission_invalidates_the_previous_frame_without_revealing_data(self):
         for scenario in (
             "retrait",
+            "identites-demande-matrice-retrait",
+            "identites-demande-matrice-remplacement",
             "identites-retrait-cpu",
             "identites-retrait-provider",
             "identites-retrait-grille",
@@ -249,7 +271,7 @@ class ServerPatternsTests(unittest.TestCase):
                     frame,
                     {
                         "v": 1,
-                        "version_serveur": 17,
+                        "version_serveur": 18,
                         "n": 3,
                         "debut": frame["debut"],
                         "t": frame["t"],

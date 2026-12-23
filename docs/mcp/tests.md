@@ -12,6 +12,8 @@ python -m unittest -v tests.test_mcp_v32_flux tests.test_mcp_v32_forecast tests.
 python -m tests.benchmarks.mcp_v32
 ```
 
+Le test du Pattern Core simule un bloc visible, un refus initial, un bloc masqué dans le terminal, une autre grille, un type de bloc incorrect, un remplacement et un retrait d’accès avant envoi. Le lecteur rejoue les contrats dédiés 17 et 18. Vérifier la lisibilité des autres providers, le refus du stock global, la pagination, les tendances limitées aux CPU autorisés et l’interruption sur révocation. Voir la [qualification sur Forge](qualification-v3.md).
+
 ## Rejouer la version 3.1
 
 Exécuter les [commandes de qualification](qualification-v3.md#reproduction-et-effectifs) avec le JDK 17, puis les contrôles complémentaires depuis la racine. Les modules de test utilisent des montages isolés. Le dernier banc avance une horloge synthétique durant 61 minutes virtuelles et vérifie aussi les échéances invalidées par une clé absente.
