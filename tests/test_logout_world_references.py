@@ -254,6 +254,9 @@ public class PatternsMe {
   MinecraftServer getSingleplayerServer(){return serveur;}
  }
  static class Pont {static boolean assistantActif(){return true;}}
+ static class EchangesKubeJS {
+  static boolean serveurPatterns(String m,String s,String d,long t){return false;}
+ }
  static class CompoundTag {void putInt(String k,int n){} void putString(String k,String s){}}
  static void lireEnSolo(Minecraft mc,MinecraftServer serveur,String dim){lectures++;}
 """

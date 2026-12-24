@@ -10,6 +10,7 @@ import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -46,13 +47,13 @@ import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.FMLPaths;
 
 /**
- * Patterns AE2 des réseaux ME autour du joueur, pour la vérification de l'IA de Discussion. En
- * solo, le mod les lit sur le serveur intégré ; sur un serveur dédié, le script serveur à jour
- * répond à la demande que le script client envoie sur le canal assistant_ia_patterns. L'ouverture
- * du menu de l'assistant relance le relevé (au plus toutes les 20 s). La lecture automatique
- * continue dans les menus chaque minute, ou toutes les 30 s pendant un autocraft visible. Les noms
- * affichés s'ajoutent ici avant l'écriture de patterns_me.json, lu seulement par l'assistant. Sans
- * réseau ME proche, rien n'est écrit : l'assistant garde le relevé précédent.
+ * Patterns AE2 des réseaux ME autour du joueur, pour la vérification de l'IA de Discussion. Le
+ * script serveur répond sur le canal assistant_ia_patterns. En solo, le mod effectue la lecture sur
+ * le serveur intégré si le script 20 est absent ou ne répond pas. L'ouverture du menu de
+ * l'assistant relance le relevé (au plus toutes les 20 s). La lecture automatique continue dans les
+ * menus chaque minute, ou toutes les 30 s pendant un autocraft visible. Les noms affichés
+ * s'ajoutent ici avant l'écriture de patterns_me.json, lu seulement par l'assistant. Sans réseau ME
+ * proche, rien n'est écrit : l'assistant garde le relevé précédent.
  */
 public final class PatternsMe {
     private static final Path FICHIER =
@@ -66,8 +67,8 @@ public final class PatternsMe {
     static final long ECART_MIN_MS = 20_000;
     static final int PARTIES_MAX = 40;
     static final int RAYON_CHUNKS = 4;
-    static final int RESEAUX_VUS_MAX = 16;
-    static final int RESEAUX_MAX = 4;
+    static final int RESEAUX_MAX = 16;
+    static final int RESEAUX_ANCIENS_MAX = 4;
     static final int PROVIDERS_MAX = 400;
     static final int PATTERNS_MAX = 2000;
     static final int CPU_MAX = 16;
@@ -82,12 +83,17 @@ public final class PatternsMe {
     static final int ENTREES_MAX = 32;
     static final int SORTIES_MAX = 8;
     static final int STOCK_MAX = 3000;
+    static final int CLES_STOCK_MAX = 200_000;
     static final long STOCK_UTILE = 64;
     static final int TAILLE_MAX = 600_000;
     private static final int NOMS_MAX = 6000;
     private static final int ERREURS_MAX = 8;
 
     private static CompoundTag enAttente;
+
+    private record AttenteSolo(int n, String monde, String session, String dimension) {}
+
+    private static AttenteSolo attenteSolo;
     private static int numero;
     private static long derniere;
     private static long premiereSolo;
@@ -105,6 +111,10 @@ public final class PatternsMe {
     public static void tick(Minecraft mc) {
         if (mc.player == null || mc.level == null || mc.isPaused()) return;
         long maintenant = System.currentTimeMillis();
+        if (attenteSolo != null) {
+            repliSolo(mc, maintenant);
+            return;
+        }
         if (maintenant - derniere < intervalle) return;
         // Au premier tick, les chunks et les nœuds AE2 du serveur intégré peuvent manquer.
         // Seul le relevé automatique attend, le menu passe directement par demander().
@@ -118,14 +128,18 @@ public final class PatternsMe {
     /** Déconnexion : la partie suivante refait son relevé sans attendre. */
     public static void oublierMonde() {
         enAttente = null;
+        attenteSolo = null;
+        numero++;
         derniere = 0;
         premiereSolo = 0;
         intervalle = PERIODE_MS;
     }
 
     private static void preparer(Minecraft mc, long ecart) {
-        if (mc.player == null || mc.level == null || !Pont.assistantActif()) return;
-        if (mondeCourant().isEmpty() || sessionCourante().isEmpty()) return;
+        if (mc.player == null || mc.level == null || !Pont.assistantActif() || attenteSolo != null)
+            return;
+        String monde = mondeCourant(), session = sessionCourante();
+        if (monde.isEmpty() || session.isEmpty()) return;
         long maintenant = System.currentTimeMillis();
         if (maintenant - derniere < ecart) return;
         derniere = maintenant;
@@ -133,14 +147,37 @@ public final class PatternsMe {
         intervalle = PERIODE_MS;
         String dimension = dimensionActuelle(mc);
         MinecraftServer serveur = mc.getSingleplayerServer();
-        if (serveur != null) {
+        numero++;
+        if (serveur != null
+                && !EchangesKubeJS.serveurPatterns(monde, session, dimension, maintenant)) {
             lireEnSolo(mc, serveur, dimension);
             return;
         }
         CompoundTag d = new CompoundTag();
-        d.putInt("n", ++numero);
+        d.putInt("n", numero);
         d.putString("dimension", dimension);
         enAttente = d;
+        if (serveur != null) attenteSolo = new AttenteSolo(numero, monde, session, dimension);
+    }
+
+    /**
+     * Seulement sans réponse du script. Un refus explicite termine la demande comme tout relevé.
+     */
+    private static void repliSolo(Minecraft mc, long maintenant) {
+        MinecraftServer serveur = mc.getSingleplayerServer();
+        String dimension = dimensionActuelle(mc);
+        if (serveur == null
+                || !attenteSolo.monde().equals(mondeCourant())
+                || !attenteSolo.session().equals(sessionCourante())
+                || !attenteSolo.dimension().equals(dimension)) {
+            oublierMonde();
+            return;
+        }
+        if (maintenant - derniere < ECART_MIN_MS) return;
+        attenteSolo = null;
+        enAttente = null;
+        derniere = maintenant;
+        if (Pont.assistantActif()) lireEnSolo(mc, serveur, dimension);
     }
 
     /** Solo : lecture sur le thread du serveur intégré, écriture depuis celui du jeu. */
@@ -148,6 +185,7 @@ public final class PatternsMe {
         String monde = mondeCourant(), session = sessionCourante();
         if (monde.isEmpty() || session.isEmpty()) return;
         UUID joueur = mc.player.getUUID();
+        int demande = numero;
         serveur.execute(
                 () -> {
                     JsonObject trame = null;
@@ -162,7 +200,8 @@ public final class PatternsMe {
                     mc.execute(
                             () -> {
                                 // La partie a pu changer pendant la lecture.
-                                if (monde.equals(mondeCourant())
+                                if (demande == numero
+                                        && monde.equals(mondeCourant())
                                         && session.equals(sessionCourante())) {
                                     publier(releve, monde, session, dimension);
                                 }
@@ -203,7 +242,11 @@ public final class PatternsMe {
             return true;
         }
         StringBuilder json = new StringBuilder();
-        for (int i = 0; i < parties; i++) json.append(donnees.getString("p" + i));
+        for (int i = 0; i < parties; i++) {
+            String partie = donnees.getString("p" + i);
+            if (partie.isEmpty() || partie.length() > TAILLE_MAX - json.length()) return false;
+            json.append(partie);
+        }
         JsonObject trame;
         try {
             trame = JsonParser.parseString(json.toString()).getAsJsonObject();
@@ -213,6 +256,15 @@ public final class PatternsMe {
         }
         String attendue =
                 dimension == null || dimension.isEmpty() ? dimensionActuelle(mc) : dimension;
+        if (mc.getSingleplayerServer() != null) {
+            if (attenteSolo == null
+                    || !attenteSolo.monde().equals(monde)
+                    || !attenteSolo.session().equals(session)
+                    || !attenteSolo.dimension().equals(attendue)
+                    || !entier(trame.get("version_serveur"), 20)
+                    || !entier(trame.get("n"), attenteSolo.n())) return false;
+            attenteSolo = null;
+        }
         return publier(trame, monde == null ? "" : monde, session == null ? "" : session, attendue);
     }
 
@@ -255,6 +307,17 @@ public final class PatternsMe {
         JsonPrimitive oui = new JsonPrimitive(true);
         JsonArray reseaux = tableau(trame, "reseaux");
         if (reseaux.size() > RESEAUX_MAX) return false;
+        if (reseaux.size() > RESEAUX_ANCIENS_MAX
+                || entier(trame.get("version_serveur"), 20)
+                || trame.has("grid_scan")) {
+            if (trame.has("version_serveur") && !entier(trame.get("version_serveur"), 20))
+                return false;
+            if (!(trame.get("grid_scan") instanceof JsonObject scan)
+                    || !entier(scan.get("seen"), reseaux.size())
+                    || !new JsonPrimitive(reseaux.size() == RESEAUX_MAX)
+                            .equals(scan.get("limited"))) return false;
+            if (reseaux.size() == RESEAUX_MAX && !oui.equals(trame.get("tronque"))) return false;
+        }
         for (JsonElement element : reseaux) {
             if (!element.isJsonObject()) continue;
             JsonObject reseau = element.getAsJsonObject();
@@ -267,6 +330,10 @@ public final class PatternsMe {
             }
         }
         return false;
+    }
+
+    private static boolean entier(JsonElement element, int valeur) {
+        return element instanceof JsonPrimitive p && p.isNumber() && p.getAsDouble() == valeur;
     }
 
     /** Noms affichés des objets, fluides et machines du relevé. */
@@ -474,58 +541,85 @@ public final class PatternsMe {
 
         private record Lieu(Level niveau, BlockPos pos) {}
 
+        private record Grille(Object reseau, int taille, BlockPos point) {}
+
+        private record Recherche(List<Grille> grilles, boolean refus) {}
+
+        private static JsonArray position(BlockPos bloc) {
+            JsonArray p = new JsonArray();
+            p.add(bloc.getX());
+            p.add(bloc.getY());
+            p.add(bloc.getZ());
+            return p;
+        }
+
         /** Réseaux ME proches, providers, patterns et stock ; null sans réseau ME autour. */
         static JsonObject lire(ServerPlayer joueur) throws ReflectiveOperationException {
             Api a = api();
             if (a == null) return null;
             ServerLevel niveau = joueur.serverLevel();
             var acces = new Acces(a, joueur, DroitsIndicateurs.pour(joueur));
-            List<Object> grilles = grillesProches(a, niveau, acces);
-            if (grilles.isEmpty()) return null;
+            Recherche recherche = grillesProches(a, niveau, acces);
+            List<Grille> grilles = recherche.grilles();
+            if (grilles.isEmpty() && !recherche.refus()) return null;
+            JsonObject trame = new JsonObject();
+            trame.addProperty("v", 1);
+            trame.addProperty("dimension", niveau.dimension().location().toString());
+            if (grilles.isEmpty()) {
+                // Invalider l'ancien relevé si tous les points d'accès ont été refusés.
+                trame.addProperty("t", System.currentTimeMillis());
+                trame.addProperty("droits_indisponibles", true);
+                trame.add("reseaux", new JsonArray());
+                return trame;
+            }
             JsonArray reseaux = new JsonArray();
             Catalogue catalogue = new Catalogue(a);
+            catalogue.tronque = grilles.size() == RESEAUX_MAX;
+            JsonObject scan = new JsonObject();
+            scan.addProperty("seen", grilles.size());
+            scan.addProperty("limited", catalogue.tronque);
+            trame.add("grid_scan", scan);
+            trame.addProperty("ports_partial", true);
             Set<String> erreurs = new LinkedHashSet<>();
-            int masques = 0;
+            int masques = 0, candidats = 0;
             for (int g = 0; g < grilles.size(); g++) {
-                Object grille = grilles.get(g);
-                catalogue.stocks.add(stock(a, grille));
+                Grille point = grilles.get(g);
+                Object grille = point.reseau();
+                catalogue.stocks.add(stock(catalogue, grille));
                 int avant = catalogue.providers.size();
-                for (Object provider : providers(a, grille)) {
-                    if (catalogue.providers.size() >= PROVIDERS_MAX) {
+                for (Object provider : providers(a, grille, PROVIDERS_MAX - candidats)) {
+                    if (candidats >= PROVIDERS_MAX) {
                         catalogue.tronque = true;
                         break;
                     }
+                    candidats++;
                     try {
                         Lieu lieu = lieu(a, provider);
-                        if (lieu == null || !acces.autorise(lieu, provider)) {
+                        if (lieu == null
+                                || !acces.autorise(lieu, provider)
+                                || !matriceVisible(provider, lieu, grille)) {
                             masques++;
                             continue;
                         }
                         List<?> liste = patternsDe(a, provider);
                         catalogue.ajouter(
-                                decrireProvider(a, provider, lieu, g, liste.size()), liste);
+                                decrireProvider(a, provider, lieu, g, liste.size(), acces), liste);
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                         if (erreurs.size() < ERREURS_MAX) erreurs.add("provider");
                         catalogue.tronque = true;
                     }
                 }
                 JsonObject reseau = new JsonObject();
+                reseau.add("p", position(point.point()));
                 reseau.addProperty("node_authorized", true);
-                reseau.addProperty("noeuds", (Integer) a.taille().invoke(grille));
+                reseau.addProperty("noeuds", point.taille());
                 reseau.addProperty("providers", catalogue.providers.size() - avant);
+                reseau.addProperty("cpus_partial", false);
                 lireCpu(a, grille, acces, reseau);
                 reseaux.add(reseau);
             }
-            JsonObject trame = new JsonObject();
-            trame.addProperty("v", 1);
             trame.addProperty("t", System.currentTimeMillis());
-            trame.addProperty("dimension", niveau.dimension().location().toString());
-            BlockPos ici = joueur.blockPosition();
-            JsonArray position = new JsonArray();
-            position.add(ici.getX());
-            position.add(ici.getY());
-            position.add(ici.getZ());
-            trame.add("joueur", position);
+            trame.add("joueur", position(joueur.blockPosition()));
             trame.add("reseaux", reseaux);
             trame.addProperty("masques", masques);
             JsonArray erreursJson = new JsonArray();
@@ -680,16 +774,17 @@ public final class PatternsMe {
         }
 
         /** Un compteur incomplet pourrait cacher une deuxième clé de même identifiant. */
-        private static Stock stock(Api a, Object grille) {
+        private static Stock stock(Catalogue catalogue, Object grille) {
+            Api a = catalogue.api;
             try {
                 Object service = a.stockage().invoke(grille);
                 Object compteur = service == null ? null : a.inventaire().invoke(service);
                 if (compteur instanceof Iterable<?> entrees) {
                     Stock stock = new Stock();
-                    int lues = 0;
                     for (Object o : entrees) {
-                        if (++lues > 200_000 || !(o instanceof Object2LongMap.Entry<?> e))
-                            return new Stock();
+                        // Le serveur intégré lit les seize grilles sur le même tick.
+                        if (++catalogue.clesLues > CLES_STOCK_MAX
+                                || !(o instanceof Object2LongMap.Entry<?> e)) return new Stock();
                         if (e.getLongValue() == 0) continue;
                         Object cle = e.getKey();
                         String id = id(a, cle);
@@ -801,7 +896,7 @@ public final class PatternsMe {
             final List<PatternLu> patterns = new ArrayList<>();
             final Map<String, PatternLu> signatures = new HashMap<>();
             final Map<String, Boolean> utilises = new LinkedHashMap<>();
-            int rejets, omis, taille;
+            int rejets, omis, taille, clesLues;
             boolean tronque, stockPartiel;
 
             Catalogue(Api api) {
@@ -975,19 +1070,21 @@ public final class PatternsMe {
         /**
          * Réseaux ME dont un bloc est dans les chunks chargés autour du joueur, les plus grands.
          */
-        private static List<Object> grillesProches(Api a, ServerLevel niveau, Acces acces)
+        private static Recherche grillesProches(Api a, ServerLevel niveau, Acces acces)
                 throws ReflectiveOperationException {
             BlockPos centre = acces.joueur().blockPosition();
-            Map<Object, Integer> tailles = new IdentityHashMap<>();
+            Map<Object, Grille> vues = new IdentityHashMap<>();
+            boolean refus = false;
             int cx = centre.getX() >> 4, cz = centre.getZ() >> 4;
-            for (int r = 0; r <= RAYON_CHUNKS && tailles.size() < RESEAUX_VUS_MAX; r++) {
+            var ordre =
+                    Comparator.comparingInt(Grille::taille).reversed().thenComparing(Grille::point);
+            for (int r = 0; r <= RAYON_CHUNKS; r++) {
                 for (int dx = -r; dx <= r; dx++) {
                     for (int dz = -r; dz <= r; dz++) {
                         if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
                         LevelChunk chunk = niveau.getChunkSource().getChunkNow(cx + dx, cz + dz);
                         if (chunk == null) continue;
                         for (BlockEntity be : List.copyOf(chunk.getBlockEntities().values())) {
-                            if (tailles.size() >= RESEAUX_VUS_MAX) break;
                             if (!a.hoteNoeud().isInstance(be)) continue;
                             Object grille;
                             try {
@@ -997,21 +1094,30 @@ public final class PatternsMe {
                                     bloc = a.metaMachineGt().invoke(be);
                                     if (bloc == null) continue;
                                 }
-                                if (!acces.autorise(new Lieu(niveau, be.getBlockPos()), bloc))
+                                if (!acces.autorise(new Lieu(niveau, be.getBlockPos()), bloc)) {
+                                    refus = true;
                                     continue;
+                                }
                                 grille = grilleExposee(a.noeud(), a.grille(), be);
                             } catch (ReflectiveOperationException | RuntimeException e) {
                                 continue;
                             }
-                            if (grille == null || tailles.containsKey(grille)) continue;
-                            tailles.put(grille, (Integer) a.taille().invoke(grille));
+                            if (grille == null || vues.containsKey(grille)) continue;
+                            int taille = (Integer) a.taille().invoke(grille);
+                            // Un réseau principal peut être repéré après plusieurs sous-réseaux.
+                            if (vues.size() == RESEAUX_MAX) {
+                                Grille derniere = vues.values().stream().max(ordre).orElseThrow();
+                                if (taille <= derniere.taille()) continue;
+                                vues.remove(derniere.reseau());
+                            }
+                            vues.put(grille, new Grille(grille, taille, be.getBlockPos()));
                         }
                     }
                 }
             }
-            List<Object> grilles = new ArrayList<>(tailles.keySet());
-            grilles.sort((x, y) -> Integer.compare(tailles.get(y), tailles.get(x)));
-            return grilles.subList(0, Math.min(RESEAUX_MAX, grilles.size()));
+            List<Grille> grilles = new ArrayList<>(vues.values());
+            grilles.sort(ordre);
+            return new Recherche(grilles, refus);
         }
 
         /**
@@ -1063,12 +1169,8 @@ public final class PatternsMe {
             }
             if (lus == 0) return null;
             var min = (BlockPos) type.getMethod("getBoundsMin").invoke(cpu);
-            var position = new JsonArray();
-            position.add(min.getX());
-            position.add(min.getY());
-            position.add(min.getZ());
             var resultat = new JsonObject();
-            resultat.add("p", position);
+            resultat.add("p", position(min));
             resultat.addProperty("sample_ms", System.currentTimeMillis());
             resultat.addProperty("busy", (boolean) type.getMethod("isBusy").invoke(cpu));
             resultat.addProperty("active", (boolean) type.getMethod("isActive").invoke(cpu));
@@ -1097,14 +1199,18 @@ public final class PatternsMe {
         }
 
         /** Pattern Providers (AE2, ExtendedAE, parts comprises) et ME Pattern Buffers. */
-        private static List<Object> providers(Api a, Object grille)
+        private static List<Object> providers(Api a, Object grille, int restants)
                 throws ReflectiveOperationException {
             List<Object> resultat = new ArrayList<>();
             for (Object classe : (Iterable<?>) a.classes().invoke(grille)) {
                 if (!(classe instanceof Class<?> type) || !a.conteneur().isAssignableFrom(type)) {
                     continue;
                 }
-                resultat.addAll((Collection<?>) a.machines().invoke(grille, type));
+                for (Object provider : (Collection<?>) a.machines().invoke(grille, type)) {
+                    resultat.add(provider);
+                    // Un seul témoin de dépassement, sans lire son contenu.
+                    if (resultat.size() > restants) return resultat;
+                }
             }
             return resultat;
         }
@@ -1122,9 +1228,43 @@ public final class PatternsMe {
             return liste instanceof List<?> l ? new ArrayList<>(l) : List.of();
         }
 
+        private static boolean coeurMatrice(Object provider) {
+            return provider.getClass()
+                    .getName()
+                    .equals(
+                            "com.glodblock.github.extendedae.common.tileentities.matrix.TileAssemblerMatrixPattern");
+        }
+
+        /**
+         * Comme sur le dédié, contrôler le cœur lui-même après les droits, jamais tout le cluster.
+         */
+        private static boolean matriceVisible(Object provider, Lieu lieu, Object grille)
+                throws ReflectiveOperationException {
+            if (!coeurMatrice(provider)) return true;
+            if (!(lieu.niveau() instanceof ServerLevel niveau)) return false;
+            BlockPos p = lieu.pos();
+            LevelChunk chunk = niveau.getChunkSource().getChunkNow(p.getX() >> 4, p.getZ() >> 4);
+            return chunk != null
+                    && chunk.getBlockEntities().get(p) == provider
+                    && BuiltInRegistries.BLOCK
+                            .getKey(chunk.getBlockState(p).getBlock())
+                            .toString()
+                            .equals("expatternprovider:assembler_matrix_pattern")
+                    && provider.getClass().getMethod("getGrid").invoke(provider) == grille
+                    && (boolean)
+                            provider.getClass().getMethod("isVisibleInTerminal").invoke(provider);
+        }
+
         private static Lieu lieu(Api a, Object provider) throws ReflectiveOperationException {
+            if (coeurMatrice(provider)
+                    && provider instanceof BlockEntity coeur
+                    && !coeur.isRemoved()
+                    && coeur.getLevel() != null) {
+                return new Lieu(coeur.getLevel(), coeur.getBlockPos());
+            }
             if (a.hote().isInstance(provider)
                     && a.entite().invoke(provider) instanceof BlockEntity be
+                    && !be.isRemoved()
                     && be.getLevel() != null) {
                 return new Lieu(be.getLevel(), be.getBlockPos());
             }
@@ -1137,21 +1277,54 @@ public final class PatternsMe {
             return null;
         }
 
+        /**
+         * Le groupe AE2 peut lire le voisin. N'appeler cette API qu'après ses propres contrôles.
+         */
+        private static boolean groupeAccessible(Api a, Acces acces, Lieu lieu, Object provider) {
+            try {
+                if (!a.hote().isInstance(provider)) return true;
+                if (!(lieu.niveau() instanceof ServerLevel niveau)) return false;
+                Object cibles = a.hote().getMethod("getTargets").invoke(provider);
+                if (!(cibles instanceof java.util.Set<?> faces)
+                        || faces.size() != 1
+                        || !(faces.iterator().next() instanceof Direction face)) return false;
+                BlockPos pos = lieu.pos().relative(face);
+                Lieu cible = new Lieu(niveau, pos);
+                if (!acces.autorise(cible, null)) return false;
+                LevelChunk chunk =
+                        niveau.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+                if (chunk == null) return false;
+                BlockEntity be = chunk.getBlockEntities().get(pos);
+                if (be == null || be.isRemoved() || be.getLevel() != niveau) return false;
+                Object bloc =
+                        a.blocGt() != null && a.blocGt().isInstance(be)
+                                ? a.metaMachineGt().invoke(be)
+                                : be;
+                return bloc != null && acces.autorise(cible, bloc);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                return false;
+            }
+        }
+
         private static JsonObject decrireProvider(
-                Api a, Object provider, Lieu lieu, int grille, int nombre)
+                Api a, Object provider, Lieu lieu, int grille, int nombre, Acces acces)
                 throws ReflectiveOperationException {
             JsonObject e = new JsonObject();
-            JsonArray p = new JsonArray();
-            p.add(lieu.pos().getX());
-            p.add(lieu.pos().getY());
-            p.add(lieu.pos().getZ());
-            e.add("p", p);
+            e.add("p", position(lieu.pos()));
             e.addProperty("g", grille);
             String bloc = null;
             if (a.hote().isInstance(provider)) {
                 Object icone = a.iconeHote().invoke(provider);
                 if (icone != null) bloc = id(a, icone);
                 e.addProperty("prio", (Integer) a.priorite().invoke(provider));
+                try {
+                    Class<?> part = Class.forName("appeng.parts.AEBasePart");
+                    if (part.isInstance(provider)
+                            && part.getMethod("getSide").invoke(provider) instanceof Direction face)
+                        e.addProperty("face", face.getSerializedName());
+                } catch (ReflectiveOperationException | LinkageError ignored) {
+                    // Pas de face supposée quand l'API de cette version ne l'expose pas.
+                }
             }
             if (bloc == null) {
                 bloc =
@@ -1160,7 +1333,8 @@ public final class PatternsMe {
                                 .toString();
             }
             e.addProperty("b", bloc);
-            Object groupe = a.groupe().invoke(provider);
+            Object groupe =
+                    groupeAccessible(a, acces, lieu, provider) ? a.groupe().invoke(provider) : null;
             if (groupe != null) {
                 Object icone = a.icone().invoke(groupe);
                 if (icone != null) e.addProperty("m", id(a, icone));

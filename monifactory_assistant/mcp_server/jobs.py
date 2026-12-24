@@ -6,11 +6,17 @@ from collections import Counter
 from itertools import islice
 
 from . import crafting_status
-from .pattern_coverage import FORMAT_2_SERVERS, grid_limit_reached, provider_masks
+from .pattern_coverage import (
+    FORMAT_2_SERVERS,
+    MAX_GRIDS,
+    grid_limit_reached,
+    grid_selection,
+    provider_masks,
+)
 from .recipes import identifier, number, position
 from .snapshots import digest
 
-MAX_CPUS = 64
+MAX_CPUS = 16 * MAX_GRIDS
 MAX_SAMPLES = 20
 MAX_WAITING = 8
 MAX_GAP_MS = 360_000
@@ -32,7 +38,7 @@ def cpu_samples_allowed(data, status):
     masked = provider_masks(data)
     if (
         not isinstance(grids, list)
-        or not 1 <= len(grids) <= 4
+        or not grid_selection(data)
         or data.get("erreurs")
         or masked is None
         or status.get("cpus_partial") is not False
@@ -64,7 +70,7 @@ def cpu_samples_allowed(data, status):
             and not data.get("patterns_omis")
             and "cpu_survey_complete" not in data
         )
-    # Les scripts 17 à 19 invalident leur témoin global quand ils limitent
+    # Les scripts 17 à 20 invalident leur témoin global quand ils limitent
     # les grilles ou écartent un provider avant lecture.
     # Les clusters publiés ont toutefois été contrôlés individuellement à l'envoi.
     if masked or grid_limit_reached(data):

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from monifactory_assistant.game.world_scope import scope_file
 
-from . import activity, buffers, jobs
+from . import activity, buffers, job_ports, jobs
 from .activity import MAX_FRAME
 from .forecast import Watch, comparison, forecasts
 from .reasons import signal
@@ -254,7 +254,8 @@ class History:
             status, _ = _cpu_status(me, None, {}, limit=jobs.MAX_CPUS)
             if status["crafting_cpus"] and jobs.cpu_samples_allowed(me, status):
                 payload = json.dumps(
-                    jobs.sample(status["crafting_cpus"]), separators=(",", ":")
+                    job_ports.sample(me, jobs.sample(status["crafting_cpus"])),
+                    separators=(",", ":"),
                 ).encode()
                 if len(payload) <= MAX_FRAME and (not previous or previous[1] <= me["t"]):
                     records.append((s.key, "cpu", me["t"], payload))
@@ -346,6 +347,8 @@ class History:
                 frames.append(frame)
                 previous = captured
         jobs.compare(report, frames, allow_legacy="version_serveur" not in me)
+        if me.get("version_serveur") == 20:
+            job_ports.attach_history(s, frames)
 
     def adjacent_activity(self, s, positions):
         """Une lecture bornée des voisins encore visibles, sans les inventaires de stock."""

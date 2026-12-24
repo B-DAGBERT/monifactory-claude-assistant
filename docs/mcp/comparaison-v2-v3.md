@@ -1,5 +1,22 @@
 # MCP Monifactory · comparaison V2 et V3
 
+## Du serveur 19 au serveur 20 · 24 décembre 2026
+
+Le plafond de découverte passe de 4 à 16 grilles. Le script 20 conserve les plus grandes grilles accessibles, par nombre de nœuds. Une saturation laisse ouverte la possibilité d’autres grilles. Le lecteur 3.4 continue de suivre les CPU dont les preuves restent valides. Avec un serveur 19, il indique que les ports sont inconnus.
+
+Les deux charges suivantes sont synthétiques. Elles exercent le [script distribué](../../serveur/assistant_ia_serveur.js) sous Node et le lecteur Python. Les tailles désignent le JSON compact UTF-8 avant transport. Chaque charge contient 11 grilles, 10 CPU dont un occupé, 176 providers, 984 définitions et 1 114 occurrences.
+
+| Charge            |  Octets | Ports lisibles | Patterns omis | Détail du CPU actif |
+| ----------------- | ------: | -------------: | ------------: | ------------------- |
+| Courante          | 343 558 |    218 sur 218 |             0 | Conservé            |
+| Proche du plafond | 599 784 |    122 sur 218 |             0 | Conservé            |
+
+Dans le deuxième cas, `ports_partial` avertit que la liste des faces est incomplète. Aucun stock n’a été retranché sur ces deux cas. Un essai distinct portant sur 16 grilles de 16 CPU retrouve les 256 positions une seule fois à travers les pages du mode `jobs`. Les mesures ne prédisent ni le nombre de nouveaux réseaux sur une partie, ni une réduction du temps de craft.
+
+Sur le Mac Apple Silicon de test, quatre parcours par charge et par mode, en détail normal avec une limite de 50 lignes, ont retrouvé les 218 ports en six pages et les 122 ports en quatre pages. Les médianes par page sont respectivement de 25,29 et 24,28 ms pour `ports`, de 28,18 et 28,53 ms pour `diagnosis`. Le chronométrage inclut les échanges stdio et exclut la collecte en jeu, le démarrage du lecteur et l’inférence. Ces mesures locales ne chiffrent pas la charge du serveur de jeu.
+
+Reproduire avec `python -m unittest tests.test_server_me34 tests.test_mcp_v34` et `python -m tests.benchmarks.mcp_v34`. La [qualification](qualification-v3.md) sépare ces essais des contrôles de terrain sur copies Forge.
+
 ## Du lecteur 3.1 au lecteur 3.2 · 23 décembre 2026
 
 **Le premier diagnostic d’une grille vide évite l’indexation EMI.** Sur deux grilles sans provider, le premier appel à `patterns` lit 20 807 octets en 6 lectures, contre 33 675 079 octets en 18 lectures avec la version 3.1. La médiane passe de 954,15 à 4,33 ms. La réponse reste `UNKNOWN`. Ce gain ne s’applique pas à l’analyse EMI d’une grille pleine.

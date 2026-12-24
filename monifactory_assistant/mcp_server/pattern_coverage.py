@@ -6,7 +6,8 @@ from collections import Counter
 
 from .recipes import identifier, number, position
 
-FORMAT_2_SERVERS = (17, 18, 19)
+FORMAT_2_SERVERS = (17, 18, 19, 20)
+MAX_GRIDS = 16
 
 REASONS = frozenset(
     {
@@ -45,6 +46,36 @@ def withheld(raw):
     )
 
 
+def grid_selection(data):
+    """Seule la collecte élargie prouve la portée et les points d'accès des 16 grilles."""
+    grids = data.get("reseaux")
+    if not isinstance(grids, list) or not grids:
+        return False
+    version = data.get("version_serveur")
+    if version != 20 and (version is not None or "grid_scan" not in data):
+        return len(grids) <= 4
+    scan = data.get("grid_scan")
+    if (
+        not extended(data)
+        or not isinstance(scan, dict)
+        or number(scan.get("seen")) != len(grids)
+        or len(grids) > MAX_GRIDS
+        or scan.get("limited") is not (len(grids) == MAX_GRIDS)
+        or scan["limited"]
+        and (data.get("tronque") is not True or data.get("cpu_survey_complete", False) is not False)
+    ):
+        return False
+    points = set()
+    for grid in grids:
+        if not isinstance(grid, dict) or grid.get("node_authorized") is not True or withheld(grid):
+            return False
+        point = position(grid.get("p"))
+        if not point or tuple(point) in points:
+            return False
+        points.add(tuple(point))
+    return True
+
+
 def provider_masks(data):
     """Nombre de providers déjà exclus par le producteur, ou None si l'accès est incertain."""
     if data.get("droits_indisponibles", False) is not False or data.get("blocs_masques", []) != []:
@@ -52,17 +83,17 @@ def provider_masks(data):
     masked = number(data.get("masques", 0))
     if not masked:
         return masked
-    # Sur les dédiés 17 à 19, etapeProvider saute le candidat AVANT de lire ses cartes.
+    # Sur les dédiés 17 à 20, etapeProvider saute le candidat AVANT de lire ses cartes.
     # Un refus à la revalidation remplace au contraire toute la trame par un avis vide.
     return masked if _valid_selection(data, masked) else None
 
 
 def grid_limit_reached(data):
-    """Les quatre grilles conservées sont vérifiables, sans preuve sur les autres."""
+    """Les grilles conservées sont vérifiables, sans preuve sur les autres."""
     grids = data.get("reseaux")
     return (
         isinstance(grids, list)
-        and len(grids) == 4
+        and len(grids) == (MAX_GRIDS if data.get("version_serveur") == 20 else 4)
         and data.get("tronque") is True
         and number(data.get("masques")) == 0
         and provider_masks(data) == 0
@@ -80,7 +111,7 @@ def _valid_selection(data, masked):
         or data.get("cpu_survey_complete") is not False
         or data.get("erreurs") != []
         or not isinstance(grids, list)
-        or not 1 <= len(grids) <= 4
+        or not grid_selection(data)
         or not isinstance(providers, list)
         or len(providers) + masked > 400
         or not isinstance(data.get("patterns"), list)
@@ -223,7 +254,7 @@ def counts(data, survey, detail=None):
         limits.append("CONFLICT Les comptes par provider ne concordent pas avec la trame.")
     if not modern:
         limits.append(
-            "Sans le format 2, un écart peut aussi venir de doublons. Les serveurs 17 à 19 précisent les motifs."
+            "Sans le format 2, un écart peut aussi venir de doublons. Les serveurs 17 à 20 précisent les motifs."
         )
     elif rejected:
         limits.append(

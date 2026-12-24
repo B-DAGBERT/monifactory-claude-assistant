@@ -204,6 +204,7 @@ class Diagnosis(Game):
 
     def test_real_js_fixture_via_stdio_and_invalid_filters(self):
         me = self.data["patterns_me"] = run("identites-demande-v19")["trame"]
+        self.data["monde"]["v"] = self.data["base"]["version_serveur"] = me["version_serveur"]
         me.update(t=self.t, debut=self.t - 100, dimension=DIM)
         for g in me["reseaux"]:
             for cpu in g.get("cpus", []):
@@ -218,7 +219,7 @@ class Diagnosis(Game):
             ):
                 self.assertTrue(client.call("patterns", **kw)["isError"])
             ready = client.call("game_status")["structuredContent"]["readiness"]
-            self.assertEqual(ready["server_19"], "reported")
+            self.assertEqual(ready["server_20"], "reported")
             self.assertEqual(ready["crafting_status_seen"], 1)
             result = client.call(
                 "patterns",
@@ -255,7 +256,7 @@ class Diagnosis(Game):
                     self.assertNotIn(FOUR, str(r))
 
     def test_unknown_server_or_invalid_unit_does_not_authorize_status(self):
-        for changes in ({"version_serveur": 20}, {"pattern_format": 1}):
+        for changes in ({"version_serveur": 21}, {"pattern_format": 1}):
             version = changes.get("version_serveur", 19)
             with (
                 patch.dict(self.me, changes),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict, deque
 
+from monifactory_assistant.game.base import OFFSETS
 from monifactory_assistant.game.craft_tree import Possessions, tier_of_machine
 from monifactory_assistant.game.patterns import KINDS, Pattern, PatternCheck, Survey, read_survey
 
@@ -100,7 +101,7 @@ def survey_of(data: dict, *, validate_counts=True) -> Survey | None:
     if modern:
         fluids = data.get("fluides")
         if (
-            not 1 <= len(grids) <= 4
+            not pattern_coverage.grid_selection(data)
             or any(g.get("node_authorized") is not True for g in grids)
             or not isinstance(fluids, list)
             or any(not identifier(key) for key in fluids)
@@ -223,6 +224,11 @@ def providers_for(survey: Survey, pattern: Pattern) -> list[dict]:
                 if number(p.get("g"), survey.grids) < survey.grids
                 else None,
                 "block": p.get("b") if identifier(p.get("b")) else None,
+                **(
+                    {"face": p["face"]}
+                    if isinstance(p.get("face"), str) and p["face"] in OFFSETS
+                    else {}
+                ),
                 "group_icon": p.get("m") if identifier(p.get("m")) else None,
                 "priority": int(prio)
                 if type(prio) in (float, int) and -(2**31) <= prio < 2**31
@@ -559,7 +565,7 @@ def _cpu_status(data: dict, item: str | None, by_grid: dict, *, limit=16) -> tup
                     details.update(job_info.waiting(job))
                     if (
                         "unit" in details
-                        and data.get("version_serveur") == 19
+                        and data.get("version_serveur") in (19, 20)
                         and pattern_coverage.extended(data)
                     ):
                         status = crafting_status.read(job.get("crafting_status"), details)
@@ -628,7 +634,7 @@ def _cpu_availability(data, grid, item):
         or data.get("masques")
         or data.get("erreurs")
         or data.get("tronque")
-        and not jobs.cpu_coverage(one_grid, status)
+        and not jobs.cpu_coverage(data, status)
         or any(cpu.get("cant_store_items") for cpu in cpus)
     ):
         state = "unknown"
@@ -910,7 +916,7 @@ def query(
         result.update(_trace(survey, item, by_grid))
     if item and not any(p.recipe_id == item and p.primary != item for p in survey.patterns):
         rows = []
-        for grid, raw in enumerate(data["reseaux"][:4]):
+        for grid, raw in enumerate(data["reseaux"][: pattern_coverage.MAX_GRIDS]):
             if raw.get("node_authorized") is not True:
                 continue
             row = autocraft.assess(data, survey, grid, by_grid, item, quantity, detail)
@@ -934,8 +940,8 @@ def query(
                 "Simulation d’une nouvelle commande. Stock de la grille affecté une fois, sans réserver "
                 "ni déduire le produit demandé. Plan de tâche, livraisons et retour du résultat inconnus."
             )
-            if survey.grids > 4:
-                limits.append("Simulation limitée aux quatre premières grilles visibles.")
+            if survey.grids > pattern_coverage.MAX_GRIDS:
+                limits.append("Simulation limitée aux seize premières grilles visibles.")
             candidate = rows[0]
             gap = candidate["first_gap"]
             cpu = candidate["cpu"]

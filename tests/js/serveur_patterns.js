@@ -8,6 +8,8 @@ const scenario = process.argv[4] || 'normal'
 const demande = scenario.startsWith('identites-demande')
 const v17 = scenario.startsWith('identites-demande-v17')
 const v19 = scenario.startsWith('identites-demande-v19')
+const portMe = scenario.startsWith('identites-demande-v19-port-')
+const chargeMe = scenario.startsWith('identites-demande-v19-charge-')
 const masque = scenario === 'identites-demande-v17-masque'
 const matrice = scenario.startsWith('identites-demande-matrice')
 // Une ArrayList Java : copie d'une collection, lue par indice ou par itérateur.
@@ -399,11 +401,219 @@ if (scenario === 'identites-demande-cinq-grilles') {
   })
   chunks['0,0'].getBlockEntities = () => ({ values: () => collection([noeud(principal), ...autres]) })
 }
+if (scenario.includes('-seize-grilles') || scenario.endsWith('-dixsept-grilles')) {
+  const autres = Array.from({length:14}, (_,i) => {
+    const g = grille(4+i, new Map())
+    g.getCraftingService = petit.getCraftingService
+    return {...noeud(g,10), getBlockPos: () => new BlockPos(10,64+i,2)}
+  })
+  const derniers = [noeud(petit,16)]
+  if (scenario.endsWith('-dixsept-grilles')) {
+    // Même taille que la dernière grille. Pas de lecture du détail si elle est écartée.
+    const egale = grille(3,new Map())
+    egale.getMachineClasses = () => { lecturesPrivees++; throw Error('Au-delà du plafond') }
+    derniers.push(noeud(egale,17))
+  }
+  if (scenario.endsWith('-tardive')) {
+    const tardive = grille(55,new Map())
+    tardive.getCraftingService = petit.getCraftingService
+    petit.getMachineClasses = () => { lecturesPrivees++; throw Error('Grille évincée') }
+    derniers.push(noeud(tardive,17))
+  }
+  if (scenario.endsWith('-masque')) {
+    classes.set(blocProvider,[visible,protege])
+    protege.getLogic = () => { lecturesPrivees++; throw Error('Masqué') }
+  }
+  chunks['0,0'].getBlockEntities = () => ({ values: () => collection([noeud(principal), ...autres]) })
+  chunks['1,0'].getBlockEntities = () => ({ values: () => collection(derniers) })
+}
+if (scenario.startsWith('identites-demande-part')) {
+  // Deux faces sur une même position, chacune portant ses propres cartes.
+  const autre = provider(3,[baton],'gtceu:ev_assembler','EV Assembler',1)
+  const ephemere = scenario.endsWith('-remplacement')
+  const host = {
+    ...entiteBloc(3,64,2), equals(other) { return this === other },
+    getPart: face => face === 2 ? (stockLu && ephemere ? autre : visible) : face === 3 ? autre : null
+  }
+  for (const [partie,face] of [[visible,2],[autre,3]]) {
+    partie.getBlockEntity = () => host
+    partie.getSide = () => face
+    partie.getGridNode = () => ({ getGrid: () => scenario.endsWith('-grille') && face === 2 ? petit : principal })
+    partie.equals = function(other) { return this === other }
+    const lire = partie.getLogic
+    partie.getLogic = () => {
+      if (scenario.endsWith('-grille') && face === 2) lecturesPrivees++
+      return lire()
+    }
+  }
+  const bloc = level.getBlock
+  level.getBlock = pos => pos.x === 3 ? { entity: host, id: 'ae2:cable_bus' } : bloc(pos)
+  classes.set(part,[autre])
+}
+let simulations = 0
+let changerPart = null
+if (portMe) {
+  // Le provider se trouve sur la première grille rencontrée, seconde après tri.
+  petit.size = () => 40
+  let hote = {
+    ...noeud(principal,3), equals(other) { return this === other },
+    getPart: face => face === 1 ? visible : null
+  }
+  changerPart = () => {
+    const nouveau = {...visible}
+    classes.set(blocProvider,[nouveau])
+    hote.getPart = face => face === 1 ? nouveau : null
+  }
+  const logique = visible.getLogic()
+  Object.assign(logique,{
+    isBusy: () => false, isBlocking: () => true,
+    getReturnInv: () => ({size: () => 0})
+  })
+  Object.assign(visible,{
+    getLogic: () => logique, equals(other) { return this === other },
+    getBlockEntity: () => hote, getSide: () => 1,
+    getPartItem: () => 'expatternprovider:ex_pattern_provider_part',
+    getTerminalIcon: () => cle('expatternprovider:ex_pattern_provider_part'),
+    getGridNode: () => ({getGrid: () => principal}), isActive: () => true
+  })
+  BlockPos.prototype.relative = function(dir) {
+    if (dir !== 1) throw Error('Face')
+    return new BlockPos(this.x,this.y+1,this.z)
+  }
+  const machine = {equals(other) { return this === other }}
+  const cible = {
+    ...entiteBloc(3,65,2), equals(other) { return this === other }, getMetaMachine: () => machine,
+    getCapability(cap,face) {
+      if (scenario.endsWith('-protege') || face !== 0) lecturesPrivees++
+      return {orElse: () => cap === 'item' ? {} : null}
+    }
+  }
+  const bloc = level.getBlock
+  level.getBlock = pos => pos.x === 3 ? (pos.y === 64 ? {entity:hote,id:'ae2:cable_bus'} :
+      {entity:cible,id:'gtceu:lv_input_bus'}) : bloc(pos)
+  const droit = level.mayInteract
+  let groupeLu = false
+  if (scenario.endsWith('-protege') || scenario.endsWith('-retire-groupe')) {
+    // PatternProviderLogic.getTerminalGroup() appelle fromMachine sur le bloc voisin.
+    visible.getTerminalGroup = () => {
+      if (scenario.endsWith('-protege')) lecturesPrivees++
+      groupeLu = true
+      return groupe('private:target','Nom de voisin protégé')
+    }
+  }
+  level.mayInteract = (p,pos) => droit(p,pos) && !(pos.x === 3 && pos.y === 65 &&
+      (scenario.endsWith('-protege') || simulations > 0 && scenario.endsWith('-retrait') ||
+      groupeLu && scenario.endsWith('-retire-groupe')))
+  chunks['0,0'].getBlockEntities = () => ({values: () => collection([noeud(principal),hote])})
+  if (scenario.includes('-bloc-')) {
+    let stockageLu = false
+    const principalNode = () => ({getGrid: () => principal, isActive: () => true})
+    const oriente = scenario.endsWith('-oriente')
+    const id = oriente ? 'ae2:pattern_provider' : 'expatternprovider:ex_pattern_provider'
+    const idInterface = oriente ? 'ae2:interface' : 'expatternprovider:ex_interface'
+    delete visible.getSide
+    Object.assign(visible, noeud(principal,3), {
+      getBlockEntity: () => visible, getTerminalIcon: () => cle(id), getMainNode: principalNode,
+      getTargets: () => collection(oriente ? [1] : [0,1,2,3,4,5])
+    })
+    hote = visible
+    const intf = {
+      ...noeud(principal,11), equals(other) { return this === other }, getMainNode: principalNode,
+      getInterfaceLogic: () => ({
+        getStorage() {
+          stockageLu = true
+          return {size: () => 1, getStack: () => pile('minecraft:glass',7)}
+        },
+        getConfig: () => ({size: () => 1, getStack: () => pile('gtceu:helium',400,true)})
+      })
+    }
+    const voisin = level.getBlock
+    level.getBlock = pos => {
+      if (pos.x === 3 && pos.y === 64) return {entity:hote,id}
+      if (pos.x === 11) return {id:idInterface,entity: stockageLu && scenario.endsWith('-remplacement') ? {} : intf}
+      return voisin(pos)
+    }
+    chunks['0,0'].getBlockEntities = () => ({values: () => collection([noeud(principal),hote,intf])})
+  }
+  if (scenario.endsWith('-paquet')) {
+    visible.getTerminalGroup = () => groupe('gtceu:lv_input_bus','x'.repeat(597460))
+  }
+}
+if (chargeMe) {
+  // Jeu synthétique de quelques centaines de ports, sans nom ni coordonnée de partie.
+  const machines = [], hotes = [], bloc = level.getBlock
+  const lots = Array.from({length:176}, () => [])
+  const rembourrage = scenario.endsWith('-grande') ? 'x'.repeat(51) : ''
+  const ingredient = n => 'test:input_material_'+rembourrage+n
+  stock.clear()
+  for (let i=0; i<678; i++) stock.set(ingredient(i),i+1)
+  for (let i=0; i<1114; i++) {
+    const n = i%984
+    const entrees = Array.from({length:4}, (_,k) => entree([ingredient((n+k)%678)], k+1, 1))
+    lots[i%lots.length].push(pattern('ae2:processing_pattern',null,entrees,
+      [pile('test:processed_'+rembourrage+n,1)]))
+  }
+  const origine = () => ({getGrid: () => principal, isActive: () => true})
+  const objets = new Map()
+  const inventaire = () => ({size: () => 0})
+  BlockPos.prototype.relative = function(dir) {
+    if (dir !== 1) throw Error('Face')
+    return new BlockPos(this.x,this.y+1,this.z)
+  }
+  for (let i=0; i<218; i++) {
+    const pos = new BlockPos(1+i%14,32+2*Math.floor(i/14),8)
+    const id = i<176 ? 'expatternprovider:ex_pattern_provider' : 'ae2:interface'
+    const hote = {
+      ...noeud(principal), getBlockPos: () => pos, getMainNode: origine, equals(other) {return this === other}
+    }
+    if (i<176) {
+      Object.assign(hote,provider(pos.x,lots[i],'gtceu:ev_assembler','EV Assembler',1),{
+        getBlockEntity: () => hote, getTerminalIcon: () => cle(id), getTargets: () => collection([1]),
+        getLogic: () => ({getAvailablePatterns: () => collection(lots[i]),isBusy: () => false,
+          isBlocking: () => true, getReturnInv: inventaire})
+      })
+      machines.push(hote)
+    } else hote.getInterfaceLogic = () => ({getStorage: inventaire,getConfig: inventaire})
+    objets.set(pos,{id,entity:hote})
+    hotes.push(hote)
+  }
+  const secondaires = Array.from({length:9},(_,i) => {
+    const g = grille(4+i,new Map())
+    g.getStorageService = petit.getStorageService
+    g.getCraftingService = petit.getCraftingService
+    return {...noeud(g),getBlockPos: () => new BlockPos(1,16+i,8)}
+  })
+  const processeurs = [cpus[1],...Array.from({length:9},(_,i) => ({
+    ...cpu(1,1,true), isBusy: () => false,getJobStatus: () => null,
+    getBoundsMin: () => new BlockPos(1,i+5,4), getBoundsMax: () => new BlockPos(1,i+5,4)
+  }))]
+  principal.size = () => 1288
+  principal.getCraftingService = () => ({getCpus: () => ({...collection(processeurs),size: () => 10})})
+  classes.set(blocProvider,machines)
+  classes.delete(machineGt)
+  level.getBlock = pos => objets.get(pos) || bloc(pos)
+  chunks['0,0'].getBlockEntities = () => ({values: () => collection([...secondaires,...hotes])})
+}
 const player = { level, getName: () => ({ getString: () => 'Ben' }), getX: () => 8.5, getY: () => 64, getZ: () => 8.5, sendData: (c, d) => sent.push([c, d]) }
 const Java = { loadClass: name => ({
   ...(scenario.startsWith('identites') ? require('./identites_serveur') : {}),
   'com.glodblock.github.extendedae.common.tileentities.matrix.TileAssemblerMatrixPattern': PatternCore,
   'java.util.ArrayList': ArrayList, 'net.minecraft.core.BlockPos': BlockPos,
+  'net.minecraftforge.registries.ForgeRegistries': {ITEMS:{getKey: item => item}},
+  'net.minecraftforge.common.capabilities.ForgeCapabilities': {ITEM_HANDLER:'item',FLUID_HANDLER:'fluid'},
+  'appeng.api.networking.security.IActionSource': {ofMachine(source) { return source }},
+  'appeng.api.config.Actionable': {SIMULATE:'SIMULATE'},
+  'appeng.helpers.patternprovider.PatternProviderTarget': {
+    get(world,pos,entite,cote,source) {
+      if (world !== level || level.getBlock(pos).entity !== entite || cote !== 0 ||
+          classes.get(blocProvider)[0] !== source) lecturesPrivees++
+      return {insert(key,n,action) {
+        if (key !== cle('minecraft:glass') || n !== 1 || action !== 'SIMULATE') lecturesPrivees++
+        simulations++
+        return scenario.endsWith('-plein') ? 0 : 1
+      }}
+    }
+  },
   'java.util.LinkedHashSet': class extends Set { iterator() { return new ArrayList(this).iterator() } },
   'com.google.common.collect.Sets': { filter(set,accept) {
     return {add(k) { if (!accept(k)) throw Error('Limite'); set.add(k); return true }}
@@ -415,6 +625,8 @@ const Java = { loadClass: name => ({
 let horloge = 1790000000000
 const ctx = { Java, console, Platform: { isLoaded: id => id === 'expatternprovider' ? matrice : scenario === 'ftb-indisponible' }, Date: { now: () => ++horloge },
   NetworkEvents: { dataReceived: (c, f) => { handlers[c] = f } }, ServerEvents: { tick: f => ticks.push(f) } }
+// Même largeur de nombres pour les mesures comparatives, sans figer les tests de reconnexion.
+if (chargeMe) ctx.Math = Object.assign(Object.create(Math), {random: () => 0.5})
 vm.createContext(ctx)
 vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), ctx)
 const dimension = scenario === 'autre-dimension' ? 'minecraft:the_nether' : 'minecraft:overworld'
@@ -430,19 +642,42 @@ if (scenario === 'identites-retrait-provider' || scenario === 'identites-demande
   (p, pos) => !(stockLu && pos.x === 3) && autorise(p, pos)
 if (scenario === 'identites-retrait-grille') level.mayInteract =
   (p, pos) => !(stockLu && pos.x === 1) && autorise(p, pos)
+if (scenario.endsWith('-seize-grilles-retrait')) level.mayInteract =
+  (p,pos) => !(stockLu && pos.x === 16) && autorise(p,pos)
 let stockLu = false
-if (matrice || scenario === 'faces-retrait' || scenario === 'identites-retrait-provider' || scenario === 'identites-retrait-grille' || scenario === 'identites-demande-retrait') {
+if (matrice || scenario.endsWith('-seize-grilles-retrait') || scenario.startsWith('identites-demande-part') ||
+    scenario === 'faces-retrait' || scenario === 'identites-retrait-provider' || scenario === 'identites-retrait-grille' || scenario === 'identites-demande-retrait') {
   const cles = compteur.keySet
   compteur.keySet = () => { stockLu = true; return cles() }
 }
-for (; tours < 400 && sent.length === 0; tours++) {
+for (; tours < (chargeMe ? 1800 : 400) && sent.length === 0; tours++) {
   if (scenario === 'retrait' && tours > 5) level.mayInteract = () => false
   let connecte = scenario === 'reconnexion' && tours > 5 ? {...player} : player
   ticks.forEach(f => f({ server: { players: [connecte] } }))
 }
 const sortie = { tours, envois: sent.length, accesRefuses }
+if (portMe) sortie.simulations = simulations
 function lireSeries() {
   return sent.map(([,d]) => JSON.parse(Array.from({length: d.n},(_,i) => d['p'+i]).join('')).reseaux)
+}
+if (scenario.endsWith('-port-continuite')) {
+  for (let i=0; i<5; i++) {
+    if (i===1) changerPart()
+    // Changer seulement l'ordre des grilles à la troisième lecture suivante.
+    if (i===2) petit.size = () => 3
+    // Omettre la face dans un seul envoi au plafond, puis rétablir les détails.
+    if (i===3 || i===4) {
+      const pv = classes.get(blocProvider)[0]
+      pv.getTerminalGroup = () => groupe('gtceu:lv_input_bus',i===3 ? 'x'.repeat(597460) : 'LV Input Bus')
+    }
+    handlers['assistant_ia_patterns']({data,player})
+    for (let j=0; j<625; j++) ticks.forEach(f => f({server:{players:[player]}}))
+  }
+  sortie.portSeries = sent.map(([,d]) => {
+    const frame = JSON.parse(Array.from({length:d.n},(_,i) => d['p'+i]).join(''))
+    const g = frame.reseaux.find(g => g.cpus.length)
+    return [g.grid_epoch,g.cpus[0].cpu_epoch,g.cpus[0].job.job_epoch,frame.ports[0]?.port_epoch]
+  })
 }
 if (scenario === 'identites') {
   for (let n = 2; n <= 8; n++) {

@@ -35,7 +35,7 @@ Le serveur dédié 19 ajoute `job.crafting_status` dans le canal existant `assis
 ## Lecture des pièces GregTech
 
 Dans `EchangesKubeJS.ReleveMonde`, la peinture est un complément local à la
-trame marquée du serveur 16 ou 17 avec `shared.92` ou `shared.93`. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
+trame marquée du serveur 16 à 20 avec `shared.94`, ou 16 et 17 avec `shared.92` ou `shared.93`. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
 consulte uniquement les BlockEntities autorisées déjà chargées. Une nouvelle
 trame ou une déconnexion annule le rappel précédent. Vérifier la révocation,
 le changement de bloc et la reconnexion avec `tests.test_mcp_ports`, puis
@@ -43,6 +43,8 @@ le changement de bloc et la reconnexion avec `tests.test_mcp_ports`, puis
 en solo et sur une copie multijoueur.
 
 ## Relevés automatiques AE2
+
+Avec `shared.94`, le service accepte les 16 grilles munies d’un témoin de sélection. Le solo privilégie le script 20 prouvé par un relevé de proximité récent de la même connexion. Les tests de reprise, d’expiration, de révocation et de repli natif figurent dans `tests.test_mcp_v32_solo` et `tests.test_kubejs_exports`. Voir le [contrat des faces](../mcp/autocrafts-v34.md).
 
 [Touches.tick](../../mod/src/main/java/fr/assistantia/Touches.java) appelle [PatternsMe.tick](../../mod/src/main/java/fr/assistantia/PatternsMe.java) même si un menu est ouvert. Avec `shared.93`, une vraie pause du jeu suspend les demandes automatiques. Une réponse publiée dans le monde, la connexion et la dimension courants peut rapprocher le relevé suivant de 60 à 30 s si une grille autorisée signale un CPU occupé. La déconnexion vide la demande en attente et réinitialise la cadence. Le canal KubeJS, les droits et les dates de validité restent inchangés.
 

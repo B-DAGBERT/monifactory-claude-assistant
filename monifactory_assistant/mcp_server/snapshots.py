@@ -17,7 +17,7 @@ from monifactory_assistant.paths import ROOT
 from monifactory_assistant.production.acquisition import active_scope, capture_stamp, read_capture
 from monifactory_assistant.production.knowledge import SourceSnapshot, build_knowledge
 
-from .pattern_coverage import grid_limit_reached, provider_masks
+from .pattern_coverage import grid_limit_reached, grid_selection, provider_masks
 from .recipes import RecipeIndex, identifier, number, position
 
 # Limites de fraîcheur de l'observation, indépendantes de la date de modification du fichier.
@@ -365,10 +365,14 @@ class Snapshot:
                     f"{int(data['masques'])} provider(s) exclus par le serveur. "
                     "Comptes limités aux providers et CPU visibles. Stock ME non exploité."
                 )
-            elif name == "patterns_me" and grid_limit_reached(data):
+            if name == "patterns_me" and grid_limit_reached(data):
                 self.limits.append(
-                    "Le serveur ne publie que les quatre plus grandes grilles ME. "
-                    "Le suivi porte uniquement sur les CPU visibles."
+                    (
+                        "Plafond de 16 grilles ME atteint. D’autres réseaux peuvent exister. "
+                        if data.get("version_serveur") == 20
+                        else "Le serveur ne publie que les quatre plus grandes grilles ME. "
+                    )
+                    + "Le suivi porte uniquement sur les CPU visibles."
                 )
             if (
                 name == "inventaire_joueur"
@@ -450,13 +454,15 @@ class Snapshot:
         # Le stock global et les quantités d'entrée des patterns proviennent du même
         # cache AE2. Si un groupe manque de preuve on ne diffuse aucun de ces comptes.
         if survey and (
-            not survey.get("reseaux")
+            not grid_selection(survey)
             or any(
                 not isinstance(g, dict) or g.get("node_authorized") is not True
                 for g in survey["reseaux"]
             )
         ):
-            self.limits.append("ME sans preuve d’accès au nœud local. Relevé écarté.")
+            self.limits.append(
+                "ME sans preuve d’accès au nœud local ou sélection de grilles incohérente. Relevé écarté."
+            )
             self.sources["patterns_me"].status = "UNKNOWN"
             return {}
         return survey

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from . import crafting_status, jobs
+from . import crafting_status, job_ports, jobs
 from .job_machines import inspect_routes, track
 
 # Borner aussi le calcul avant la pagination. Les filtres CPU et composant sont appliqués en amont.
@@ -39,11 +39,12 @@ MACHINE_CHECKS = {
     "temperature": "Vérifier la température ou les bobines de la machine candidate.",
 }
 CHECKS.update({"machine_" + key: msg for key, msg in MACHINE_CHECKS.items()})
+CHECKS.update(job_ports.CHECKS)
 
 
 def _batch(by_grid, survey, grid, row, inventory):
     """Une fabrication possible, sans choisir une variante ni déduire le plan suivi par AE2."""
-    if not row.get("pending"):
+    if not (row.get("pending") or row.get("active")):
         return None
     item = row["item"]
     if ("mB" if item in survey.fluids else "item") != row["unit"]:
@@ -144,6 +145,7 @@ def _state(cpu, focus):
 
 def _order(row):
     return (
+        not bool(row.get("port_check")),
         not bool(row.get("active")),
         0
         if row.get("check") == "return_path"
@@ -200,6 +202,7 @@ def _summary(cpu, rows, counts, detail):
                 "pending",
                 "check",
                 "machine",
+                "port_check",
                 "return_unchanged_ms",
                 "target_only",
             )
@@ -270,17 +273,24 @@ def diagnose(s, survey, report, by_grid, q, history=None):
                 row["routes_omitted"] = True
                 continue
             inspected += 1
-            row["routes"] = inspect_routes(s, survey, cpu, row["item"], row["unit"])
             batch = _batch(by_grid, survey, cpu["grid"], row, inventory)
-            if batch:
+            row["routes"] = inspect_routes(s, survey, cpu, row["item"], row["unit"], batch=batch)
+            if batch and row.get("pending"):
                 row["candidate_batch"] = batch
         selections.append((cpu, rows, len(entries)))
     track(s, history, selections)
+    if any(row.get("routes", {}).get("missing_port") for _, rows, _ in selections for row in rows):
+        limits.append(
+            "Face ME non confirmée pour au moins un provider. Vérifier la couverture de patterns en mode ports."
+        )
     if s.conflicts:
         return {"summary": "Relevés incompatibles. Attendre une nouvelle mesure."}
     for cpu, rows, count in selections:
         for row in rows:
             check, machine = _clue(row)
+            if (port_check := job_ports.clue(row)) and check != "processing":
+                row["port_check"] = port_check
+                check, machine = port_check["check"], None
             if check:
                 row.update(check=check, next_check=CHECKS[check])
             if machine:

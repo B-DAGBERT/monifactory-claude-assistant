@@ -2,6 +2,25 @@
 
 Ce bilan est historique. Voir la [qualification V3](qualification-v3.md), la [comparaison V2 et V3](comparaison-v2-v3.md) ainsi que la [qualification V2](qualification-v2.md).
 
+## Rejouer la version 3.4
+
+Avec JDK 17 et les dépendances MCP du dépôt, partir de la racine.
+
+```sh
+node --check serveur/assistant_ia_serveur.js
+node --check tests/js/serveur_ports34.js
+python -m unittest -v tests.test_server_me34 tests.test_server_ports34 tests.test_mcp_v34 tests.test_mcp_v32_solo
+python -m tests.benchmarks.mcp_v34
+python -m unittest discover -s tests -v
+python -m monifactory_assistant.commands.scenarios tous
+python -m monifactory_assistant.commands.mcp check
+python -m monifactory_assistant.commands.mcp doctor
+```
+
+Le [banc de charge](../../tests/benchmarks/mcp_v34.py) lit deux réseaux fictifs via le script serveur exécuté sous Node puis le MCP local sur des dossiers temporaires. Il vérifie la pagination, les compteurs des CPU et les réductions du paquet. Le scénario à 256 CPU est un test séparé. La suite intégrale ouvre des ports de test sur la boucle locale pour le miroir.
+
+Pour la [qualification native](qualification-v3.md), garder la copie solo muette, attendre l’index EMI et observer trois relevés en ouvrant puis fermant un écran sans mise en pause. Sur un dédié de laboratoire, comparer les inventaires avant et après les simulations et tester la perte d’accès pendant la collecte. La [procédure en partie](mesures-v3.md) décrit les contrôles à refaire après migration.
+
 ## Rejouer la version 3.3
 
 ```sh

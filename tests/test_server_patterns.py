@@ -301,7 +301,7 @@ class ServerPatternsTests(unittest.TestCase):
 
     def test_cached_items_never_sum_different_units_or_tagged_variants(self):
         frame = run("ambigus")["trame"]
-        self.assertEqual(frame["version_serveur"], 19)
+        self.assertEqual(frame["version_serveur"], 20)
         for grid in frame["reseaux"]:
             self.assertEqual(set(grid["stock_ambigu"]), {"test:commun", "test:nbt"})
             self.assertNotIn("test:commun", grid["stock"])
@@ -371,7 +371,7 @@ class ServerPatternsTests(unittest.TestCase):
                     frame,
                     {
                         "v": 1,
-                        "version_serveur": 19,
+                        "version_serveur": 20,
                         "n": 3,
                         "debut": frame["debut"],
                         "t": frame["t"],

@@ -1,8 +1,12 @@
 # Limites connues du MCP
 
+## V3.4
+
+Le [suivi des grilles](autocrafts-v34.md) couvre au plus 16 réseaux et 512 ports. La présence d’un filtre, la capacité d’une face et l’acceptation d’une unité simulée ne garantissent pas la livraison d’un lot. Une même quantité observée à plusieurs dates peut masquer des mouvements. Un bloc sans orientation unique conserve sa position, sans destination déduite. Les versions antérieures n’exposent pas ces témoins. Vérifier `ports_partial` et les limites de chaque filtre avant toute conclusion sur une absence.
+
 ## V3.3
 
-Le [diagnostic des autocrafts](autocrafts-v33.md) ne connaît ni le provider choisi par AE2 ni la destination finale d’un transfert. Les trois compteurs exigent le script 19 sur un dédié. Les réserves, les plans trop grands, les clés complexes et les observations trop espacées peuvent laisser le diagnostic partiel. Un cycle long peut ressembler à un arrêt. Voir [les contrôles en jeu](mesures-v3.md).
+Le [diagnostic des autocrafts](autocrafts-v33.md) ne connaît ni le provider choisi par AE2 ni la destination finale d’un transfert. Les trois compteurs exigent au moins le script 19 sur un dédié. Les réserves, les plans trop grands, les clés complexes et les observations trop espacées peuvent laisser le diagnostic partiel. Un cycle long peut ressembler à un arrêt. Voir [les contrôles en jeu](mesures-v3.md).
 
 ## V3.2
 

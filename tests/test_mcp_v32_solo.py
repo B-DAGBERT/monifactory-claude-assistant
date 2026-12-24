@@ -4,6 +4,32 @@ from tests.test_change_only_exports import JAVA, ROOT, JavaContract
 
 
 class PatternsSoloTests(JavaContract):
+    def test_solo_grids_include_16_authorized_access_points_without_loading_chunks(self):
+        source = (JAVA / "PatternsMe.java").read_text(encoding="utf-8")
+        fixture = (ROOT / "tests/java/fr/assistantia/PatternsGrillesTest.java").read_text(
+            encoding="utf-8"
+        )
+        sections = [
+            ("static final int RAYON_CHUNKS", "static final int PROVIDERS_MAX"),
+            ("private record Lieu(", "/** Réseaux ME proches, providers"),
+            ("private static Object grilleExposee(", "/**"),
+            ("private static Recherche grillesProches(", "/**"),
+            (
+                "private static boolean groupeAccessible(",
+                "private static JsonObject decrireProvider(",
+            ),
+        ]
+        methods = "\n".join(
+            source[source.index(a) : source.index(b, source.index(a))] for a, b in sections
+        )
+        output = self.compile_and_run(
+            {},
+            [],
+            "fr.assistantia.PatternsGrillesTest",
+            [("PatternsGrillesTest.java", fixture.replace("// GRILLES", methods))],
+        )
+        self.assertIn("PASS accès ME", output)
+
     def test_patterns_refresh_with_screen_and_busy_cpu(self):
         source = (JAVA / "PatternsMe.java").read_text(encoding="utf-8")
         fixture = (ROOT / "tests/java/fr/assistantia/PatternsCadenceTest.java").read_text(
@@ -13,6 +39,7 @@ class PatternsSoloTests(JavaContract):
             ("static final long PERIODE_MS", "private PatternsMe()"),
             ("public static void demander(", "private static void lireEnSolo("),
             ("public static CompoundTag demande()", "public static String erreur()"),
+            ("public static boolean transmettre(", "private static String dimensionActuelle("),
             ("static boolean publier(", "static void nommer("),
             ("private static JsonArray tableau(", "private static String texte("),
         ]

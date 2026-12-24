@@ -3,6 +3,7 @@ package fr.assistantia;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -22,9 +23,9 @@ public final class EchangesKubeJS {
             FMLPaths.GAMEDIR.get().resolve("kubejs").resolve("assistant");
     private static final Set<String> RELEVES = Set.of("etat.json", "quetes.json");
 
-    private record Reception(String contexte, long date) {}
+    private record Reception(String contexte, long date, long observationV20) {}
 
-    private static volatile Reception recu = new Reception("", 0);
+    private static volatile Reception recu = new Reception("", 0, 0);
     private static volatile String erreur = "";
     private static long dernierMonde;
 
@@ -134,6 +135,17 @@ public final class EchangesKubeJS {
                 : 0;
     }
 
+    /** En solo seulement, les deux horloges sont locales. Ne pas réutiliser un ancien serveur. */
+    static boolean serveurPatterns(
+            String monde, String session, String dimension, long maintenant) {
+        Reception r = recu;
+        return r.observationV20() > 0
+                && r.observationV20() <= r.date()
+                && r.date() <= maintenant
+                && maintenant - r.observationV20() <= 20_000
+                && r.contexte().equals(cle(monde, session, dimension));
+    }
+
     /** Erreur du dernier relevé du serveur illisible, rendue une seule fois (vide sinon). */
     public static String erreurMonde() {
         String e = erreur;
@@ -155,6 +167,7 @@ public final class EchangesKubeJS {
         private final String monde, session, dimension;
         private final long numero, reception = System.currentTimeMillis();
         private final boolean marque;
+        private long observationV20;
 
         ReleveMonde(
                 String[] parties,
@@ -198,6 +211,16 @@ public final class EchangesKubeJS {
                 trame.addProperty("dimension_monde", dimension);
             }
             if (marque) {
+                JsonElement version = trame.get("v"), date = trame.get("t");
+                if (version instanceof JsonPrimitive v
+                        && v.isNumber()
+                        && v.getAsDouble() == 20
+                        && date instanceof JsonPrimitive t
+                        && t.isNumber()) {
+                    double ms = t.getAsDouble();
+                    if (ms > 0 && ms <= reception && ms == Math.rint(ms))
+                        observationV20 = (long) ms;
+                }
                 var cibles = PeinturesGregTech.cibles(trame, reception);
                 if (!cibles.isEmpty()) {
                     // Ni accès au niveau sur le rédacteur, ni attente du client sous verrou.
@@ -231,7 +254,7 @@ public final class EchangesKubeJS {
         }
 
         protected void ecrit() {
-            recu = new Reception(cle(monde, session, dimension), reception);
+            recu = new Reception(cle(monde, session, dimension), reception, observationV20);
         }
     }
 

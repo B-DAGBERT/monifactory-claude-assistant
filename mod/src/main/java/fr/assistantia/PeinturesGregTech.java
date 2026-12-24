@@ -49,7 +49,8 @@ final class PeinturesGregTech {
             long age = reception - entier(trame.get("t"));
             if (age < -1500
                     || age >= 15000
-                    || (version != 16 && version != 17)
+                    || version < 16
+                    || version > 20
                     || !new com.google.gson.JsonPrimitive(false)
                             .equals(trame.get("droits_indisponibles"))
                     || trame.getAsJsonArray("blocs_masques").size() != 0) return List.of();

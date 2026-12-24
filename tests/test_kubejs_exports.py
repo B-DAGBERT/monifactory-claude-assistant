@@ -116,6 +116,11 @@ public class EchangesKubeJSTest {
  static class Inconnue {private final Map<Long,Long> autre=new HashMap<>();}
  static void check(boolean ok,String m){if(!ok)throw new AssertionError(m);}
  static CompoundTag paquet(String... parties){var t=new CompoundTag();for(int i=0;i<parties.length;i++)t.putString("p"+i,parties[i]);return t;}
+ static void receptionSolo(String version,long date,boolean marque)throws Exception{
+  var t=paquet("{\"dimension\":\""+DIM+"\",\"v\":"+version+",\"t\":"+date+",\"blocs\":[]}");
+  if(marque){t.putString("assistant_monde",W);t.putString("assistant_session",S);}
+  check(EchangesKubeJS.transmettreMonde(t,1,W,S,DIM)&&Ecritures.attendre(5000),"world frame published");
+ }
  public static void main(String[] args)throws Exception{
   Object fichier=new Object();var equipe=new Equipe();
   String q1=EchangesKubeJS.empreinteQuetes(fichier,equipe),p1=EchangesKubeJS.progresQuetes(equipe);
@@ -160,6 +165,23 @@ public class EchangesKubeJSTest {
   check(!ancien.has("session_monde")&&!ancien.has("dimension_monde")&&ancien.get("recu").getAsLong()>1,"untrusted scope and receipt discarded");
   check(EchangesKubeJS.recu("","","")>0,"legacy reception");
   check(!EchangesKubeJS.transmettreMonde(paquet("{}"),0,W,S,DIM)&&!EchangesKubeJS.transmettreMonde(paquet("{}"),31,W,S,DIM)&&!EchangesKubeJS.transmettreMonde(null,1,W,S,DIM),"part count bounds");
+  long local=System.currentTimeMillis();
+  receptionSolo("20.0",local,true);
+  check(EchangesKubeJS.serveurPatterns(W,S,DIM,local+20_000),"fresh local v20");
+  check(!EchangesKubeJS.serveurPatterns(W,S,DIM,local+20_001),"expired v20");
+  check(!EchangesKubeJS.serveurPatterns(W,S,DIM,local-1),"clock regression");
+  check(!EchangesKubeJS.serveurPatterns(W,"old",DIM,local+1_000),"other connection");
+  check(!EchangesKubeJS.serveurPatterns(W,S,"other",local+1_000),"other dimension");
+  for(String version:new String[]{"19","21","20.2","null","true","\"20\""}) {
+   receptionSolo(version,local,true);
+   check(!EchangesKubeJS.serveurPatterns(W,S,DIM,local+10_000),"unsupported v"+version);
+  }
+  receptionSolo("20",local,false);
+  check(!EchangesKubeJS.serveurPatterns(W,S,DIM,local+10_000),"unmarked frame");
+  receptionSolo("20",local-60_000,true);
+  check(!EchangesKubeJS.serveurPatterns(W,S,DIM,local+10_000),"stale world observation");
+  receptionSolo("20",local+120_000,true);
+  check(!EchangesKubeJS.serveurPatterns(W,S,DIM,local+121_000),"future world observation");
   check(EchangesKubeJS.publier("etat.json","{\"t\":1}")&&EchangesKubeJS.publier("quetes.json","{}"),"script frames accepted");
   check(!EchangesKubeJS.publier("../etat.json","{}")&&!EchangesKubeJS.publier("stockage.json","{}")&&!EchangesKubeJS.publier("etat.json",null),"only the two script frames");
   check(Ecritures.attendre(5000)&&JsonParser.parseString(Files.readString(dossier.resolve("etat.json"))).equals(JsonParser.parseString("{\"t\":1}")),"frame content written");

@@ -17,6 +17,7 @@ from . import (
     inspection,
     job_diagnosis,
     jobs,
+    me_ports,
     multiblocks,
     patterns,
     ports,
@@ -283,6 +284,29 @@ def envelope(name, q, s, report, estimated):
         if name in ("machines", "multiblocks") and q.detail == "detailed":
             ports.add_ages(rec, s.now)
         width = len(encode(rec)) + 1
+        if (
+            name == "patterns"
+            and not page
+            and width > remaining
+            and rec.get("routes", {}).get("providers")
+        ):
+            # Le détail de chaque bus dispose de sa propre pagination via le mode ports.
+            for provider in rec["routes"]["providers"]:
+                if port := provider.get("me_port"):
+                    port.pop("other_buses", None)
+                    interface = port.get("interface", {})
+                    for bus in interface.get("storage_buses", ()):
+                        bus.pop("inputs", None)
+                        bus.pop("config", None)
+                    port["details_omitted"] = True
+            width = len(encode(rec)) + 1
+            if width > remaining:
+                for provider in rec["routes"]["providers"]:
+                    if port := provider.get("me_port"):
+                        port.pop("inputs", None)
+                        port.get("interface", {}).pop("storage_buses", None)
+                width = len(encode(rec)) + 1
+            cuts.add("Trajets ME condensés, lire les faces en mode ports")
         if width > remaining:
             if page:
                 break
@@ -538,8 +562,8 @@ class Service:
                     return patterns.coverage(data, q.detail)
                 if mode == "variants":
                     return patterns.variants(data, q.item)
-                if mode in ("jobs", "diagnosis"):
-                    if mode == "diagnosis":
+                if mode in ("jobs", "diagnosis", "networks", "ports"):
+                    if mode != "jobs":
                         version = data.get("version_serveur")
                         if version and any(
                             v is not None and v != version
@@ -553,6 +577,8 @@ class Service:
                                 "summary": "Relevés incompatibles. Attendre une nouvelle mesure."
                             }
                     survey = patterns.survey_of(data)
+                    if mode in ("networks", "ports"):
+                        return me_ports.query(data, survey, q)
                     if not survey:
                         return patterns.query(None, data, q.item, base, q.detail)
                     by_grid = patterns._by_grid(survey)

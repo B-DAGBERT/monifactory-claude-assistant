@@ -7,7 +7,7 @@ from collections import defaultdict
 
 from monifactory_assistant.game.base import OFFSETS
 
-from . import buffers, patterns
+from . import buffers, job_ports, patterns
 from .pattern_coverage import withheld as _withheld
 from .reasons import passive_reason, signal
 from .recipes import identifier, number, position, quantities
@@ -204,9 +204,9 @@ def _project(m, pos, source, icon, cpu_ms, item, unit):
     return result
 
 
-def _neighbors(s, provider, machines, nearby, cpu_ms, item, unit):
+def _neighbors(s, provider, machines, nearby, cpu_ms, item, unit, face=None):
     result = []
-    for offset in OFFSETS.values():
+    for offset in [OFFSETS[face]] if face else OFFSETS.values():
         pos = tuple(a + b for a, b in zip(provider["position"], offset))
         machine, local = machines.get(pos), nearby.get(pos)
         if machine and _withheld(machine):
@@ -250,7 +250,7 @@ def _neighbors(s, provider, machines, nearby, cpu_ms, item, unit):
     return result
 
 
-def inspect_routes(s, survey, cpu, item, unit):
+def inspect_routes(s, survey, cpu, item, unit, *, batch=None):
     """Rapprocher un objet ou fluide d'un seul CPU sur sa grille autorisée."""
     report = {"providers": [], "partial": True, "routing_confirmed": None}
     data = s.me()
@@ -303,8 +303,26 @@ def inspect_routes(s, survey, cpu, item, unit):
             partial = True
             continue
         neighbors = []
+        port = None
         if processing:
-            neighbors = _neighbors(s, provider, machines, nearby, cpu_ms, item, unit)
+            port = job_ports.connect(
+                s, survey, cpu, {"item": item, "unit": unit}, machines, provider, batch
+            )
+            if version == 20 and port:
+                target = port.get("target")
+                if target and target["block"].startswith("gtceu:"):
+                    neighbors = _neighbors(
+                        s, provider, machines, nearby, cpu_ms, item, unit, port["face"]
+                    )
+                    if neighbors and neighbors[0]["block"] != target["block"]:
+                        s.conflicts.append(
+                            "Le bloc visé par le provider a changé depuis le relevé ME."
+                        )
+                        neighbors = []
+            elif version != 20:
+                neighbors = _neighbors(s, provider, machines, nearby, cpu_ms, item, unit)
+            else:
+                report["missing_port"] = True
             if (
                 not neighbors
                 or len(neighbors) > MAX_MACHINES
@@ -316,6 +334,7 @@ def inspect_routes(s, survey, cpu, item, unit):
                 "position": provider["position"],
                 "block": provider["block"],
                 "machines": neighbors[:MAX_MACHINES],
+                **({"me_port": port} if port else {}),
             }
         )
     report["partial"] = bool(partial)

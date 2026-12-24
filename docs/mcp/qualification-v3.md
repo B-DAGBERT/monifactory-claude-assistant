@@ -1,5 +1,25 @@
 # Qualification du MCP Monifactory V3
 
+## V3.4 · Seize grilles ME et entrées des machines · 24 décembre 2026
+
+**Qualification locale réussie sur Mac Apple Silicon.** Le [guide V3.4](autocrafts-v34.md) explique la lecture des grilles et le diagnostic des entrées. Le [passage du serveur 19 au 20](installation.md#migration-v3-du-lecteur-local) concerne un seul fichier. Le JAR et le lecteur MCP restent locaux. La validation sur la partie multijoueur attend le chargement du script par le propriétaire.
+
+| Livrable                                                     | SHA-256                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `Monifactory-serveur-20.zip`                                 | `f40df2e11745f62c671097c76fae122328aec148cfc1ef0f67936e68b1d24e61` |
+| `kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js` | `1a6f52c5fbc05ea04df2dfee5b69e35612e5df5982df8b3c7553da09a1df3616` |
+| `assistantia-1.0.0-shared.94.jar` compilé sur le Mac de test | `628df908d2625d8117d9d01e41396601468459fa6e96f91b461bb08fa470c67c` |
+
+### Forge 47.4.13, Monifactory 0.13.8
+
+- Sur le **serveur de laboratoire** lié à la boucle locale, le banc crée 16 grilles de parts et quatre de blocs pleins avec AE2 15.4.10-cosmolite.36 et GTCEu 7.5.3. Les machines, les filtres et les réseaux sont natifs. Le banc simule le joueur, les droits, les clés attendues et la transmission. Les sept relevés couvrent 16 grilles, 12 accessibles, un retrait de droit, quatre blocs pleins, 20 grilles limitées à 16, les voisins masqués et la perte d’accès après lecture. La relecture Python contrôle les grilles, les ports et les refus.
+- **Simulation d’entrée.** Un EV Input Hatch 9x vide refusait à tort l’eau lors d’un appel direct au gestionnaire Forge depuis Rhino. La cible utilisée par AE2 accepte 1 et 400 mB d’eau lors du contrôle, et refuse un Iron Ingot. Le LV Input Bus accepte un lingot et n’expose aucune capacité fluide sur la face testée. Les 16 inventaires témoins sont inchangés. Le script distribué simule une unité par clé admissible. La place pour le lot et le débit restent inconnus.
+- Sur la **copie solo isolée**, le JAR final, le client 24, le script 20 et le MCP 3.4 concordent. Les trois relevés de deux grilles sans CPU sont espacés de 59,659 s et 60,042 s, écran ouvert puis fermé. La présence de l’assistant et le changement d’écran sont pilotés par le banc. L’index EMI a vérifié la génération de 134 292 entrées en neuf parties, sans échec, avec 42 identifiants ambigus. Le catalogue garde donc `complete=false`. Les copies ont été fermées.
+- **Tests du dépôt.** 1 564 tests réussis après reprise, dont 440 tests MCP. Les 11 tests du miroir ont été lancés séparément avec accès à la boucle locale. Pendant le chargement simultané des copies, une lecture d’arbre EMI a dépassé son budget de 100 ms. Le module a réussi après fermeture, sans modification du seuil. Les 73 scénarios du lanceur sont inclus dans le périmètre et ont aussi été exécutés séparément. Compilation et format Java sous JDK 17. Les [charges synthétiques](comparaison-v2-v3.md) mesurent la couverture aux limites et la taille des messages. Le cas Helium sur un LV Input Bus et le rythme de 30 secondes avec tâche active sont simulés.
+- **Limites.** Aucune commande d’autocraft, livraison ou modification de droits sur la partie personnelle. Le diagnostic reste une piste. La couverture effective, les transitions d’un autocraft et les performances sur le dédié distant restent à vérifier. Windows et Mac Intel ne sont pas qualifiés par cette campagne.
+
+Lors de la relecture des sept captures via le SDK MCP, quatre tâches fictives ajoutées à la première capture ont permis de vérifier l’attribution par grille et par clé. Le lecteur signale trois refus de type pour l’eau sur les bus et une simulation refusée pour le fer sur le hatch. Après révocation, aucun trajet n’est restitué. [Commandes de qualification](tests.md#rejouer-la-version-34).
+
 ## V3.3 · Diagnostic des autocrafts · 24 décembre 2026
 
 **Lecteur et script 19 validés localement. Réception sur le serveur distant à confirmer.** Le [guide de diagnostic](autocrafts-v33.md) décrit les quantités internes, les machines candidates et l’historique. La migration depuis le serveur 18 change [un seul fichier KubeJS](installation.md#migration-v3-du-lecteur-local). Le JAR `shared.93` apporte séparément la cadence automatique dans les menus.

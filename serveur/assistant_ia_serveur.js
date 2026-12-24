@@ -16,7 +16,7 @@
 // - pas de const dans un bloc d'une fonction qui contient une fermeture ou un try/catch : let ;
 // - les méthodes d'une chaîne Java masquent celles de JavaScript : str() la convertit.
 
-const VERSION_SERVEUR = 19
+const VERSION_SERVEUR = 20
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -2277,8 +2277,10 @@ ServerEvents.tick(function (event) {
 // mêmes droits que les autres relevés, quelques millisecondes de serveur par tick.
 
 const PATTERNS_RAYON_CHUNKS = 4
-const PATTERNS_RESEAUX_VUS = 16    // réseaux repérés au plus ; les plus grands sont lus
-const PATTERNS_RESEAUX_MAX = 4
+const PATTERNS_RESEAUX_MAX = 16   // dans les chunks déjà chargés, en partant du joueur
+const PATTERNS_HOTES_MAX = 2048   // hôtes candidats aux mesures de ports, sans relire les chunks
+const PATTERNS_PORTS_MAX = 512
+const PATTERNS_PORTS_OCTETS = 160000
 const PATTERNS_PROVIDERS_MAX = 400
 const PATTERNS_MAX = 2000
 const PATTERNS_VARIANTES = 256     // toutes les options d’une entrée ou aucune
@@ -2419,6 +2421,7 @@ function commencerPatterns(joueur, demande, nom) {
     suivi: suivi, precedentes: precedentes, controles: [], controle: 0, refusAcces: false,
     source: source, centre: centre, etape: 'chunks', chunks: chunks, chunk: 0, entites: null,
     entite: 0, grilles: [], grille: 0, classes: null, classe: 0, candidats: [], candidat: 0,
+    hotes: [], nombreHotes: 0, hote: 0, ports: [], preuvesPorts: [], portsPartiels: false, octetsPorts: 0,
     providers: [], patterns: [], signatures: Object.create(null), utilises: Object.create(null),
     fluides: Object.create(null), masques: 0, tronque: false, stockPartiel: false, omis: 0, rejets: 0, occurrences: [], octetsPatterns: 0, erreurs: erreursServeur
   }
@@ -2431,7 +2434,7 @@ function identifierGrille(travail, grille) {
     let preuve = ancienne == null ? preuveObjet(grille.g) : ancienne.grille
     if (preuve != null) {
       grille.ancienne = ancienne
-      grille.suivi = { grille: preuve, cpus: Object.create(null) }
+      grille.suivi = { grille: preuve, cpus: Object.create(null), ports: Object.create(null) }
     }
   } catch (e) { /* API facultative */ }
 }
@@ -2457,15 +2460,45 @@ function identifierCpu(grille, cpu, ligne) {
   } catch (e) { /* L'absence de preuve interdit la comparaison. */ }
 }
 
+// Garder au plus seize grilles sans sacrifier un grand réseau rencontré plus loin.
+// Au-delà, seule la taille est nécessaire. Aucun stock, CPU ou provider des grilles évincées.
+function retenirGrille(travail, grille, acces) {
+  let g = indexGrille(travail, grille)
+  if (g >= 0) return travail.grilles[g]
+  let taille = Number(grille.size())
+  let index = travail.grilles.length
+  if (index >= PATTERNS_RESEAUX_MAX) {
+    index = 0
+    for (let i = 1; i < travail.grilles.length; i++) {
+      if (travail.grilles[i].taille <= travail.grilles[index].taille) index = i
+    }
+    let ancienne = travail.grilles[index]
+    if (taille <= ancienne.taille) return null
+    travail.nombreHotes -= ancienne.hotes.length
+  }
+  let retenue = { g: grille, acces: acces, p: coordonnees(positionEntite(acces)), taille: taille,
+    hotes: [], providers: 0, compteur: null, clesCpu: [], sortiesCpu: Object.create(null) }
+  travail.grilles[index] = retenue
+  return retenue
+}
+
 function etapeChunks(travail) {
   if (travail.entites == null) {
-    if (travail.chunk >= travail.chunks.length || travail.grilles.length >= PATTERNS_RESEAUX_VUS) {
+    if (travail.chunk >= travail.chunks.length) {
       travail.grilles.sort(function (a, b) { return b.taille - a.taille })
-      if (travail.grilles.length > PATTERNS_RESEAUX_MAX) {
+      // Le compteur saturé ne prouve ni l'existence ni l'absence d'une dix-septième grille.
+      if (travail.grilles.length >= PATTERNS_RESEAUX_MAX) {
         travail.tronque = true
         travail.grillesPartielles = true
+        travail.portsPartiels = true
       }
-      travail.grilles = travail.grilles.slice(0, PATTERNS_RESEAUX_MAX)
+      for (let i = 0; i < travail.grilles.length; i++) {
+        let selection = travail.grilles[i]
+        for (let h = 0; h < selection.hotes.length; h++) {
+          travail.hotes.push({ entite: selection.hotes[h], g: i })
+        }
+        selection.hotes = null
+      }
       travail.etape = 'classes'
       return
     }
@@ -2474,17 +2507,23 @@ function etapeChunks(travail) {
     travail.entite = 0
     return
   }
-  let fin = Math.min(travail.entites.length, travail.entite + PATTERNS_PAS)
-  while (travail.entite < fin && travail.grilles.length < PATTERNS_RESEAUX_VUS) {
+  // Les contrôles d'accès et comparaisons de grilles peuvent franchir la frontière Java.
+  // Rendre la main au contrôle du budget toutes les huit entités.
+  let fin = Math.min(travail.entites.length, travail.entite + 8)
+  while (travail.entite < fin) {
     let acces = travail.entites[travail.entite++]
     let grille = grilleDe(travail, acces)
-    if (grille != null && indexGrille(travail, grille) < 0) {
-      travail.grilles.push({ g: grille, acces: acces, taille: Number(grille.size()), providers: 0, compteur: null })
+    if (grille == null) continue
+    let retenue = retenirGrille(travail, grille, acces)
+    if (retenue != null && (typeof acces.getPart == 'function' || typeof acces.getInterfaceLogic == 'function'
+        || typeof acces.getTargets == 'function' && typeof acces.getLogic == 'function')) {
+      if (travail.nombreHotes < PATTERNS_HOTES_MAX) {
+        retenue.hotes.push(acces)
+        travail.nombreHotes++
+      } else travail.portsPartiels = true
     }
   }
-  if (travail.entite >= travail.entites.length || travail.grilles.length >= PATTERNS_RESEAUX_VUS) {
-    travail.entites = null
-  }
+  if (travail.entite >= travail.entites.length) travail.entites = null
 }
 
 // Cluster AE2 seulement. Chaque position de son parallélépipède doit être chargée et autorisée.
@@ -2537,7 +2576,7 @@ function clesAttenduesCpu(logique, etat) {
   return attendues == null ? [] : liste(attendues)
 }
 
-function statutCpu(logique, job, pile, taches, debut) {
+function statutCpu(logique, job, pile, taches, debut, grille) {
   if (typeof logique.getStored != 'function' && typeof logique.getPendingOutputs != 'function'
       && typeof logique.getAllWaitingFor != 'function') return
   let etat = { entries: [], partial: false }
@@ -2584,6 +2623,12 @@ function statutCpu(logique, job, pile, taches, debut) {
     if (stock == null || actif == null || prevu == null) etat.partial = true
     if (stock == null && actif == null && prevu == null) return
     etat.entries.push([id, unite, stock, actif, prevu])
+    // Réserves simples du CPU accessibles aux seules sondes de sa grille, pour cette trame.
+    if (grille != null && grille.clesCpu != null && stock > 0 && grille.clesCpu.length < CPU_CLES_MAX
+        && !grille.clesCpu.some(function (c) { return c.id === id && c.unite === unite })) {
+      grille.clesCpu.push({ id: id, unite: unite, cle: cle })
+    }
+    if (grille != null && grille.sortiesCpu != null && prevu > 0) grille.sortiesCpu[id] = unite
     if (actif > 0 && job.waiting && job.waiting.length < 8
         && !job.waiting.some(function (r) { return r[0] === id && r[2] === unite })) {
       job.waiting.push([id, actif, unite])
@@ -2630,7 +2675,7 @@ function statutCpu(logique, job, pile, taches, debut) {
 }
 
 // Le relevé court des versions 17 et 18 subsiste même sans le complément de la 19.
-function attentesCpu(cpu, resultat, pile) {
+function attentesCpu(cpu, resultat, pile, grille) {
   try {
     let logique = cpu.craftingLogic
     if (logique == null) return
@@ -2676,7 +2721,7 @@ function attentesCpu(cpu, resultat, pile) {
         }
       }
     } catch (e) { /* Le CPU peut encore signaler des retours sans plan lisible. */ }
-    statutCpu(logique, job, pile, taches, debut)
+    statutCpu(logique, job, pile, taches, debut, grille)
   } catch (e) { /* Champ facultatif absent plutôt qu'une attente inventée. */ }
 }
 
@@ -2699,7 +2744,7 @@ function lireCpu(travail, grille, cpu) {
     } else grille.cpusPartial = true
   }
   identifierCpu(grille, cpu, resultat)
-  attentesCpu(cpu, resultat, pile)
+  attentesCpu(cpu, resultat, pile, grille)
   travail.controles.push({ cpu: cpu, grille: grille })
   return resultat
 }
@@ -2793,11 +2838,63 @@ function lieuProvider(provider) {
   return { pos: pos, p: coordonnees(pos), dimension: str(level.dimension), level: level, gt: gt, matrice: matrice }
 }
 
+function rangDirectionMe(cote) {
+  if (cote == null) return -1
+  let dirs = directions()
+  for (let i = 0; i < dirs.length; i++) {
+    if (dirs[i] === cote || typeof cote.equals == 'function' && cote.equals(dirs[i])) return i
+  }
+  return -1
+}
+
+function rangCibleMe(provider) {
+  if (typeof provider.getTargets !== 'function') return -1
+  let cibles = liste(provider.getTargets())
+  return cibles.length === 1 ? rangDirectionMe(cibles[0]) : -1
+}
+
+// Une part AE2/ExtendedAE cible sa face. Le bloc plein peut en avoir six.
+// Dans ce dernier cas, ne déduire aucune destination d'une simple proximité.
+function accesFaceProvider(travail, provider, lieu, g) {
+  let face = null
+  try {
+    let rang = -1
+    if (typeof provider.getSide == 'function') {
+      let cote = provider.getSide()
+      let hote = provider.getBlockEntity()
+      if (cote == null || hote == null || !hote.equals(lieu.level.getBlock(lieu.pos).entity)
+          || !provider.equals(hote.getPart(cote))) return false
+      let noeud = provider.getGridNode()
+      if (noeud == null || !travail.grilles[g].g.equals(noeud.getGrid())) return false
+      rang = rangDirectionMe(cote)
+    } else if (typeof provider.getTargets == 'function') {
+      if (!provider.equals(lieu.level.getBlock(lieu.pos).entity)
+          || !travail.grilles[g].g.equals(provider.getMainNode().getGrid())) return false
+      rang = rangCibleMe(provider)
+    }
+    if (rang >= 0) face = FACES[rang]
+  } catch (e) { return false }
+  if (lieu.face !== undefined && lieu.face !== face) return false
+  // getTerminalGroup d'AE2 peut appeler fromMachine sur chaque cible. Sans
+  // voisin unique, chargé et accessible, ne lire ni son icône ni son nom.
+  if (typeof provider.getSide == 'function' || typeof provider.getTargets == 'function') {
+    if (lieu.face === undefined) {
+      lieu.cible = null
+      if (face != null) {
+        try { lieu.cible = ciblePortMe(travail, lieu.pos.relative(directions()[FACES.indexOf(face)])) }
+        catch (e) { /* API de voisinage indisponible : conserver seulement la carte. */ }
+      }
+    } else if (lieu.cible != null && !memeCiblePortMe(travail, lieu.cible)) return false
+  }
+  lieu.face = face
+  return true
+}
+
 function accesProvider(travail, provider, lieu, g) {
   if (lieu == null || lieu.dimension !== travail.dimension || !positionChargee(travail, lieu.pos)
       || travail.autorise(lieu.pos) !== true) return false
   if (lieu.gt) return droitMachine(travail.joueur, provider) === true
-  if (!lieu.matrice) return true
+  if (!lieu.matrice) return accesFaceProvider(travail, provider, lieu, g)
   // Ne lire que les cartes que ce cœur expose sur cette grille. Ne pas parcourir le cluster.
   try {
     let bloc = lieu.level.getBlock(lieu.pos)
@@ -2818,13 +2915,14 @@ function patternsDuProvider(provider) {
 
 function decrireProviderServeur(provider, lieu, g, nombre) {
   const e = { p: lieu.p, g: g, n: nombre, omis: 0, doublons: 0, rejets: [] }
+  if (lieu.face != null) e.face = lieu.face
   if (typeof provider.getTerminalIcon == 'function') {
     let icone = provider.getTerminalIcon()
     if (icone != null) e.b = str(icone.getId())
     e.prio = Number(provider.getPriority())
   }
   if (e.b == null) e.b = str(lieu.level.getBlock(lieu.pos).id)
-  let groupe = provider.getTerminalGroup()
+  let groupe = lieu.cible === null ? null : provider.getTerminalGroup()
   if (groupe != null) {
     let symbole = groupe.icon()
     if (symbole != null) e.m = str(symbole.getId())
@@ -2979,6 +3077,10 @@ function ajouterPattern(travail, details, g, index, rejet) {
     if (pv.length >= 16) return invalidePattern(rejet, 'provider_limit')
     pv.push(index)
     travail.occurrences[deja][index] = { n: 0, indices: [] }
+    if (grille.clesCpu != null && grille.clesCpu.length) {
+      try { indexerInsertionsMe(travail, grille, index, lignes, produits) }
+      catch (e) { travail.portsPartiels = true }
+    }
   } else travail.providers[index].doublons++
   let occur = travail.occurrences[deja][index]
   occur.n++
@@ -3045,7 +3147,7 @@ function etapeProvider(travail) {
 // Ne jamais additionner des unités différentes ou publier le NBT pour tenter de les départager.
 function etapeStock(travail) {
   if (travail.grille >= travail.grilles.length) {
-    travail.etape = 'controle'
+    travail.etape = 'ports'
     return
   }
   let grille = travail.grilles[travail.grille]
@@ -3068,6 +3170,7 @@ function etapeStock(travail) {
     let n = Number(grille.compteur.get(cle))
     if (!(n > 0)) continue
     let id = str(cle.getId())
+    if (!idPatternValide(id)) { travail.stockPartiel = true; continue }
     let fluide = estFluide(cle)
     if (grille.ambigus[id]) continue
     if (grille.total[id] != null || !Number.isSafeInteger(n)
@@ -3082,30 +3185,335 @@ function etapeStock(travail) {
   }
   if (grille.cle >= grille.nbCles) {
     grille.cles = null
+    grille.compteur = null
+    // Terminer chaque grille avant de passer à la suivante. Ne pas conserver ni
+    // retrier jusqu'à seize inventaires complets à chaque essai d'envoi.
+    grille.stock = stockUtileServeur(travail, grille)
+    grille.total = null
+    grille.ambigus = Object.keys(grille.ambigus)
     travail.grille++
   }
 }
 
-// Les objets des patterns d'abord, puis les plus gros stocks (64 et plus).
-function stockUtileServeur(grille, utilises, grosStocks) {
-  const resultat = {}
-  const total = grille.total || {}
-  const ids = Object.keys(utilises)
-  let nombre = 0
-  for (let i = 0; i < ids.length && nombre < PATTERNS_STOCK_MAX; i++) {
-    let n = total[ids[i]]
-    if (n > 0) {
-      resultat[ids[i]] = n
-      nombre++
+// Ports sur câbles et blocs pleins. Les noms personnalisés, tags et clés secondaires restent privés.
+const BLOCS_PORT_ME = {
+  'ae2:interface': 'interface', 'expatternprovider:ex_interface': 'interface',
+  'expatternprovider:oversize_interface': 'interface',
+  'ae2:pattern_provider': 'provider', 'expatternprovider:ex_pattern_provider': 'provider'
+}
+
+const TYPES_PORT_ME = {
+  'ae2:cable_pattern_provider': 'provider', 'expatternprovider:ex_pattern_provider_part': 'provider',
+  'ae2:cable_interface': 'interface', 'expatternprovider:ex_interface_part': 'interface',
+  'ae2:storage_bus': 'storage', 'ae2:import_bus': 'import', 'ae2:export_bus': 'export',
+  'expatternprovider:ex_import_bus_part': 'import', 'expatternprovider:ex_export_bus_part': 'export'
+}
+let reglagesPortMe = null, cartesPortMe = null
+
+// Conserver uniquement les entrées simples déjà réservées sur la même grille, pour des
+// sorties encore prévues. Ce rapprochement ne prouve pas le choix du provider par le CPU.
+function indexerInsertionsMe(travail, grille, index, lignes, produits) {
+  let pv = travail.providers[index]
+  if (!pv.face || (TYPES_PORT_ME[pv.b] || BLOCS_PORT_ME[pv.b]) !== 'provider' || !grille.sortiesCpu) return
+  let utile = produits.some(function (s) {
+    return grille.sortiesCpu[s[0]] === (travail.fluides[s[0]] ? 'mB' : 'item')
+  })
+  if (!utile) return
+  if (!grille.sondes) grille.sondes = Object.create(null)
+  let face = pv.p.join(',') + pv.face
+  let sondes = grille.sondes[face] || (grille.sondes[face] = [])
+  for (let i = 0; i < grille.clesCpu.length && sondes.length < 8; i++) {
+    let c = grille.clesCpu[i]
+    if (sondes.indexOf(c) < 0 && c.unite === (travail.fluides[c.id] ? 'mB' : 'item')
+        && lignes.some(function (e) { return e[0].indexOf(c.id) >= 0 })) sondes.push(c)
+  }
+}
+
+function optionPortMe(lire) {
+  try { return lire() } catch (e) { return undefined }
+}
+
+function reglagePortMe(part, nom) {
+  return optionPortMe(function () {
+    if (reglagesPortMe == null) reglagesPortMe = Java.loadClass('appeng.api.config.Settings')
+    return str(part.getConfigManager().getSetting(reglagesPortMe[nom]).name())
+  })
+}
+
+function cartesDuPortMe(part, nom) {
+  return optionPortMe(function () {
+    if (cartesPortMe == null) cartesPortMe = Java.loadClass('appeng.core.definitions.AEItems')
+    let n = part.getInstalledUpgrades(cartesPortMe[nom])
+    return Number.isSafeInteger(n) && n >= 0 ? n : undefined
+  })
+}
+
+function inventairePortMe(port, filtre, inventaire, cases) {
+  let champ = filtre ? 'filter_partial' : 'contents_partial'
+  port[champ] = true
+  if (inventaire == null) return
+  let n = inventaire.size()
+  if (!Number.isSafeInteger(n) || n < 0) return
+  let fin = cases == null ? n : Math.min(n, cases)
+  let partiel = fin > 128
+  let lignes = []
+  for (let i = 0; i < Math.min(fin, 128); i++) {
+    let pile = inventaire.getStack(i)
+    if (pile == null) continue
+    let cle = pile.what(), q = pile.amount()
+    // Un filtre CONFIG_TYPES utilise 0 (aucune consigne de quantité).
+    if (!cleSimple(cle) || !Number.isSafeInteger(q) || q < (filtre ? 0 : 1)) {
+      partiel = true
+      continue
+    }
+    let id = str(cle.getId())
+    if (!idPatternValide(id)) { partiel = true; continue }
+    if (lignes.length >= (filtre ? 32 : 16)) { partiel = true; break }
+    lignes.push({ item: id, unit: estFluide(cle) ? 'mB' : 'item', amount: q })
+  }
+  port[filtre ? 'filters' : 'contents'] = lignes
+  port[champ] = partiel
+}
+
+function configurerPortMe(port, part) {
+  let config = {}
+  port.config = config
+  if (port.kind === 'provider') {
+    let logique = part.getLogic()
+    // isBusy() interroge la présence d'envois dans sendList. Le contenu lisible
+    // ici est le tampon des retours, jamais la liste privée des envois.
+    config.send_pending = optionPortMe(() => logique.isBusy())
+    config.blocking = optionPortMe(() => logique.isBlocking())
+    config.blocking_mode = optionPortMe(() => str(logique.getBlockingMode().name()))
+    config.lock_mode = reglagePortMe(logique, 'LOCK_CRAFTING_MODE')
+    // Un verrou piloté par redstone peut interroger les blocs voisins. Ne pas le forcer.
+    if (['NONE', 'LOCK_UNTIL_PULSE', 'LOCK_UNTIL_RESULT'].indexOf(config.lock_mode) >= 0) {
+      config.lock = optionPortMe(() => str(logique.getCraftingLockedReason().name()))
+    }
+    inventairePortMe(port, false, optionPortMe(() => logique.getReturnInv()))
+    return
+  }
+  if (port.kind === 'interface') {
+    let logique = part.getInterfaceLogic()
+    inventairePortMe(port, false, optionPortMe(() => logique.getStorage()))
+    inventairePortMe(port, true, optionPortMe(() => logique.getConfig()))
+    return
+  }
+  if (port.kind === 'storage') {
+    config.access = reglagePortMe(part, 'ACCESS')
+    config.storage_filter = reglagePortMe(part, 'STORAGE_FILTER')
+    let extraction = reglagePortMe(part, 'FILTER_ON_EXTRACT')
+    if (extraction === 'YES' || extraction === 'NO') config.filter_on_extract = extraction === 'YES'
+    config.priority = optionPortMe(() => part.getPriority())
+  } else config.redstone = reglagePortMe(part, 'REDSTONE_CONTROLLED')
+  let flou = cartesDuPortMe(part, 'FUZZY_CARD')
+  if (flou != null) config.fuzzy = flou > 0
+  if (flou > 0) config.fuzzy_mode = reglagePortMe(part, 'FUZZY_MODE')
+  let inverse = port.kind === 'export' ? 0 : cartesDuPortMe(part, 'INVERTER_CARD')
+  if (inverse != null) port.mode = inverse > 0 ? 'exclude' : 'include'
+  // AE2 15.4.10-cosmolite.36, StorageBusPart.createFilter et IOBusPart.availableSlots.
+  let cartes = cartesDuPortMe(part, 'CAPACITY_CARD')
+  inventairePortMe(port, true, optionPortMe(() => part.getConfig()), cartes == null ? 18 : 18 + 9 * cartes)
+  if (cartes == null || flou == null || inverse == null) port.filter_partial = true
+}
+
+// Uniquement les entrées GT locales autorisées. Le chemin natif de PatternProviderLogic
+// simule une clé à la fois. Un refus ne prouve ni le remplissage ni la cause du refus.
+let typesSondeMe = null
+function adaptateurPortMe(level, source, cible, cote) {
+  if (typesSondeMe == null) {
+    typesSondeMe = {
+      cible: Java.loadClass('appeng.helpers.patternprovider.PatternProviderTarget'),
+      origine: Java.loadClass('appeng.api.networking.security.IActionSource'),
+      action: Java.loadClass('appeng.api.config.Actionable').SIMULATE
     }
   }
-  if (!grosStocks) return resultat
-  const gros = []
-  const tous = Object.keys(total)
-  for (let i = 0; i < tous.length; i++) {
-    if (total[tous[i]] >= PATTERNS_STOCK_UTILE && !utilises[tous[i]]) gros.push(tous[i])
+  if (typesSondeMe.action == null) return null
+  return typesSondeMe.cible.get(level, cible.pos, cible.entite, cote, typesSondeMe.origine.ofMachine(source))
+}
+
+function capacitesPortMe(port, cible, cote, grille, level, source) {
+  if (CapacitesForge == null) CapacitesForge = Java.loadClass('net.minecraftforge.common.capabilities.ForgeCapabilities')
+  for (let type of ['item', 'fluid']) {
+    let cap = type === 'item' ? CapacitesForge.ITEM_HANDLER : CapacitesForge.FLUID_HANDLER
+    if (cap == null) continue
+    let resultat = optionPortMe(() => cible.entite.getCapability(cap, cote).orElse(null))
+    if (resultat === undefined) continue
+    if (!port.accepts) port.accepts = {}
+    port.accepts[type] = resultat != null
   }
-  gros.sort(function (a, b) { return total[b] - total[a] })
+  if (port.kind !== 'provider' || !grille.sondes
+      || !/^gtceu:(?:ulv|lv|mv|hv|ev|iv|luv|zpm|uv|uhv|uev|uiv|uxv|opv|max)_input_(bus|hatch(_[0-9]+x)?)$/.test(cible.b)) return
+  let sondes = grille.sondes[port.p.join(',') + port.face]
+  if (!sondes || !sondes.length) return
+  let adaptateur = adaptateurPortMe(level, source, cible, cote)
+  if (adaptateur == null) return
+  let debut = Date.now()
+  for (let j = 0; j < sondes.length && (j === 0 || Date.now() - debut < PATTERNS_BUDGET_MS); j++) {
+    let c = sondes[j]
+    if (!port.accepts || port.accepts[c.unite === 'mB' ? 'fluid' : 'item'] !== true) continue
+    let q = optionPortMe(() => adaptateur.insert(c.cle, 1, typesSondeMe.action))
+    if (q !== 0 && q !== 1) continue
+    if (!port.probes) port.probes = []
+    port.probes.push({ item: c.id, unit: c.unite, accepted: q === 1 })
+  }
+}
+
+function ciblePortMe(travail, pos) {
+  if (!positionChargee(travail, pos) || travail.autorise(pos) !== true) return null
+  let bloc = travail.joueur.level.getBlock(pos)
+  let entite = bloc.entity, machine = null
+  if (entite != null && typeof entite.getMetaMachine == 'function') {
+    machine = entite.getMetaMachine()
+    if (machine == null || droitMachine(travail.joueur, machine) !== true) return null
+  }
+  let b = str(bloc.id)
+  if (!idPatternValide(b)) return null
+  return { pos: pos, b: b, entite: entite, machine: machine }
+}
+
+function memeCiblePortMe(travail, avant) {
+  try {
+    let cible = ciblePortMe(travail, avant.pos)
+    return cible != null && avant.b === cible.b
+      && (avant.entite == null ? cible.entite == null : avant.entite.equals(cible.entite))
+      && (avant.machine == null ? cible.machine == null : avant.machine.equals(cible.machine))
+  } catch (e) { return false }
+}
+
+function verifierPortMe(travail, controle) {
+  try {
+    let grille = travail.grilles[controle.g].g, entite = controle.entite
+    if (!grille.equals(grilleDe(travail, entite))) return false
+    let bloc = travail.joueur.level.getBlock(controle.pos)
+    if (!entite.equals(bloc.entity)) return false
+    if (controle.bloc != null) {
+      if (controle.bloc !== str(bloc.id) || !grille.equals(entite.getMainNode().getGrid())) return false
+      if (BLOCS_PORT_ME[controle.bloc] === 'provider' && rangCibleMe(entite) !== controle.rang) return false
+    } else {
+      let part = entite.getPart(controle.cote)
+      if (!controle.part.equals(part) || !grille.equals(part.getGridNode().getGrid())) return false
+    }
+    return controle.cible == null || memeCiblePortMe(travail, controle.cible)
+  } catch (e) { return false }
+}
+
+// Une interface pleine n'a pas de sens de sortie, un provider peut avoir plusieurs cibles.
+// Dans ces deux cas, conserver le réseau et le tampon locaux, sans inspecter un voisin arbitraire.
+function releverPortMe(travail, source, controle, b, type, i, actif) {
+  let g = controle.g, pos = controle.pos
+  let port = { p: coordonnees(pos), face: i < 0 ? 'block' : FACES[i], b: b, g: g, kind: type,
+    node_authorized: true, sample_ms: Date.now(), active: actif }
+  try { configurerPortMe(port, source) } catch (e) { travail.portsPartiels = true }
+  if (i >= 0) {
+    let dirs = directions()
+    let cible = optionPortMe(() => ciblePortMe(travail, pos.relative(dirs[i])))
+    if (cible == null) travail.portsPartiels = true
+    else {
+      controle.cible = cible
+      port.target = { p: coordonnees(cible.pos), b: cible.b, node_authorized: true }
+      if (cible.machine != null) {
+        // FACES est organisé en paires de directions opposées.
+        optionPortMe(() => capacitesPortMe(port, cible, dirs[i ^ 1], travail.grilles[g], travail.joueur.level, source))
+      }
+    }
+  }
+  ajouterPortMe(travail, port, controle)
+}
+
+function collecterPortsMe(travail, entite, g) {
+  let grille = travail.grilles[g]
+  if (!grille.g.equals(grilleDe(travail, entite))) { travail.portsPartiels = true; return }
+  let pos = positionEntite(entite)
+  let bloc = travail.joueur.level.getBlock(pos)
+  if (!entite.equals(bloc.entity)) { travail.portsPartiels = true; return }
+  if (typeof entite.getPart !== 'function') {
+    let id = str(bloc.id), genre = BLOCS_PORT_ME[id]
+    if (!genre) return
+    if (!grille.g.equals(entite.getMainNode().getGrid())) { travail.portsPartiels = true; return }
+    let rang = genre === 'provider' ? rangCibleMe(entite) : -1
+    let preuve = { entite: entite, pos: pos, g: g, bloc: id, rang: rang }
+    releverPortMe(travail, entite, preuve, id, genre, rang, optionPortMe(() => entite.getMainNode().isActive()))
+    return
+  }
+  let dirs = directions()
+  for (let i = 0; i < dirs.length; i++) {
+    try {
+      let part = entite.getPart(dirs[i])
+      if (part == null) continue
+      let b = idObjet(part.getPartItem()), type = TYPES_PORT_ME[b]
+      if (!type) continue
+      if (!grille.g.equals(part.getGridNode().getGrid())) { travail.portsPartiels = true; continue }
+      let controle = { entite: entite, pos: pos, cote: dirs[i], part: part, g: g }
+      releverPortMe(travail, part, controle, b, type, i, optionPortMe(() => part.isActive()))
+    } catch (e) { travail.portsPartiels = true }
+  }
+}
+
+// Preuve locale à cette grille, cette connexion et cette face. La conserver
+// uniquement si ce port figure dans la trame envoyée, après contrôle des droits.
+function preuvePortMe(grille, ligne, controle) {
+  if (grille == null || grille.suivi == null) return null
+  try {
+    let objet = controle.part == null ? controle.entite : controle.part
+    let cle = ligne.p.join(',') + '/' + ligne.face + '/' + ligne.b
+    let ancien = grille.ancienne == null ? null : grille.ancienne.ports[cle]
+    let preuve = memeObjet(ancien, objet) ? ancien : preuveObjet(objet)
+    if (preuve == null) return null
+    ligne.port_epoch = preuve.numero
+    return { cle: cle, preuve: preuve }
+  } catch (e) { return null }
+}
+
+// Les observations de faces sont complémentaires. Une lacune sur les ports
+// n'interrompt pas l'historique des CPU autorisés. Un retrait de droit, si.
+function ajouterPortMe(travail, ligne, controle) {
+  if (travail.portsSatures) return false
+  let preuve = preuvePortMe(travail.grilles[ligne.g], ligne, controle)
+  let taille = octetsUtf(JSON.stringify(ligne)) + 1
+  if (controle == null || travail.ports.length >= PATTERNS_PORTS_MAX
+      || travail.octetsPorts + taille > PATTERNS_PORTS_OCTETS) {
+    travail.portsPartiels = true
+    travail.portsSatures = true
+    return false
+  }
+  travail.octetsPorts += taille
+  travail.ports.push(ligne)
+  if (travail.preuvesPorts != null) travail.preuvesPorts.push({ taille: taille, memo: preuve })
+  travail.controles.push({ port: controle })
+  return true
+}
+
+function etapePorts(travail) {
+  if (travail.portsSatures || travail.hote >= travail.hotes.length) {
+    travail.etape = 'controle'
+    return
+  }
+  let hote = travail.hotes[travail.hote++]
+  // La collecte revalide l'entité, les droits et la grille avant de lire les parts.
+  try { collecterPortsMe(travail, hote.entite, hote.g) }
+  catch (e) { travail.portsPartiels = true }
+}
+
+// Les objets des patterns d'abord, puis les plus gros stocks (64 et plus).
+function stockUtileServeur(travail, grille) {
+  const resultat = {}
+  const total = grille.total
+  const ids = Object.keys(total)
+  const gros = []
+  let nombre = 0
+  for (let i = 0; i < ids.length; i++) {
+    let n = total[ids[i]]
+    if (travail.utilises[ids[i]]) {
+      if (nombre >= PATTERNS_STOCK_MAX) { travail.stockPartiel = true; break }
+      resultat[ids[i]] = n
+      nombre++
+    } else if (n >= PATTERNS_STOCK_UTILE) gros.push(ids[i])
+  }
+  if (nombre + gros.length > PATTERNS_STOCK_MAX) {
+    travail.stockPartiel = true
+    gros.sort(function (a, b) { return total[b] - total[a] })
+  }
   for (let i = 0; i < gros.length && nombre < PATTERNS_STOCK_MAX; i++) {
     resultat[gros[i]] = total[gros[i]]
     nombre++
@@ -3117,10 +3525,16 @@ function reseauxPatterns(travail, grosStocks) {
   const reseaux = []
   for (let i = 0; i < travail.grilles.length; i++) {
     let grille = travail.grilles[i]
-    let stock = stockUtileServeur(grille, travail.utilises, grosStocks)
-    let ambigus = Object.keys(grille.ambigus)
+    let stock = grille.stock
+    if (!grosStocks) {
+      stock = {}
+      Object.keys(grille.stock).forEach(function (id) {
+        if (travail.utilises[id]) stock[id] = grille.stock[id]
+      })
+    }
+    let ambigus = grille.ambigus
     reseaux.push({
-      node_authorized: true, noeuds: grille.taille, providers: grille.providers,
+      node_authorized: true, p: grille.p, noeuds: grille.taille, providers: grille.providers,
       grid_epoch: grille.suivi == null ? undefined : grille.suivi.grille.numero,
       cpus: grille.cpus, cpus_partial: !!grille.cpusPartial,
       stock: stock, stock_ambigu: ambigus.slice(0, 64), stock_ambigu_total: ambigus.length,
@@ -3146,7 +3560,10 @@ function envoyerPatterns(joueur, travail) {
   for (let i = 0; i < travail.grilles.length; i++) {
     let grille = travail.grilles[i]
     let maintenant = grilleDe(travail, grille.acces)
-    if (maintenant == null || !grille.g.equals(maintenant)) return refuserPatterns(joueur, travail)
+    if (maintenant == null || !grille.g.equals(maintenant)
+        || coordonnees(positionEntite(grille.acces)).join(',') !== grille.p.join(',')) {
+      return refuserPatterns(joueur, travail)
+    }
   }
   const cpusComplets = travail.grilles.length > 0 && !travail.grillesPartielles
     && !travail.masques && !erreursServeur.length
@@ -3155,18 +3572,39 @@ function envoyerPatterns(joueur, travail) {
   let detailsRetires = false
   let grosStocks = true
   let json = ''
-  for (let essai = 0; essai < 9; essai++) {
+  let detailsCpu = true
+  for (let essai = 0; essai < 10; essai++) {
     json = JSON.stringify({
       v: 1, version_serveur: VERSION_SERVEUR, n: travail.n, debut: travail.debut,
       t: Date.now(), dimension: travail.dimension, joueur: travail.centre,
+      grid_scan: { seen: travail.grilles.length, limited: travail.grilles.length >= PATTERNS_RESEAUX_MAX },
+      ports: travail.ports, ports_partial: travail.portsPartiels || travail.refusAcces,
       reseaux: reseauxPatterns(travail, grosStocks), providers: travail.providers,
       pattern_format: 2, cpu_survey_complete: cpusComplets,
       patterns: patterns, patterns_omis: travail.omis, fluides: Object.keys(travail.fluides), masques: travail.masques,
       tronque: travail.tronque, stock_partiel: travail.stockPartiel, erreurs: erreursServeur
     })
     if (dansLimite(json)) break
-    if (essai === 0) {
-      // Préserver d'abord le relevé existant, y compris les attentes courtes.
+    // Garder les compteurs du CPU avant les ports et les gros stocks facultatifs.
+    if (travail.ports.length) {
+      // Ne couper que le suffixe nécessaire, jamais une ligne ou ses filtres.
+      // La mesure exacte en UTF modifié tient compte des noms non ASCII.
+      let excedent = longueur(json) - TAILLE_MAX
+      if (excedent < travail.octetsPorts) excedent = octetsUtf(json) - TAILLE_MAX
+      while (excedent > 0 && travail.ports.length) {
+        travail.ports.pop()
+        excedent -= travail.preuvesPorts.pop().taille
+      }
+      travail.portsPartiels = true
+      continue
+    }
+    if (grosStocks) {
+      travail.stockPartiel = true
+      grosStocks = false
+      continue
+    }
+    if (detailsCpu) {
+      detailsCpu = false
       let retire = false
       travail.grilles.forEach(function (g) {
         if (g.cpus) g.cpus.forEach(function (cpu) {
@@ -3178,10 +3616,7 @@ function envoyerPatterns(joueur, travail) {
       })
       if (retire) continue
     }
-    travail.stockPartiel = true
-    if (grosStocks) {
-      grosStocks = false
-    } else {
+    if (patterns.length) {
       // Les associations supprimées sont des occurrences, même avec plusieurs providers.
       // Retirer d'abord les détails facultatifs. Ne jamais couper une entrée de recette.
       if (travail.rejets > 32 && !detailsRetires) {
@@ -3211,7 +3646,7 @@ function envoyerPatterns(joueur, travail) {
       travail.utilises = gardes
       Object.keys(travail.fluides).forEach(function (id) { if (!gardes[id]) delete travail.fluides[id] })
       travail.tronque = true
-    }
+    } else break
   }
   if (!dansLimite(json)) return refuserPatterns(joueur, travail)
   const data = {}
@@ -3223,6 +3658,10 @@ function envoyerPatterns(joueur, travail) {
   data.n = parties
   joueur.sendData('assistant_ia_patterns', data)
   if (travail.suivi != null) {
+    for (let i = 0; i < travail.ports.length; i++) {
+      let memo = travail.preuvesPorts[i].memo
+      if (memo != null) travail.grilles[travail.ports[i].g].suivi.ports[memo.cle] = memo.preuve
+    }
     travail.suivi.grilles = travail.grilles.filter(g => g.suivi != null).map(g => g.suivi)
   }
 }
@@ -3243,7 +3682,9 @@ function etapeControle(travail) {
     return
   }
   const c = travail.controles[travail.controle++]
-  if (c.cpu != null) {
+  if (c.port != null) {
+    if (verifierPortMe(travail, c.port) !== true) travail.etape = 'refus'
+  } else if (c.cpu != null) {
     if (accesCpu(travail, c.grille, c.cpu) == null) travail.etape = 'refus'
   } else if (!accesProvider(travail, c.provider, c.lieu, c.g)) {
     travail.etape = 'refus'
@@ -3255,6 +3696,7 @@ function avancerPatterns(travail) {
   else if (travail.etape === 'classes') etapeClasses(travail)
   else if (travail.etape === 'providers') etapeProvider(travail)
   else if (travail.etape === 'stock') etapeStock(travail)
+  else if (travail.etape === 'ports') etapePorts(travail)
   else if (travail.etape === 'controle') etapeControle(travail)
 }
 

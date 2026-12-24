@@ -140,7 +140,7 @@ public final class PatternsSoloTest {
 
     static Catalogue catalogue(List<?> stock) throws Exception {
         Catalogue c = new Catalogue(api());
-        c.stocks.add(stock(c.api, new Grille(stock)));
+        c.stocks.add(stock(c, new Grille(stock)));
         return c;
     }
 
@@ -190,9 +190,7 @@ public final class PatternsSoloTest {
     static void variantesEtGrilles() throws Exception {
         Catalogue c = catalogue(List.of(new Object2LongMap.Entry<>(objet("v6").quoi(), 13L)));
         c.stocks.add(
-                stock(
-                        c.api,
-                        new Grille(List.of(new Object2LongMap.Entry<>(objet("v6").quoi(), 30L)))));
+                stock(c, new Grille(List.of(new Object2LongMap.Entry<>(objet("v6").quoi(), 30L)))));
         Details bon = details(variantes(7));
         Entree limite = variantes(256);
         Details complet = details(limite, limite);
@@ -346,6 +344,16 @@ public final class PatternsSoloTest {
         assert sansStock.get("stock_partiel").getAsBoolean();
         assert ligne(sansStock, 0).get(2).isJsonNull();
         assert objet(sansStock, "reseaux", 0).getAsJsonObject("stock").size() == 0;
+        Catalogue borne = catalogue(List.of());
+        borne.clesLues = CLES_STOCK_MAX - 1;
+        var uneCle = new Object2LongMap.Entry<>(EAU.quoi(), 99L);
+        Stock dernier = stock(borne, new Grille(List.of(uneCle)));
+        assert dernier.quantite("test:eau", true) == 99L;
+        Stock trop = stock(borne, new Grille(List.of(uneCle)));
+        assert trop.quantite("test:eau", true) == null;
+        borne.clesLues = CLES_STOCK_MAX - 1;
+        Stock partiel = stock(borne, new Grille(List.of(uneCle, uneCle)));
+        assert partiel.quantite("test:eau", true) == null;
         System.out.println("PASS stock");
     }
 

@@ -17,6 +17,20 @@ from tests.test_mcp_v3_networks_ae2 import FOUR, ONE, grid
 from tests.test_server_patterns import run as simulated_server
 
 
+def four_grids_19():
+    """Rejouer les quatre plus grandes de l’ancien serveur à partir du cas à cinq."""
+    data = simulated_server("identites-demande-cinq-grilles")["trame"]
+    assert len(data["reseaux"]) == 5 and not data["reseaux"][-1]["providers"]
+    data.update(
+        version_serveur=19, reseaux=data["reseaux"][:4], tronque=True, cpu_survey_complete=False
+    )
+    for k in ("grid_scan", "ports", "ports_partial"):
+        data.pop(k, None)
+    for g in data["reseaux"]:
+        g.pop("p", None)
+    return data
+
+
 class Timeline(Game):
     def setUp(self):
         super().setUp()
@@ -154,7 +168,7 @@ class Timeline(Game):
                 self.assertNotIn("trend", self.report(base + 40)["crafting_cpus"][0])
 
     def test_limit_to_the_four_largest_grids_keeps_only_verified_task_progress(self):
-        data = simulated_server("identites-demande-cinq-grilles")["trame"]
+        data = four_grids_19()
         self.assertEqual([g["noeuds"] for g in data["reseaux"]], [30, 9, 7, 5])
         self.assertTrue(data["tronque"])
         self.assertIs(data["cpu_survey_complete"], False)
@@ -442,7 +456,7 @@ class Timeline(Game):
 
 class NativeEvidence(unittest.TestCase):
     def test_four_grids_alone_do_not_prove_a_consistent_survey(self):
-        frame = simulated_server("identites-demande-cinq-grilles")["trame"]
+        frame = four_grids_19()
         grids = frame["reseaux"]
         for edit in (
             {"pattern_format": 1},
