@@ -1,5 +1,9 @@
 # Limites connues du MCP
 
+## V3.3
+
+Le [diagnostic des autocrafts](autocrafts-v33.md) ne connaît ni le provider choisi par AE2 ni la destination finale d’un transfert. Les trois compteurs exigent le script 19 sur un dédié. Les réserves, les plans trop grands, les clés complexes et les observations trop espacées peuvent laisser le diagnostic partiel. Un cycle long peut ressembler à un arrêt. Voir [les contrôles en jeu](mesures-v3.md).
+
 ## V3.2
 
 Le client 24 limite certaines listes EMI à trois membres. Pour les [circuits universels](recettes.md#circuits-universels), le lecteur sépare le candidat du registre local, l’export EMI et les alternatives de la carte. Sur les autres tags, consulter les variantes AE2 et le jeu avant de conclure à une absence.

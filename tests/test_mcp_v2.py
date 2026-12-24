@@ -145,8 +145,14 @@ class Diagnosis(Game):
         self.assertIn("ingredient_api", r["collection_errors"]["monde"])
         self.assertNotIn("OBEY", json.dumps(r))
         self.update("monde", v=15, erreurs=[])
-        self.update("etat", version_script=24, version_mod="1.0.0-shared.90")
-        self.assertEqual(self.call("game_status")["compatibility"]["status"], "matched")
+        for release in (90, 91, 92, 93):
+            mod = f"1.0.0-shared.{release}"
+            self.update("etat", version_script=24, version_mod=mod)
+            compat = self.call("game_status")["compatibility"]
+            self.assertEqual(compat["status"], "matched")
+            self.assertIn(mod, compat["supported_mod"])
+        self.update("etat", version_mod="1.0.0-shared.999")
+        self.assertEqual(self.call("game_status")["compatibility"]["different"], ["mod"])
         self.update("monde", session_monde="a" * 32)
         r = self.call("game_status")
         self.assertIsNone(r["compatibility"]["server"])

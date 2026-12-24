@@ -2,6 +2,19 @@
 
 Ce bilan est historique. Voir la [qualification V3](qualification-v3.md), la [comparaison V2 et V3](comparaison-v2-v3.md) ainsi que la [qualification V2](qualification-v2.md).
 
+## Rejouer la version 3.3
+
+```sh
+node --check serveur/assistant_ia_serveur.js
+python -m unittest -v tests.test_server_patterns tests.test_mcp_v33_diagnosis tests.test_mcp_v33_history tests.test_mcp_v33_machines
+python -m unittest discover -s tests -p 'test_mcp*.py' -v
+python -m tests.benchmarks.mcp_v33
+python -m monifactory_assistant.commands.mcp check
+python -m monifactory_assistant.commands.mcp doctor
+```
+
+Le test stdio lit la trame produite par le script exécuté avec un réseau simulé. Le suivi utilise de vraies bases SQLite temporaires. Vérifier séparément le chargement sous Rhino, les API natives et la réception sur une [tâche déjà active](autocrafts-v33.md). Un essai Node ne valide pas à lui seul la portée des fonctions sous Rhino.
+
 ## Rejouer la version 3.2
 
 Exécuter aussi les contrôles ci-dessous. Le banc AE2 compare les modes sur 1 000 définitions synthétiques et 100 providers. Les essais Java utilisent JDK 17. La [qualification](qualification-v3.md) distingue ces contrôles des essais sur copie.

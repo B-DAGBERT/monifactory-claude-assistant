@@ -1,25 +1,26 @@
-# V3.2 · Ce qu’il faut observer en jeu
+# V3.3 · Ce qu’il faut observer en jeu
 
-La version du lecteur apparaît dans `game_status.compatibility.mcp`, y compris quand Minecraft est fermé. Un nouveau client Codex utilise le code du dossier configuré. Un ancien processus peut conserver son schéma ou le verrou du collecteur. Pour les comparaisons longues, vérifier que le processus qui collecte connaît les modes de V3.1. Le jeu peut rester ouvert.
+La version du lecteur apparaît dans `game_status.compatibility.mcp`, y compris quand Minecraft est fermé. Un nouveau client Codex utilise le code du dossier configuré. Un ancien processus peut conserver son schéma ou le verrou du collecteur. Pour les comparaisons longues, vérifier que le processus qui collecte connaît les compteurs de V3.3. Le jeu peut rester ouvert.
 
 ## Premier relevé
 
 1. Garder l’assistant de jeu actif, rejoindre la partie et rester dans la dimension de la base. Pour les mesures rapprochées, se placer à deux chunks au plus des postes et stockages, dans les chunks chargés normalement. Ne rien modifier.
-2. En jeu, hors d’un écran, ouvrir le menu de l’assistant avec **Y** si le raccourci par défaut est conservé. Le refermer pour retrouver la visée et les relevés automatiques. Si le menu vient d’être ouvert, la même trame peut encore être affichée.
+2. Pour AE2, rester à quatre chunks au plus d’un nœud autorisé. Avec `shared.93`, la lecture se fait automatiquement même dans un menu, hors pause. Fermer le menu pour une mesure du bloc visé.
 3. Demander « Vérifie la version chargée, les dates et la couverture, puis fais un audit ». Un premier appel connecté démarre la collecte MCP. Garder le client MCP actif pendant la comparaison. L’assistant de jeu et le lecteur MCP ont deux rôles distincts.
-4. Si nécessaire, rouvrir le menu après au moins **30 s à 20 TPS pour la base**, **20 s pour AE2**. Le client impose 20 secondes et le script dédié 600 et 400 ticks respectivement. Un serveur ralenti, un scan encore en cours ou une transmission en retard peuvent allonger ce délai. Confirmer deux dates et révisions différentes. Les périodes automatiques sont de trois minutes pour la base et cinq pour les patterns, écran fermé pour ces derniers.
+4. Confirmer deux dates et révisions différentes. La base est demandée toutes les trois minutes. Le JAR `shared.93` demande les patterns toutes les 60 s et rapproche la demande suivante à 30 s quand un CPU visible est occupé. Avec `shared.92`, le délai automatique était de cinq minutes, écran fermé. **Y** reste une relance facultative. Le client impose au moins 20 s entre deux demandes et le script dédié impose 600 ticks pour la base et 400 pour AE2. La charge du serveur et la transmission peuvent allonger ces délais.
 
 Les preuves fraîches expirent après 4 s pour l’identité Forge, 5 s pour l’état joueur, 2,5 s pour l’inventaire synchronisé, 15 s pour le voisinage, 240 s pour la base et 360 s pour les patterns. Les scans de base sont progressifs. Lire aussi les dates individuelles et l’écart entre sources.
 
 ## Faut-il mettre à jour le serveur dédié ?
 
-| Observation actuelle                                  | Décision                                                                                                                                                                                |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Partie non confirmée ou `readiness.server_18=unknown` | Relever la version du voisinage en jeu.                                                                                                                                                 |
-| Serveur 16 ou plus ancien                             | Les témoins d’identité arrivent en 16. Les motifs de rejet par provider, les variantes étendues et les retours attendus requièrent au moins le script 17.                               |
-| `server_17=reported`                                  | Le lecteur corrigé affiche les providers et CPU autorisés même si d’autres providers sont exclus. Passer au script 18 pour lire les Pattern Cores de l’Assembler Matrix.                |
-| `server_18=reported`                                  | Vérifier les dates, les droits et la concordance de `base_server` et `patterns_server`. Chercher le bloc `expatternprovider:assembler_matrix_pattern` dans les providers de `coverage`. |
-| Versions en conflit ou inconnues                      | Attendre des relevés concordants et vérifier les empreintes des scripts avant de décider.                                                                                               |
+| Observation actuelle                                  | Décision                                                                                                                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Partie non confirmée ou `readiness.server_19=unknown` | Relever la version du voisinage en jeu.                                                                                                                                  |
+| Serveur 16 ou plus ancien                             | Les témoins d’identité arrivent en 16. Les motifs de rejet par provider, les variantes étendues et les retours attendus requièrent au moins le script 17.                |
+| `server_17=reported`                                  | Le lecteur corrigé affiche les providers et CPU autorisés même si d’autres providers sont exclus. Passer au script 18 pour lire les Pattern Cores de l’Assembler Matrix. |
+| `server_18=reported`                                  | Le Pattern Core de la Matrix est pris en charge. Installer le script 19 pour le détail des réserves et des sorties de Crafting Status.                                   |
+| `server_19=reported`                                  | Attendre `base_server=19` et `patterns_server=19`. Sur une tâche existante, contrôler `crafting_status_seen` et [les lignes de composants](autocrafts-v33.md).           |
+| Versions en conflit ou inconnues                      | Attendre des relevés concordants et vérifier les empreintes des scripts avant de décider.                                                                                |
 
 Le conseil `server_18_for_matrix` suppose que le serveur 17 signale des exclusions et que la base montre un Pattern Core. Le nombre de providers exclus ne suffit pas à les attribuer à la Matrix. Aucune modification de droits n’est nécessaire pour ce contrôle.
 

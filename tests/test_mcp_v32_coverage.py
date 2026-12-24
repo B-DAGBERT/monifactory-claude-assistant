@@ -88,7 +88,7 @@ class ProviderCoverage(Game):
         )
         self.assertEqual(result["observations"][0]["rejections"][0]["variants"], 257)
         self.assertTrue(status["readiness"]["cpu_coverage_complete"])
-        self.assertEqual(status["readiness"]["server_18"], "reported")
+        self.assertEqual(status["readiness"]["server_19"], "reported")
         self.assertEqual(status["readiness"]["patterns_omitted"], 4)
         self.assertEqual(status["readiness"]["identified_jobs_seen"], 1)
         self.assertEqual(job["observations"][0]["job"]["waiting"][0]["amount"], 2)
@@ -98,7 +98,7 @@ class ProviderCoverage(Game):
         block = "expatternprovider:assembler_matrix_pattern"
         self.data["base"]["me"] = [{"p": [10, 64, 2], "b": block}]
         masked = run("identites-demande-matrice-cache")["trame"]
-        for version in (17, 18):
+        for version in (17, 18, 19):
             with self.subTest(version=version):
                 self.store(dict(masked, version_serveur=version))
                 status = self.svc.call("game_status", options(detail="summary"))
@@ -106,7 +106,7 @@ class ProviderCoverage(Game):
                 self.assertEqual(
                     "server_18_for_matrix" in status["readiness"]["next_checks"], version == 17
                 )
-                self.assertEqual(status["compatibility"]["recommended_server"], 18)
+                self.assertEqual(status["compatibility"]["recommended_server"], 19)
                 self.assertIn(version, status["compatibility"]["supported_server"])
                 self.assertEqual(self.call("jobs")["job_tracking"]["identified"], 1)
                 self.assertEqual(self.call()["pattern_coverage"]["masked_providers"], 1)
@@ -194,7 +194,7 @@ class ProviderCoverage(Game):
         good = run("identites-demande-v17-masque")["trame"]
         for edit in (
             {"version_serveur": 16},
-            {"version_serveur": 19},
+            {"version_serveur": 20},
             {"v": True},
             {"pattern_format": 1},
             {"droits_indisponibles": True},

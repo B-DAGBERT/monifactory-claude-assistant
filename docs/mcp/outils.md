@@ -13,7 +13,7 @@ Tous acceptent `detail` parmi `summary`, `normal` (défaut) et `detailed`, `limi
 | `stock`       | `source` parmi `all`, `personal`, `me`, `container`, `machine`, `history`. `item`, `position` et `quantity` facultatifs.                                                                                          | `{"item":"gtceu:diamond_dust","quantity":1000}`                                                       |
 | `recipes`     | `item` obligatoire, texte anglais, ID ou #tag. `quantity` et `sort` parmi `stock`, `time`, `energy`, `cost`, `machines` et `yield`.                                                                               | `{"item":"gtceu:exquisite_diamond_gem","quantity":100,"sort":"time"}`                                 |
 | `power`       | `position` facultative, sinon tous les réseaux. `simulation` peut fixer ampères, charges EU/t, simultanéité, réserve et production.                                                                               | `{"position":[10,65,20],"simulation":{"amps":[{"position":[9,65,20],"amps":4}],"simultaneous":true}}` |
-| `patterns`    | `mode` parmi `analysis` par défaut, `coverage`, `variants` et `jobs`. Sortie ou recette exacte facultative en analyse. `quantity` seulement pour une sortie en analyse.                                           | `{"item":"ae2:cell_component_16k","quantity":2}`                                                      |
+| `patterns`    | `mode` parmi `analysis` par défaut, `coverage`, `variants`, `jobs` et `diagnosis`. `quantity` seulement pour une sortie en analyse. `component` et `position` seulement en diagnostic.                            | `{"mode":"diagnosis","item":"ae2:cell_component_16k"}`                                                |
 | `multiblocks` | `position` de contrôleur ou de pièce facultative, `simulation` pour les entrées, les dimensions extérieures et la propreté.                                                                                       | `{"simulation":{"compare_cleanroom":true,"size":[9,7,9],"cleanliness":0}}`                            |
 | `transport`   | `position` de départ ou bloc visé, `kind` parmi `item` et `fluid`, `item` facultatif, `depth` de 1 à 128, par défaut 48 sauts par segment.                                                                        | `{"position":[10,64,5],"kind":"item","item":"gtceu:raw_diamond"}`                                     |
 | `production`  | Un produit exact, une position ou le poste visé. Quantité finie ou cadence. Voir les hypothèses V3.                                                                                                               | `{"item":"gtceu:graphite_dust","target_per_min":120,"detail":"detailed"}`                             |
@@ -165,6 +165,12 @@ Pour `power`, exemple de trois départs différés, à des positions fictives. L
 ```
 
 `patterns.autocraft` simule une nouvelle commande. Suivre `first_gap.path`, `providers` et `cpu` dans la même grille. `stock_conflict` écarte les comptes incompatibles. Les champs `blocked_job` et `result_returned` restent inconnus sans preuve spécifique. `mining` avec `intent=obtain` privilégie les stocks visibles. Avec `mine`, le journal des filons est prioritaire. `audit` permet de remonter d’une intervention à sa preuve, si elle tient dans la réponse. L’ordre ne suppose aucun objectif réactivé.
+
+## V3.3 · Autocraft en attente
+
+Le [mode `diagnosis`](autocrafts-v33.md) examine les tâches en cours sans EMI. Filtrer les CPU par `position`, les produits finaux par `item` ou les compteurs par `component`. Les identifiants sont exacts. La position vise le CPU. Les coordonnées des providers et machines voisines sont dans `routes`.
+
+Le détail `summary` donne une ligne par CPU sélectionné et son premier contrôle. Les deux autres niveaux ajoutent les lignes des composants. `job_tracking` résume la sélection avant pagination. Si un composant est absent, la couverture des CPU ne garantit pas celle des composants. Une sélection vide garde alors `jobs_seen=null`.
 
 ## V3.2 · Couverture AE2
 

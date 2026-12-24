@@ -6,7 +6,7 @@ from collections import Counter
 
 from .recipes import identifier, number, position
 
-FORMAT_2_SERVERS = (17, 18)
+FORMAT_2_SERVERS = (17, 18, 19)
 
 REASONS = frozenset(
     {
@@ -35,6 +35,16 @@ def extended(data):
     )
 
 
+def withheld(raw):
+    """Un refus sur un élément individuel ne peut pas être contourné par une autre vue."""
+    return (
+        raw.get("node_authorized", True) is not True
+        or raw.get("droits_indisponibles", False) is not False
+        or raw.get("masques", 0) != 0
+        or raw.get("blocs_masques", []) != []
+    )
+
+
 def provider_masks(data):
     """Nombre de providers déjà exclus par le producteur, ou None si l'accès est incertain."""
     if data.get("droits_indisponibles", False) is not False or data.get("blocs_masques", []) != []:
@@ -42,7 +52,7 @@ def provider_masks(data):
     masked = number(data.get("masques", 0))
     if not masked:
         return masked
-    # Sur les dédiés 17 et 18, etapeProvider saute le candidat AVANT de lire ses cartes.
+    # Sur les dédiés 17 à 19, etapeProvider saute le candidat AVANT de lire ses cartes.
     # Un refus à la revalidation remplace au contraire toute la trame par un avis vide.
     return masked if _valid_selection(data, masked) else None
 
@@ -213,7 +223,7 @@ def counts(data, survey, detail=None):
         limits.append("CONFLICT Les comptes par provider ne concordent pas avec la trame.")
     if not modern:
         limits.append(
-            "Sans le format 2, un écart peut aussi venir de doublons. Les serveurs 17 et 18 précisent les motifs."
+            "Sans le format 2, un écart peut aussi venir de doublons. Les serveurs 17 à 19 précisent les motifs."
         )
     elif rejected:
         limits.append(

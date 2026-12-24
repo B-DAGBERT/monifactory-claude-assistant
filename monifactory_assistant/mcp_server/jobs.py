@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from collections import Counter
+from itertools import islice
 
+from . import crafting_status
 from .pattern_coverage import FORMAT_2_SERVERS, grid_limit_reached, provider_masks
 from .recipes import identifier, number, position
+from .snapshots import digest
 
 MAX_CPUS = 64
 MAX_SAMPLES = 20
@@ -61,7 +64,7 @@ def cpu_samples_allowed(data, status):
             and not data.get("patterns_omis")
             and "cpu_survey_complete" not in data
         )
-    # Les scripts 17 et 18 invalident leur témoin global quand ils limitent
+    # Les scripts 17 à 19 invalident leur témoin global quand ils limitent
     # les grilles ou écartent un provider avant lecture.
     # Les clusters publiés ont toutefois été contrôlés individuellement à l'envoi.
     if masked or grid_limit_reached(data):
@@ -106,8 +109,67 @@ def waiting(raw_job):
     return dict(details, waiting=[v for v in kept.values() if v], waiting_partial=True)
 
 
+_EPISODE_LIMIT = 4
+_MAX_RETURNS = crafting_status.MAX_ENTRIES + MAX_WAITING
+
+
+def _visible_returns(job):
+    """Les deux témoins sont déjà projetés par le lecteur, sans recopier les données natives."""
+    for row in job.get("waiting", [])[:MAX_WAITING]:
+        yield row, row["amount"]
+    for row in job.get("crafting_status", {}).get("entries", [])[: crafting_status.MAX_ENTRIES]:
+        if row.get("active"):
+            yield row, row["active"]
+
+
+def return_unchanged_ms(cpu, item, unit, amount):
+    """Durée du suffixe comparable, pour la clé et la quantité actuellement visibles."""
+    for row, n in _visible_returns(cpu.get("job", {})):
+        if (row["item"], row["unit"], n) == (item, unit, amount):
+            return row.get("return_unchanged_ms")
+    return None
+
+
+def _counters(job):
+    """Aucune quantité intermédiaire persistée. L'ordre des lignes est sans portée."""
+    status = job.get("crafting_status", {})
+    if (
+        len(status.get("entries", [])) > crafting_status.MAX_ENTRIES
+        or len(job.get("waiting", [])) > MAX_WAITING
+    ):
+        return {}
+    values = {
+        (r["item"], r["unit"]): (r.get("stored"), r.get("active"), r.get("pending"))
+        for r in crafting_status.components(job)
+    }
+    complete = (
+        status.get("partial") is False
+        and not status.get("conflict")
+        and len(values) == len(status.get("entries", []))
+        and all(None not in counters for counters in values.values())
+    )
+    tasks = number(job.get("tasks_count"))
+    if not values and tasks is None and not complete:
+        return {}
+    # Une sonde partielle dont les clés ou les compteurs lisibles changent n'établit
+    # aucune consommation. À couverture complète, une apparition est comparable.
+    scope = (
+        None
+        if complete
+        else sorted((k, tuple(n is not None for n in v)) for k, v in values.items())
+    )
+    result = {
+        "view": digest((scope, tasks is not None)),
+        "values": digest((sorted(values.items()), tasks)),
+        "returns": sorted(digest((*k, v[1])) for k, v in values.items() if v[1]),
+    }
+    if complete and not result["returns"] and any(v[2] for v in values.values()):
+        result["pending_only"] = True
+    return result
+
+
 def sample(rows):
-    """Ne pas conserver les attentes natives, l'état des stocks ou le contenu du plan."""
+    """Conserver les identités, le compteur final et les empreintes des mesures intermédiaires."""
     return [
         {
             **{
@@ -127,10 +189,32 @@ def sample(rows):
                 k: v
                 for k, v in row.get("job", {}).items()
                 if k in ("item", "unit", "job_epoch", "amount", "total", "progress", "elapsed_ms")
-            },
+                or k == "suspended"
+                and type(v) is bool
+            }
+            | _counters(row.get("job", {})),
         }
         for row in rows
     ]
+
+
+def _valid_counters(job):
+    if "suspended" in job and type(job["suspended"]) is not bool:
+        return False
+    if not any(k in job for k in ("returns", "view", "values", "pending_only")):
+        return True  # Trame antérieure à la V3.3, aucun témoin supplémentaire.
+    keys = job.get("returns")
+    return (
+        isinstance(keys, list)
+        and len(keys) <= _MAX_RETURNS
+        and type(job.get("pending_only", False)) is bool
+        and not (keys and job.get("pending_only"))
+        and all(
+            isinstance(s, str) and len(s) == 24 and not set(s).difference("0123456789abcdef")
+            for s in (job.get("view"), job.get("values"), *keys)
+        )
+        and len(keys) == len(set(keys))
+    )
 
 
 def by_position(rows, captured):
@@ -149,6 +233,7 @@ def by_position(rows, captured):
             or type(row.get("busy")) is not bool
             or type(row.get("active")) is not bool
             or not isinstance(row.get("job", {}), dict)
+            or not _valid_counters(row.get("job", {}))
         ):
             return {}
         frame[tuple(pos)] = row
@@ -190,24 +275,91 @@ def _transition(old, current):
     ):
         return None
     span = current["sample_ms"] - old["sample_ms"]
+    elapsed = b["elapsed_ms"] - a["elapsed_ms"]
+    # AE2 ElapsedTimeTracker cesse de compter quand tout le travail lancé est terminé.
+    # Seuls des témoins positifs aux deux extrémités justifient ce cas particulier.
+    frozen = (
+        confirmed
+        and elapsed == 0
+        and a["progress"] == b["progress"]
+        and (
+            a.get("suspended") is b.get("suspended") is True
+            or a.get("pending_only") is b.get("pending_only") is True
+        )
+    )
     if (
         not 0 < span <= MAX_GAP_MS
-        or b["elapsed_ms"] <= a["elapsed_ms"]
+        or not frozen
+        and (elapsed <= 0 or abs(elapsed - span) > (1500 if confirmed else 0))
         or b["progress"] < a["progress"]
         or b["progress"] > b["total"]
-        or abs(b["elapsed_ms"] - a["elapsed_ms"] - span) > (1500 if confirmed else 0)
     ):
         return None
     return span, b["progress"] - a["progress"], confirmed
 
 
+def _episodes(cpu, intervals):
+    """Résumer les intervalles joints, puis dater seulement les retours visibles à présent."""
+    trend = cpu["trend"]
+    episodes = []
+    plateau = stable = 0
+    changed = None
+    for old, new, span, delta in reversed(intervals):
+        comparable = old.get("view") == new.get("view")
+        changed = old["values"] != new["values"] if comparable and "view" in old else None
+        if new.get("suspended"):
+            state = "suspended"
+        elif old.get("suspended"):
+            state = "resumed" if new.get("suspended") is False else "coverage_changed"
+        elif delta:
+            state = "resumed" if plateau >= PLATEAU_MS else "advanced"
+        elif not comparable or ("suspended" in old) != ("suspended" in new):
+            state = "coverage_changed"
+        elif changed:
+            state = "components_changed"
+        else:
+            state = "unchanged"
+        plateau = plateau + span if state == "unchanged" else 0
+        stable = stable + span if changed is False else 0
+        if not episodes or episodes[-1]["state"] != state:
+            episodes.append({"state": state, "span_ms": 0, "progress_delta": 0})
+        episodes[-1]["span_ms"] += span
+        episodes[-1]["progress_delta"] += delta
+    trend["plateau_ms"] = plateau
+    trend["episodes"] = episodes[-_EPISODE_LIMIT:]
+    if len(episodes) > _EPISODE_LIMIT:
+        trend["episodes_truncated"] = True
+    if changed is not None:
+        trend.update(components_changed=changed, components_unchanged_ms=stable)
+    if intervals[0][0]["elapsed_ms"] == intervals[0][1]["elapsed_ms"]:
+        trend["elapsed_frozen"] = True
+
+    # Même clé, unité et quantité sur toutes les mesures du suffixe, hors suspension.
+    visible = set(intervals[0][1].get("returns", []))
+    durations = Counter()
+    for old, new, span, _ in intervals:
+        if not visible or old.get("suspended") or new.get("suspended"):
+            break
+        visible.intersection_update(old.get("returns", []))
+        for token in visible:
+            durations[token] += span
+    for row, amount in _visible_returns(cpu["job"]):
+        token = digest((row["item"], row["unit"], amount))
+        if token in durations:
+            row["return_unchanged_ms"] = durations[token]
+
+
 def compare(report, frames, *, allow_legacy=False):
     """Parcourir les trames jointives en remontant le temps, arrêt à la première rupture."""
     for cpu in report["crafting_cpus"]:
+        cpu.pop("trend", None)
         if not cpu.get("job"):
             continue
-        previous = cpu
-        for count, frame in enumerate(frames, 2):
+        for row, _ in _visible_returns(cpu["job"]):
+            row.pop("return_unchanged_ms", None)
+        previous = sample([cpu])[0]
+        intervals = []
+        for count, frame in enumerate(islice(frames, MAX_SAMPLES - 1), 2):
             old = frame.get(tuple(cpu["position"]))
             change = _transition(old, previous) if old else None
             if not change:
@@ -236,8 +388,12 @@ def compare(report, frames, *, allow_legacy=False):
             trend.update(samples=count, window_ms=duration, window_progress_delta=delta)
             if count == 2 or not delta:
                 trend["unchanged_ms"] = 0 if delta else duration
+            intervals.append((old["job"], previous["job"], span, moved))
             previous = old
-        unchanged = cpu.get("trend", {}).get("unchanged_ms", 0)
+        if not intervals:
+            continue
+        _episodes(cpu, intervals)
+        unchanged = cpu["trend"]["plateau_ms"]
         job = cpu["job"]
         if unchanged >= PLATEAU_MS and job["progress"] < job["total"] and not job.get("suspended"):
             report["diagnosis"].append(
@@ -294,19 +450,25 @@ def annotate_jobs(report, data, survey=None):
         trend = cpu.get("trend", {})
         if trend.get("same_job_confirmed"):
             states[trend["status"]] += 1
+        has_returns = any(_visible_returns(job))
         if not cpu["active"]:
             cpu["next_check"] = "Vérifier que le CPU est actif et relié au réseau."
         elif job.get("suspended"):
             cpu["next_check"] = "Vérifier si la suspension de cette tâche est volontaire."
-        elif trend.get("unchanged_ms", 0) >= PLATEAU_MS and progress < total:
+        elif (
+            trend.get("plateau_ms", 0) >= PLATEAU_MS
+            and total
+            and progress is not None
+            and progress < total
+        ):
             cpu["next_check"] = (
                 "Contrôler les entrées, la machine desservie et le retour du produit."
             )
-        elif job.get("waiting"):
+        elif has_returns:
             cpu["next_check"] = "Suivre les retours attendus sur cette grille."
-        if job.get("waiting"):
+        if has_returns:
             states["waiting"] += 1
-            for entry in job["waiting"]:
+            for entry in job.get("waiting", []):
                 key = (cpu["grid"], entry["item"], entry["unit"])
                 entry["candidate_providers"] = requests.setdefault(key, [])
     if requests:

@@ -28,15 +28,25 @@ identités correspondent. Une trame ancienne sans identité conserve l’inventa
 
 Le client lit les Drawers synchronisés à proximité. Les autres indicateurs proviennent du serveur intégré ou, à distance, du script serveur avec le script client 20. Depuis la version 9 du script serveur, chaque face connectée des câbles AE2 peut porter un repère. La version 10 envoie un repère par bloc de câble GregTech, sur une ligne de huit champs dont le dernier code les faces occupées par les connexions. Le client ignore les repères de câbles GregTech d’un script serveur plus ancien. Depuis la version 13, le script serveur marque les [canaux AE2 libres](reseau-me.md#canaux-sur-les-câbles) avec un `+` ou indique `?` si le trajet est inconnu. Le client ignore les anciens compteurs de consommation AE2 sans signe. Le ticket de présence contient les options demandées. Le relevé distant réutilise le parcours des chunks chargés et ses contrôles d’accès. Le serveur privilégie les repères proches, à distance égale par coordonnées, option et face. Un paquet contient au plus 180 lignes et 20 000 caractères. Le client vérifie le ticket, la dimension, la distance et l’identité du bloc. Un changement de monde ou d’options invalide le relevé. À expiration, les anciens indicateurs disparaissent. Le rendu utilise le dernier relevé reçu.
 
+## Compteurs des autocrafts
+
+Le serveur dédié 19 ajoute `job.crafting_status` dans le canal existant `assistant_ia_patterns`. Le client 24 et `PatternsMe` conservent les lignes avec la portée de connexion. Au retour au menu ou au changement de monde, les anciennes mesures cessent d’être comparables. Vérifier `tests.test_server_patterns`, `tests.test_mcp_v33_history` et le [passage du serveur au lecteur](../mcp/collecte.md#crafting-status-du-serveur-19).
+
 ## Lecture des pièces GregTech
 
 Dans `EchangesKubeJS.ReleveMonde`, la peinture est un complément local à la
-trame marquée du serveur 16 ou 17 avec `shared.92`. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
+trame marquée du serveur 16 ou 17 avec `shared.92` ou `shared.93`. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
 consulte uniquement les BlockEntities autorisées déjà chargées. Une nouvelle
 trame ou une déconnexion annule le rappel précédent. Vérifier la révocation,
 le changement de bloc et la reconnexion avec `tests.test_mcp_ports`, puis
 [contrôler le trajet natif](../mcp/collecte.md#peinture-des-bus-et-hatches-gregtech)
 en solo et sur une copie multijoueur.
+
+## Relevés automatiques AE2
+
+[Touches.tick](../../mod/src/main/java/fr/assistantia/Touches.java) appelle [PatternsMe.tick](../../mod/src/main/java/fr/assistantia/PatternsMe.java) même si un menu est ouvert. Avec `shared.93`, une vraie pause du jeu suspend les demandes automatiques. Une réponse publiée dans le monde, la connexion et la dimension courants peut rapprocher le relevé suivant de 60 à 30 s si une grille autorisée signale un CPU occupé. La déconnexion vide la demande en attente et réinitialise la cadence. Le canal KubeJS, les droits et les dates de validité restent inchangés.
+
+Rejouer `tests.test_logout_world_references`, `tests.test_mcp_v32_solo`, `tests.test_server_patterns`, `tests.test_mcp_ports` et `tests.test_mcp_v2`. Sur copie avec l’assistant actif, vérifier deux dates ME successives sans appuyer sur Y, notamment avec un écran hors pause ouvert. Distinguer une grille au repos d’un CPU déjà occupé.
 
 ## Tests à lancer
 

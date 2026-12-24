@@ -1,5 +1,22 @@
 # Qualification du MCP Monifactory V3
 
+## V3.3 · Diagnostic des autocrafts · 24 décembre 2026
+
+**Lecteur et script 19 validés localement. Réception sur le serveur distant à confirmer.** Le [guide de diagnostic](autocrafts-v33.md) décrit les quantités internes, les machines candidates et l’historique. La migration depuis le serveur 18 change [un seul fichier KubeJS](installation.md#migration-v3-du-lecteur-local). Le JAR `shared.93` apporte séparément la cadence automatique dans les menus.
+
+| Fichier                                                      | SHA-256                                                            |
+| ------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `Monifactory-serveur-19.zip`                                 | `c3074fc2152a1810fd2023780ff631ac429fda52bde4067c0b8df5a1f94d55bd` |
+| `kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js` | `cc0e647c6a6af6954dff45f1d669849c52a163eac1b2efe148081260e1dc5034` |
+
+- **Copie dédiée locale** sous Forge 47.4.13, isolée sur la boucle locale et arrêtée après contrôle. Le script 19 a été chargé et rechargé avec KubeJS. Quatre essais ont vérifié deux providers dont un Pattern Core de l’Assembler Matrix, une exclusion partielle, un refus global et le retour des droits. Le réseau AE2, la Matrix et le CPU au repos étaient natifs. L’autorisation et la réception du message étaient simulées. Les trois lectures du CPU au repos ont rendu zéro. Les inventaires étaient accessibles.
+- **Tâche simulée sous Rhino** avec des clés et un `KeyCounter` du pack. Le banc a vérifié trois Coal en réserve, deux Stick attendus, quatre Torch en attente de démarrage et 1 250 mB de Water en réserve avec 450 mB attendus. La 33ᵉ tentative d’ajout a interrompu le parcours borné. Le script corrige aussi une déclaration de fonction dans un bloc `try` que Rhino pouvait laisser inaccessible en version 18.
+- **Contrats locaux** avec trame JavaScript simulée, vrai transport stdio, historique SQLite temporaire et comparaisons de mesures. Les 39 tests des trois modules V3.3 couvrent les filtres, les coupures de droits et d’identité, les variantes, les pauses, les reprises et la distinction entre sortie physique et dernière recette. Les contrôles `check` et `doctor` retrouvent les douze outils.
+- **Charge synthétique** avec quatre grilles, 64 CPU occupés et 32 lignes par tâche. Les 2 112 lignes ont été lues une fois chacune sur 43 pages détaillées. La médiane locale a été de 16,5 ms par page avec horloge d’observation fixe. Les 64 résumés ont tenu sur huit pages et le filtre CPU et composant sur une seule page. Ce banc mesure le lecteur Python hors transport. Il ne chiffre ni le temps de tick du serveur ni le délai en jeu.
+- **Vérification en partie à faire après migration** sur une tâche existante. Confirmer les trois versions serveur concordantes et une valeur positive de `crafting_status_seen`. Comparer les lignes de Crafting Status et la progression sur plusieurs relevés de la même commande. Un CPU au repos ne suffit pas pour qualifier ce trajet.
+
+Voir les [commandes reproductibles](tests.md#rejouer-la-version-33).
+
 ## Vérification en partie du serveur 18 · 23 décembre 2026
 
 **La réception est confirmée sur le dédié.** Les trois sources du voisinage, de la base et des patterns annoncent la version 18 avec le client 24 et le mod `shared.92`. La comparaison des positions de la base et des providers vérifie la présence des Pattern Cores. Les cartes lisibles et les rejets assortis d’une recette sont distingués des sorties avec NBT sans identifiant de recette. Le doublon est compté séparément. La couverture des cartes reste partielle.

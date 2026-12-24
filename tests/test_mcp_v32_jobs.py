@@ -446,7 +446,7 @@ class NativeEvidence(unittest.TestCase):
         grids = frame["reseaux"]
         for edit in (
             {"pattern_format": 1},
-            {"version_serveur": 19},
+            {"version_serveur": 20},
             {"tronque": False},
             {"cpu_survey_complete": None},
             {"droits_indisponibles": True},

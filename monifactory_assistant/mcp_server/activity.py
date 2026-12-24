@@ -51,30 +51,38 @@ def chronological(db, s, kind, t):
         raise Unavailable(message)
 
 
-def _compact(payload, location):
+def _compact(payload, location, positions=None):
     # Borne mémoire sur les projections décodées, indépendamment de la taille des scans.
     rows = json.loads(payload)
     machines = sorted(
-        (r for r in rows if "state" in r[2] and (location is None or tuple(r[0]) == location)),
+        (
+            r
+            for r in rows
+            if "state" in r[2]
+            and (location is None or tuple(r[0]) == location)
+            and (positions is None or tuple(r[0]) in positions)
+        ),
         key=lambda r: (r[0], r[1]),
     )
+    if positions is not None:
+        return machines[:MAX_MACHINES]
     stores = sorted((r for r in rows if "stock" in r[2]), key=lambda r: (r[0], r[1]))
     return machines[: MAX_MACHINES + 1] + stores[: MAX_STORES + 1]
 
 
-def recent(db, s, t, payload, seconds=60, location=None):
+def recent(db, s, t, payload, seconds=60, location=None, *, positions=None):
     """La trame lue en direct remplace celle du collecteur à la même date."""
     chronological(db, s, "monde", t)
     if len(payload) > MAX_FRAME or not 0 <= s.now - t <= MAX_INTERVAL:
         return []
-    frames = [(t, _compact(payload, location))]
+    frames = [(t, _compact(payload, location, positions))]
     for stamp, raw in db.execute(
         "SELECT t,payload FROM frames WHERE scope=? AND kind='monde' AND t>=? AND t<? ORDER BY t DESC LIMIT ?",
         (s.key, s.now - seconds * 1000, t, MAX_SAMPLES),
     ):
         if len(raw) > MAX_FRAME or len(frames) >= MAX_SAMPLES:
             return []
-        frames.append((stamp, _compact(raw, location)))
+        frames.append((stamp, _compact(raw, location, positions)))
     return frames
 
 

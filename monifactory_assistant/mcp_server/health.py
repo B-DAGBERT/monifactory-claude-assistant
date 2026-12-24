@@ -6,11 +6,12 @@ import re
 from collections import Counter
 
 from . import __version__, jobs
-from .ports import PAINT_MOD, PREVIOUS_PAINT_MOD
+from .ports import PAINT_MODS, PREVIOUS_PAINT_MOD
 from .recipes import number
 from .snapshots import Source, digest
 
-EXPECTED = {"client": 24, "server": 15, "mod": PAINT_MOD}
+SUPPORTED_MODS = ("1.0.0-shared.90", PREVIOUS_PAINT_MOD, *PAINT_MODS)
+EXPECTED = {"client": 24, "server": 15, "mod": SUPPORTED_MODS[-1]}
 
 
 def categories(values):
@@ -58,6 +59,8 @@ def readiness(world=None, base=None, me=None, conflict=False):
         "server_16": compare(16),
         "server_17": compare(17),
         "server_18": compare(18),
+        "server_19": compare(19),
+        "crafting_status_seen": None,
         "pattern_format": number((me or {}).get("pattern_format")),
         "patterns_omitted": number((me or {}).get("patterns_omis")),
         "base_server": number((base or {}).get("version_serveur")),
@@ -83,6 +86,8 @@ def readiness(world=None, base=None, me=None, conflict=False):
         checks.append("server_16_for_identity")
     if version and version < 17:
         checks.append("server_17_for_pattern_diagnostics")
+    if (version or result["patterns_server"]) in (15, 16, 17, 18):
+        checks.append("server_19_for_crafting_status")
     if base:
         result["active_tick_counters"] = sum(
             number(m.get("active_ticks")) is not None for m in base["machines"]
@@ -91,6 +96,14 @@ def readiness(world=None, base=None, me=None, conflict=False):
             checks.append("machine_identity")
     if me:
         cpus, _ = _cpu_status(me, None, {}, limit=jobs.MAX_CPUS)
+        status_count = sum(
+            bool(cpu.get("job", {}).get("crafting_status", {}).get("entries"))
+            for cpu in cpus["crafting_cpus"]
+        )
+        if status_count:
+            result["crafting_status_seen"] = status_count
+        if result["patterns_server"] == 19 and cpus["busy_seen"] and not status_count:
+            checks.append("check_crafting_status")
         cpu_samples = not (
             cpus["cpus_partial"]
             or cpus["cpus_truncated"]
@@ -173,8 +186,8 @@ def producers(s):
         for k, v in versions.items()
         if v is not None
         and v != EXPECTED[k]
-        and not (k == "server" and v in (16, 17, 18))
-        and not (k == "mod" and v in ("1.0.0-shared.90", PREVIOUS_PAINT_MOD))
+        and not (k == "server" and v in (16, 17, 18, 19))
+        and not (k == "mod" and v in SUPPORTED_MODS)
     ]
     status = "unknown" if None in versions.values() else "matched"
     if mismatch:
@@ -227,9 +240,9 @@ def producers(s):
             "expected": EXPECTED,
             "status": status,
             "different": mismatch,
-            "supported_server": [15, 16, 17, 18],
-            "recommended_server": 18,
-            "supported_mod": ["1.0.0-shared.90", PREVIOUS_PAINT_MOD, PAINT_MOD],
+            "supported_server": [15, 16, 17, 18, 19],
+            "recommended_server": 19,
+            "supported_mod": list(SUPPORTED_MODS),
         },
         "collection_errors": errors,
         "catalog": catalog,

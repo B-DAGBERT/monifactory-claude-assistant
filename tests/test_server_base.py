@@ -79,8 +79,8 @@ class ServerBaseSurveyTests(unittest.TestCase):
         self.assertIn("assistant_ia_base", self.sent["canaux"])
         self.assertNotIn("assistant_ia_reseau", self.sent["canaux"])
         self.assertNotIn("assistant_ia_reseau", source)
-        self.assertRegex(source, r"(?m)^const VERSION_SERVEUR = 18$")
-        self.assertEqual(self.frame["version_serveur"], 18)
+        self.assertRegex(source, r"(?m)^const VERSION_SERVEUR = 19$")
+        self.assertEqual(self.frame["version_serveur"], 19)
         self.assertFalse((ROOT / "tests/js/serveur_reseau.js").exists())
 
     def test_packet_carries_the_survey_number_request_and_pages(self):

@@ -4,12 +4,14 @@ Le serveur MCP local donne accès aux relevés de **ta propre instance** en lect
 
 Le [guide de relevé en jeu](mesures-v3.md) précise les délais, les données requises et les situations où le serveur dédié doit évoluer.
 
-Le lecteur **3.2** distingue les [patterns omis](outils.md#v32--couverture-ae2) des [autocrafts en cours](autocrafts-v32.md). Il suit aussi les [tampons](flux-v32.md) et les [échéances de prévision](previsions-v32.md). Un nouveau client charge le lecteur du dépôt. Le serveur 16 reste lisible. Le script dédié 17 suffit pour les motifs de rejet et les retours attendus par les CPU. Le lecteur conserve les providers et les CPU autorisés quand le serveur en écarte certains. Le **script 18** ajoute la lecture des Pattern Cores visibles de l’Assembler Matrix ExtendedAE. Voir la [qualification](qualification-v3.md).
+Le lecteur **3.3** propose le [diagnostic des autocrafts](autocrafts-v33.md). Demander « Pourquoi mon craft est bloqué ? » pour examiner les retours attendus, les réserves du CPU et les machines candidates. Les trois compteurs de Crafting Status nécessitent le **script dédié 19**. Le [suivi des tâches](autocrafts-v32.md) et les [écarts par provider](outils.md#v32--couverture-ae2) restent utilisables sur les versions précédentes selon les champs publiés. Le script 18 a apporté les Pattern Cores de l’Assembler Matrix ExtendedAE.
+
+Le lecteur suit aussi les [tampons](flux-v32.md) et les [échéances de prévision](previsions-v32.md). Un nouveau processus charge le lecteur du dépôt. Voir la [qualification](qualification-v3.md).
 
 ## Premier essai
 
 1. Installer l’assistant du dépôt et ouvrir **Installer MCP.command** sur Mac ou **Installer MCP.bat** sous Windows. [Guide détaillé](installation.md).
-2. Ouvrir une nouvelle discussion Codex avec le serveur `monifactory` disponible. Dans le jeu, attendre le chargement du mod et des scripts. **Y** peut déclencher le prochain relevé étendu selon sa cadence habituelle.
+2. Ouvrir une nouvelle discussion Codex avec le serveur `monifactory` disponible. Dans le jeu, attendre le chargement du mod et des scripts. Avec `shared.93`, le relevé ME se déclenche automatiquement près du réseau, même dans les menus hors pause. **Y** reste facultatif.
 3. Demander « Utilise Monifactory. Quel bloc est sous mon viseur et de quand date la mesure ? » Pour une machine en attente, enchaîner avec « Vérifie ses entrées et trace son alimentation jusqu’à la source. »
 4. Lire l’état et les limites de la réponse. Si le jeu est fermé, la recherche de recettes reste possible avec le dernier catalogue EMI local. Sans preuve de connexion, les observations personnelles ne sont pas attribuées à une partie.
 

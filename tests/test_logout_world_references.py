@@ -223,19 +223,25 @@ class LogoutWorldReferenceTests(unittest.TestCase):
                 "    private static void lireEnSolo("
             )
         ]
-        fields = source[
-            source.index("    static final long PERIODE_MS") : source.index(
-                "    static final int PARTIES_MAX"
-            )
-        ]
+        fields = (
+            source[
+                source.index("    static final long PERIODE_MS") : source.index(
+                    "    static final int PARTIES_MAX"
+                )
+            ]
+            + source[
+                source.index("    private static CompoundTag enAttente") : source.index(
+                    "    private static volatile String erreur"
+                )
+            ]
+        )
         with tempfile.TemporaryDirectory() as dossier:
             harness = Path(dossier) / "PatternsMe.java"
             harness.write_text(
                 """package fr.assistantia;
 public class PatternsMe {
- static long clock=1_000_000L, premiereSolo, derniere;
- static int numero, lectures;
- static CompoundTag enAttente;
+ static long clock=1_000_000L;
+ static int lectures;
  static String session="courante";
  static String mondeCourant(){return "monde";}
  static String sessionCourante(){return session;}
@@ -243,6 +249,7 @@ public class PatternsMe {
  static class MinecraftServer {}
  static class Minecraft {
   Object level=new Object(),player=new Object(),screen;
+  boolean isPaused(){return false;}
   MinecraftServer serveur=new MinecraftServer();
   MinecraftServer getSingleplayerServer(){return serveur;}
  }

@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
@@ -48,9 +49,10 @@ import net.minecraftforge.fml.loading.FMLPaths;
  * Patterns AE2 des réseaux ME autour du joueur, pour la vérification de l'IA de Discussion. En
  * solo, le mod les lit sur le serveur intégré ; sur un serveur dédié, le script serveur à jour
  * répond à la demande que le script client envoie sur le canal assistant_ia_patterns. L'ouverture
- * du menu de l'assistant relance le relevé (au plus toutes les 20 s), le jeu toutes les 5 min. Les
- * noms affichés s'ajoutent ici avant l'écriture de patterns_me.json, lu seulement par l'assistant.
- * Sans réseau ME proche, rien n'est écrit : l'assistant garde le relevé précédent.
+ * du menu de l'assistant relance le relevé (au plus toutes les 20 s). La lecture automatique
+ * continue dans les menus chaque minute, ou toutes les 30 s pendant un autocraft visible. Les noms
+ * affichés s'ajoutent ici avant l'écriture de patterns_me.json, lu seulement par l'assistant. Sans
+ * réseau ME proche, rien n'est écrit : l'assistant garde le relevé précédent.
  */
 public final class PatternsMe {
     private static final Path FICHIER =
@@ -59,7 +61,8 @@ public final class PatternsMe {
                     .resolve("kubejs")
                     .resolve("assistant")
                     .resolve("patterns_me.json");
-    static final long PERIODE_MS = 300_000;
+    static final long PERIODE_MS = 60_000;
+    static final long SUIVI_MS = 30_000;
     static final long ECART_MIN_MS = 20_000;
     static final int PARTIES_MAX = 40;
     static final int RAYON_CHUNKS = 4;
@@ -88,6 +91,7 @@ public final class PatternsMe {
     private static int numero;
     private static long derniere;
     private static long premiereSolo;
+    private static long intervalle = PERIODE_MS;
     private static volatile String erreur = "";
 
     private PatternsMe() {}
@@ -97,18 +101,18 @@ public final class PatternsMe {
         preparer(mc, ECART_MIN_MS);
     }
 
-    /** En jeu, écran fermé : un relevé toutes les 5 min. */
+    /** Un terminal ouvert ne met pas le serveur en pause. */
     public static void tick(Minecraft mc) {
-        if (mc.screen != null || mc.player == null || mc.level == null) return;
+        if (mc.player == null || mc.level == null || mc.isPaused()) return;
         long maintenant = System.currentTimeMillis();
-        if (maintenant - derniere < PERIODE_MS) return;
+        if (maintenant - derniere < intervalle) return;
         // Au premier tick, les chunks et les nœuds AE2 du serveur intégré peuvent manquer.
         // Seul le relevé automatique attend, le menu passe directement par demander().
         if (derniere == 0 && mc.getSingleplayerServer() != null) {
             if (premiereSolo == 0) premiereSolo = maintenant + ECART_MIN_MS;
             if (maintenant < premiereSolo) return;
         }
-        preparer(mc, PERIODE_MS);
+        preparer(mc, intervalle);
     }
 
     /** Déconnexion : la partie suivante refait son relevé sans attendre. */
@@ -116,6 +120,7 @@ public final class PatternsMe {
         enAttente = null;
         derniere = 0;
         premiereSolo = 0;
+        intervalle = PERIODE_MS;
     }
 
     private static void preparer(Minecraft mc, long ecart) {
@@ -124,6 +129,8 @@ public final class PatternsMe {
         long maintenant = System.currentTimeMillis();
         if (maintenant - derniere < ecart) return;
         derniere = maintenant;
+        // Sans nouvelle réponse autorisée, ne pas maintenir le suivi rapide.
+        intervalle = PERIODE_MS;
         String dimension = dimensionActuelle(mc);
         MinecraftServer serveur = mc.getSingleplayerServer();
         if (serveur != null) {
@@ -237,7 +244,29 @@ public final class PatternsMe {
             trame.addProperty("dimension_monde", dimension);
         }
         Ecritures.publier(FICHIER, Ecritures.json(trame, false));
+        intervalle = autocraftEnCours(trame) ? SUIVI_MS : PERIODE_MS;
         return true;
+    }
+
+    private static boolean autocraftEnCours(JsonObject trame) {
+        if (trame.has("droits_indisponibles")
+                && !new JsonPrimitive(false).equals(trame.get("droits_indisponibles")))
+            return false;
+        JsonPrimitive oui = new JsonPrimitive(true);
+        JsonArray reseaux = tableau(trame, "reseaux");
+        if (reseaux.size() > RESEAUX_MAX) return false;
+        for (JsonElement element : reseaux) {
+            if (!element.isJsonObject()) continue;
+            JsonObject reseau = element.getAsJsonObject();
+            if (!oui.equals(reseau.get("node_authorized"))) continue;
+            JsonArray cpus = tableau(reseau, "cpus");
+            if (cpus.size() > CPU_MAX) continue;
+            for (JsonElement cpu : cpus) {
+                if (cpu.isJsonObject() && oui.equals(cpu.getAsJsonObject().get("busy")))
+                    return true;
+            }
+        }
+        return false;
     }
 
     /** Noms affichés des objets, fluides et machines du relevé. */

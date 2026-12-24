@@ -6,9 +6,9 @@ aucun clic, n’envoie aucun paquet et ne prolonge jamais un rayon de sélection
 
 ## Provenance et heures
 
-Les JAR `shared.90`, `shared.91` et `shared.92` avec le [script client 24](../../jeu/assistant_ia.js)
+Les JAR `shared.90`, `shared.91`, `shared.92` et `shared.93` avec le [script client 24](../../jeu/assistant_ia.js)
 marquent les relevés aussi dans le mode historique, sans déplacer les fichiers.
-Le [script serveur 18](../../serveur/assistant_ia_serveur.js) conserve les mesures
+Le [script serveur 19](../../serveur/assistant_ia_serveur.js) conserve les mesures
 GregTech des versions 14 et 15. Sur serveur dédié, seul son administrateur peut le mettre à jour.
 En solo, le JAR lit lui-même les réseaux ME sur le thread du serveur intégré.
 Le premier relevé automatique ME attend 20 s en solo pour laisser les chunks
@@ -62,7 +62,7 @@ nom SRG. La version 15 signale également une ligne manquante ou tronquée.
 | `etat.json`        | `cible.p`, `cible.b`, `cible.face` sont la position, le bloc et la face du `BlockHitResult` courant de Minecraft. Un écran ouvert, un `MISS` ou l’absence de cette API laisse la cible indisponible. `pitch` et `yaw` permettent une estimation distincte. L’ancienne cible de menu de `base.json` peut utiliser un rayon étendu.                                                                                                              |
 | `monde.json`       | Les blocs techniques visibles dans les chunks chargés autour du joueur, jusqu’à 5 × 5 chunks. Examiner `zone`, `chunks_complets`, `blocs_masques`, `droits_indisponibles` et `erreurs` avant tout rapprochement avec un stock mémorisé.                                                                                                                                                                                                        |
 | `base.json`        | La zone des claims et le voisinage ou, à défaut, le voisinage seul. Le client prévoit une première demande après 20 s puis une toutes les 3 min, avec relance possible par le menu. Le script limite les débuts de relevés à un tous les 600 ticks par joueur. `chunks`, `non_charges`, `incomplets`, `masques`, `tronque` et `erreurs` qualifient la couverture. Les mesures d’état peuvent être retirées pour respecter la taille des pages. |
-| `patterns_me.json` | Dans les chunks chargés à quatre chunks du joueur au plus, jusqu’à 16 grilles repérées, les quatre plus grandes retenues. Demande toutes les 5 min, relance par le menu espacée d’au moins 20 s, assistant actif. Sans grille l’ancien fichier peut subsister. Il ne prouve alors rien sur les réseaux à la nouvelle position.                                                                                                                 |
+| `patterns_me.json` | Dans les chunks chargés à quatre chunks du joueur au plus, jusqu’à 16 grilles repérées, les quatre plus grandes retenues. Avec `shared.93` et l’assistant actif, demande toutes les 60 s ou 30 s si un CPU autorisé travaille, même en menu hors pause. Relance facultative par le menu après 20 s. Sans grille l’ancien fichier peut subsister. Il ne prouve alors rien sur les réseaux à la nouvelle position.                               |
 
 Le budget du script est de 4 ms par tick pour chacun des parcours de base et
 de patterns. C’est une cible contrôlée entre lots de travail. Un appel de mod
@@ -140,7 +140,9 @@ Avec le script serveur 16, `decrireBloc` et `etatMachine` identifient les machin
 proches. `lireMachineBase` fournit les liens et peut signaler `ds=1`. Une valeur
 absente laisse Distinct inconnu. La peinture de `tuyaux` concerne le tuyau seul.
 
-Avec le client 24 et le JAR `shared.91` sur serveur 16 ou `shared.92` sur serveur 16, 17 ou 18,
+Sur les serveurs 18 et 19, le lecteur sait valider le format de peinture, mais le contrôle de version de `PeinturesGregTech` dans `shared.93` ne produit pas ce complément. La couleur reste inconnue. Le diagnostic AE2 utilise les compteurs CPU et les sorties directionnelles, indépendamment de la peinture.
+
+Avec le client 24 et le JAR `shared.91` sur serveur 16 ou les JAR `shared.92` et `shared.93` sur serveur 16 ou 17,
 [EchangesKubeJS](../../mod/src/main/java/fr/assistantia/EchangesKubeJS.java)
 retire tout champ réseau `peintures`. Après contrôle de la marque de connexion,
 de la dimension et des droits, [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
@@ -229,11 +231,11 @@ La progression concerne le travail global, y compris les intermédiaires.
 Elle ne prouve ni réception du résultat, ni cause d’attente. Le relevé ne
 demande aucun autocraft et n’extrait ni nom de CPU, ni auteur, ni NBT libre.
 
-### Format 2 sur serveur 17 ou 18 et en solo avec shared.92
+### Format 2 sur serveur 17 à 19 et en solo avec shared.92 ou shared.93
 
 Sur le dédié, le script 18 reconnaît aussi le Pattern Core de l’Assembler Matrix ExtendedAE. Ce bloc publie lui-même ses cartes sur sa grille. Le script contrôle le type natif, la dimension, le chargement, les droits sur la position, le bloc courant, son identité, sa visibilité dans le terminal et sa grille. Il appelle uniquement `getAvailablePatterns()` pour les cartes de ce cœur. Il ne parcourt ni les cases internes ni les autres blocs de la structure. Les contrôles sont repris avant envoi. Le JAR et le script client restent inchangés.
 
-Le compteur `masques` des scripts 17 et 18 signale les providers écartés avant lecture. Le total ne donne ni motif individuel ni nombre de cartes concernées. Voir les [contrôles d’accès](securite.md#v3--changement-dautorisation-en-cours-de-lecture).
+Le compteur `masques` des scripts 17 à 19 signale les providers écartés avant lecture. Le total ne donne ni motif individuel ni nombre de cartes concernées. Voir les [contrôles d’accès](securite.md#v3--changement-dautorisation-en-cours-de-lecture).
 
 Dans le pack testé, un bloc AE2 peut renvoyer un nœud nul à `getGridNode(null)` et exposer sa grille sur une ou plusieurs faces. Après les contrôles d’accès, les deux producteurs essaient dans ce cas les six directions. Une face sans nœud est ignorée. Si deux nœuds exposent des grilles différentes ou qu’une lecture échoue, ce point d’accès est écarté. Le dédié reprend le contrôle à l’envoi.
 
@@ -241,7 +243,13 @@ Pour une entrée, les deux producteurs vérifient toutes les alternatives de mê
 
 `pattern_format=2` ajoute par provider les compteurs `omis`, `doublons` et le tableau `rejets`, limité à 32 lignes par provider et 256 par trame. Le lecteur rapproche les associations distinctes, les doublons et les refus de `n`. Les suppressions pour respecter le budget incluent toutes les occurrences de chaque définition retirée. En cas de conflit, une absence de recette reste indéterminée. [Modes de diagnostic et motifs](outils.md#v32--couverture-ae2).
 
-Sur les serveurs 17 et 18, `cpu_survey_complete` distingue les limites des patterns d’une perte de visibilité CPU. Les droits, les dates, les clés simples et la cohérence des identités restent obligatoires. La sélection des retours attendus explore la sortie finale et au plus deux sorties de huit entrées de plan, pour huit retours positifs au plus. Les détails sont facultatifs. [Suivi des autocrafts](autocrafts-v32.md).
+Sur les serveurs 17 à 19, `cpu_survey_complete` distingue les limites des patterns d’une perte de visibilité CPU. Les droits, les dates, les clés simples et la cohérence des identités restent obligatoires. La sélection courte des retours attendus explore la sortie finale et au plus deux sorties de huit entrées de plan, pour huit retours positifs au plus. Les détails sont facultatifs. [Suivi des autocrafts](autocrafts-v32.md).
+
+### Crafting Status du serveur 19
+
+`attentesCpu` garde le relevé court et utilise une expression de fonction compatible avec la portée de Rhino. `statutCpu` publie `job.crafting_status` avec `partial` et `entries`. Une ligne contient `[identifiant, unité, stored, active, pending]`. Le serveur lit les retours actifs même si leur pattern a quitté la liste des démarrages, la cible, les sorties des tâches, les réserves et les entrées simples. Les lectures absentes restent à `null`. Le nombre de clés et le temps de parcours sont bornés. En cas de dépassement de taille, le détail est sacrifié avant les données de base. [Interprétation et plafonds](autocrafts-v33.md).
+
+Le client 24 et `PatternsMe` transportent ce complément sans modifier le format général des patterns. Les tests `tests.test_server_patterns` et `tests.test_mcp_v33_diagnosis` vérifient le trajet synthétique du serveur au client stdio.
 
 ## Continuité des observations avec le serveur 16
 
@@ -290,9 +298,9 @@ Un masque de faces de réception de Fluid Pipe ne permet pas de chiffrer une arr
 1. Vérifier la version du pack et les prérequis Forge, KubeJS, FTB Chunks et GregTech.
    Pour ME, vérifier la version AE2 embarquée et les droits sur les nœuds utilisés.
 2. Sauvegarder le script existant **hors** de `kubejs/server_scripts`. Vérifier l'empreinte
-   SHA-256 de l'archive 18 puis de son unique entrée `kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js`
+   SHA-256 de l'archive 19 puis de son unique entrée `kubejs/server_scripts/assistant_ia/assistant_ia_serveur.js`
    après extraction dans un répertoire temporaire. Deux archives étiquetées 15 ont existé.
-   La variante de `fb670dd` contient le calcul `canauxLibres` repris en 16, 17 et 18.
+   La variante de `fb670dd` contient le calcul `canauxLibres` repris de la version 16 à la version 19.
    Pour Nitroserv, suivre la [procédure du propriétaire](../../README.md) et préserver le sous-dossier.
 3. Après autorisation, remplacer uniquement ce fichier puis recharger les scripts ou
    redémarrer le serveur. Contrôler `monde.v`, `base.version_serveur` et

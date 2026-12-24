@@ -12,8 +12,10 @@ from dataclasses import asdict
 from . import (
     capacity,
     chains,
+    crafting_status,
     forecast,
     inspection,
+    job_diagnosis,
     jobs,
     multiblocks,
     patterns,
@@ -113,7 +115,8 @@ def envelope(name, q, s, report, estimated):
             or name == "patterns"
             and (
                 report.get("pattern_coverage", {}).get("complete")
-                or getattr(q, "mode", None) == "jobs"
+                or getattr(q, "mode", None) in ("jobs", "diagnosis")
+                and not getattr(q, "component", None)
                 and report.get("job_tracking", {}).get("cpu_coverage_complete")
             )
         )
@@ -340,7 +343,7 @@ class Service:
         s = None
         prepare_patterns = (
             name == "patterns"
-            and getattr(q, "mode", None) not in ("coverage", "jobs", "variants")
+            and getattr(q, "mode", None) not in ("coverage", "jobs", "diagnosis", "variants")
             and (self.reader.index is None or not self.reader.index.valid())
         )
         if prepare_patterns:
@@ -535,13 +538,41 @@ class Service:
                     return patterns.coverage(data, q.detail)
                 if mode == "variants":
                     return patterns.variants(data, q.item)
-                if mode == "jobs":
+                if mode in ("jobs", "diagnosis"):
+                    if mode == "diagnosis":
+                        version = data.get("version_serveur")
+                        if version and any(
+                            v is not None and v != version
+                            for v in (s.surveys()[0].get("v"), base.get("version_serveur"))
+                        ):
+                            s.conflicts.append(
+                                "Versions serveur différentes entre ME et les machines."
+                            )
+                        if s.conflicts:
+                            return {
+                                "summary": "Relevés incompatibles. Attendre une nouvelle mesure."
+                            }
                     survey = patterns.survey_of(data)
                     if not survey:
                         return patterns.query(None, data, q.item, base, q.detail)
+                    by_grid = patterns._by_grid(survey)
                     status, limits = patterns._cpu_status(
-                        data, q.item, patterns._by_grid(survey), limit=jobs.MAX_CPUS
+                        data, q.item, by_grid, limit=jobs.MAX_CPUS
                     )
+                    if mode == "diagnosis":
+                        component = getattr(q, "component", None)
+                        status["crafting_cpus"] = [
+                            cpu
+                            for cpu in status["crafting_cpus"]
+                            if (q.position is None or tuple(cpu["position"]) == q.position)
+                            and (
+                                not component
+                                or any(
+                                    r["item"] == component
+                                    for r in crafting_status.components(cpu.get("job", {}))
+                                )
+                            )
+                        ]
                     report = {**status, "limitations": limits, "diagnosis": []}
                 else:
                     try:
@@ -558,6 +589,9 @@ class Service:
                     except (Unavailable, OSError, sqlite3.Error):
                         s.limits.append("Historique CPU indisponible.")
                 jobs.annotate_jobs(report, data, survey)
+                if mode == "diagnosis":
+                    return job_diagnosis.diagnose(s, survey, report, by_grid, q, self.history)
+                crafting_status.compact(report)
                 return jobs.only(report) if mode == "jobs" else report
             index = s.catalog()
             available = stock.indicative(s, index)

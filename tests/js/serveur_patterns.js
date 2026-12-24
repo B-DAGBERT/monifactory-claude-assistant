@@ -7,6 +7,7 @@ const fs = require("fs"), vm = require("vm")
 const scenario = process.argv[4] || 'normal'
 const demande = scenario.startsWith('identites-demande')
 const v17 = scenario.startsWith('identites-demande-v17')
+const v19 = scenario.startsWith('identites-demande-v19')
 const masque = scenario === 'identites-demande-v17-masque'
 const matrice = scenario.startsWith('identites-demande-matrice')
 // Une ArrayList Java : copie d'une collection, lue par indice ou par itérateur.
@@ -288,6 +289,84 @@ if (scenario === 'identites-demande-plafond') {
     return String(k.getId()).startsWith('example:water') ? 144 : 0
   }
 }
+let appelsAttente = 0, appelsPlan = 0
+if (v19) {
+  const c = cpus[1]
+  const id = k => {
+    if (String(k.getId()).startsWith('private:')) lecturesPrivees++
+    return String(k.getId())
+  }
+  const keys = [cle('gtceu:radon',true), cle('ae2:cell_component_4k')]
+  const charges = new Map([['gtceu:radon',1250], ['ae2:cell_component_4k',2]])
+  const stocks = new Map([['minecraft:glass',2], ['gtceu:radon',500], ['example:reserve',1]])
+  const plan = pattern('ae2:processing_pattern',null,
+    [entree(['minecraft:glass'],2,1),entree(['ae2:cell_component_4k'],2,1)],
+    [pile('ae2:cell_component_16k',1)])
+  const taches = [{getKey: () => plan}]
+  tache.getTasks = () => ({ size: () => taches.length, entrySet: () => collection(taches) })
+  Object.assign(c.craftingLogic, {
+    getAllWaitingFor(out) { for(const key of keys) {appelsAttente++;out.add(key)} },
+    getInventory: () => ({list: collection([...stocks.keys()].map(k => ({getKey: () => cle(k)})))}),
+    getStored: k => stocks.get(id(k)) ?? 0,
+    getWaitingFor: k => charges.get(id(k)) ?? 0,
+    getPendingOutputs(k) {
+      appelsPlan++
+      if (scenario.includes('-budget') && appelsPlan === 1) horloge += 20
+      return id(k) === 'ae2:cell_component_16k' ? 1 : 0
+    },
+    isJobSuspended: () => false
+  })
+  if (scenario.endsWith('-nbt')) {
+    const tag = cle('private:tag'), cap = cle('private:capability')
+    tag.hasTag = () => true
+    tag.getTag = () => { lecturesPrivees++; throw Error('Aucun NBT') }
+    cap.dropSecondary = () => cle('private:secondary')
+    keys.push(tag,cap,cle('private:wrong\nkey'))
+    plan.getInputs = () => [entree(['private:tag'],1,1)]
+  }
+  if (scenario.endsWith('-valeurs')) {
+    c.craftingLogic.getStored = k => {
+      if (id(k) === 'minecraft:glass') throw Error('Message privé')
+      return id(k) === 'gtceu:radon' ? '1' : null
+    }
+    c.craftingLogic.getPendingOutputs = () => 2 ** 53
+    c.craftingLogic.getWaitingFor = k => id(k) === 'gtceu:radon' ? 100 : -1
+    c.craftingLogic.isJobSuspended = () => { throw Error('Message privé') }
+  }
+  if (scenario.endsWith('-long') || scenario.endsWith('-taille') || scenario.endsWith('-budget')) {
+    for (let n=0; n<250; n++) {
+      const nom = 'example:' + 'x'.repeat(160) + n
+      keys.push(cle(nom))
+      charges.set(nom,1)
+    }
+    if (scenario.endsWith('-taille')) {
+      visible.getTerminalGroup = () => groupe('gtceu:ev_assembler','x'.repeat(595000))
+    }
+  }
+  if (scenario.endsWith('-budget-doublons')) {
+    plan.getOutputs = () => Array(8).fill(pile('ae2:cell_component_16k',1))
+    for (let n=1; n<32; n++) taches.push({getKey: () => plan})
+    // Sans contrôle pendant les doublons, les 256 sorties sont parcourues puis les entrées sont lues.
+    plan.getInputs = () => { lecturesPrivees++; return [] }
+  }
+  if (scenario.endsWith('-plan')) {
+    for (let n=1; n<500; n++) taches.push({getKey() {
+      if (n>=8) lecturesPrivees++
+      return plan
+    }})
+  }
+  if (scenario.endsWith('-sorties')) plan.getOutputs = () => Array(9).fill(pile('test:sortie',1))
+  if (scenario.endsWith('-variantes')) {
+    const choix = Array(2000).fill(pile('test:variante',1))
+    plan.getInputs = () => [{ getPossibleInputs: () => new Proxy(choix, {
+      get(a,k) { if (k !== 'length') lecturesPrivees++;return a[k] }
+    }) }]
+  }
+  if (scenario.endsWith('-attentes')) delete c.craftingLogic.getAllWaitingFor
+  if (scenario.endsWith('-sans-actif')) delete c.craftingLogic.getWaitingFor
+  if (scenario.endsWith('-reserve')) delete c.craftingLogic.getInventory
+  if (scenario.endsWith('-sans-plan')) tache.getTasks = () => { throw Error('Plan inaccessible') }
+}
 principal.getCraftingService = () => ({
   getCpus: () => demande ? { ...collection([cpus[1]]), size: () => 1 } : { ...collection(cpus), size: () => cpus.length }
 })
@@ -325,6 +404,10 @@ const Java = { loadClass: name => ({
   ...(scenario.startsWith('identites') ? require('./identites_serveur') : {}),
   'com.glodblock.github.extendedae.common.tileentities.matrix.TileAssemblerMatrixPattern': PatternCore,
   'java.util.ArrayList': ArrayList, 'net.minecraft.core.BlockPos': BlockPos,
+  'java.util.LinkedHashSet': class extends Set { iterator() { return new ArrayList(this).iterator() } },
+  'com.google.common.collect.Sets': { filter(set,accept) {
+    return {add(k) { if (!accept(k)) throw Error('Limite'); set.add(k); return true }}
+  } },
   'net.minecraft.core.Direction': { values: () => tableauJava([0,1,2,3,4,5], 'Direction') },
   'com.gregtechceu.gtceu.common.machine.owner.MachineOwner': { canOpenOwnerMachine: (j,m) => !m.prive }
 })[name] || (() => { throw new Error('classe inconnue ' + name) })() }
@@ -341,7 +424,7 @@ let tours = 0
 const autorise = level.mayInteract
 if (matrice) level.mayInteract = (p,pos) => autorise(p,pos) && !(pos.x === 10 &&
   (scenario.endsWith('-interdit') || stockLu && scenario.endsWith('-retrait')))
-if (scenario === 'identites-retrait-cpu') level.mayInteract =
+if (scenario === 'identites-retrait-cpu' || scenario === 'identites-demande-v19-retrait') level.mayInteract =
   (p, pos) => !(cpuLu && pos.x === 7) && autorise(p, pos)
 if (scenario === 'identites-retrait-provider' || scenario === 'identites-demande-retrait') level.mayInteract =
   (p, pos) => !(stockLu && pos.x === 3) && autorise(p, pos)
@@ -397,6 +480,7 @@ if (scenario === 'identites-rechargement') {
   sortie.series = lireSeries()
 }
 sortie.lecturesPrivees = lecturesPrivees
+if (v19) Object.assign(sortie, {appelsAttente,appelsPlan})
 if (sent.length > 0) {
   const [canal, d] = sent[0]
   let json = ''

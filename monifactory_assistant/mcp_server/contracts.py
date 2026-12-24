@@ -60,8 +60,10 @@ class Recipes(Page):
 
 
 class Patterns(Page):
-    mode: Literal["analysis", "coverage", "jobs", "variants"] = "analysis"
+    mode: Literal["analysis", "coverage", "jobs", "diagnosis", "variants"] = "analysis"
     item: Id | None = None
+    position: Point | None = None
+    component: Id | None = None
     quantity: Count = 1
 
 
@@ -150,7 +152,7 @@ TOOLS = {
     ),
     "patterns": (
         Patterns,
-        "AE2. analysis vérifie les recettes et dépendances, coverage les écarts par provider, jobs les autocrafts et retours CPU, variants les alternatives d’une sortie.",
+        "AE2. diagnosis explique un autocraft bloqué (item final, position du CPU ou component), ses stocks, machines, retours et tendances. jobs liste les CPU, coverage les écarts, analysis les recettes, variants les alternatives.",
     ),
     "multiblocks": (
         Structures,
@@ -230,6 +232,8 @@ def parse(name, arguments):
     ):
         raise ValueError("ID GregTech IV et détail requis.")
     if name == "patterns":
+        if q.mode != "diagnosis" and (q.position is not None or q.component is not None):
+            raise ValueError("Position du CPU et composant réservés au mode diagnosis.")
         if q.mode == "variants" and not q.item:
             raise ValueError("Indiquer une sortie AE2 pour ses variantes.")
         if q.mode == "coverage" and q.item:

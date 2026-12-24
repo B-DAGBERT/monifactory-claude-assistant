@@ -7,7 +7,7 @@ from collections import Counter, defaultdict, deque
 from monifactory_assistant.game.craft_tree import Possessions, tier_of_machine
 from monifactory_assistant.game.patterns import KINDS, Pattern, PatternCheck, Survey, read_survey
 
-from . import autocraft, pattern_coverage
+from . import autocraft, crafting_status, pattern_coverage
 from .reasons import signal
 from .recipes import (
     RecipeIndex,
@@ -473,11 +473,7 @@ def _cpu_status(data: dict, item: str | None, by_grid: dict, *, limit=16) -> tup
     captured = number(data.get("t"))
     started = number(data.get("debut"))
     for grid, raw in enumerate(grids):
-        if (
-            isinstance(raw, dict)
-            and "node_authorized" in raw
-            and raw["node_authorized"] is not True
-        ):
+        if isinstance(raw, dict) and pattern_coverage.withheld(raw):
             partial = True
             continue
         cpus = raw.get("cpus") if isinstance(raw, dict) else None
@@ -486,7 +482,7 @@ def _cpu_status(data: dict, item: str | None, by_grid: dict, *, limit=16) -> tup
             continue
         partial |= bool(raw.get("cpus_partial")) or len(cpus) > 16
         for cpu in cpus[:16]:
-            if not isinstance(cpu, dict):
+            if not isinstance(cpu, dict) or pattern_coverage.withheld(cpu):
                 partial = True
                 continue
             sample = number(cpu.get("sample_ms"))
@@ -561,6 +557,14 @@ def _cpu_status(data: dict, item: str | None, by_grid: dict, *, limit=16) -> tup
                     elif "unit" in job:
                         partial = True
                     details.update(job_info.waiting(job))
+                    if (
+                        "unit" in details
+                        and data.get("version_serveur") == 19
+                        and pattern_coverage.extended(data)
+                    ):
+                        status = crafting_status.read(job.get("crafting_status"), details)
+                        if status is not None:
+                            details["crafting_status"] = status
                 row["job"] = details
             elif cpu["busy"]:
                 partial = True

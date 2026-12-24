@@ -2,6 +2,14 @@
 
 Demander « Quels Crafting CPU travaillent et quels retours attendent-ils ? » Pour suivre une tâche, laisser un autocraft déjà en cours et comparer plusieurs relevés près du réseau ME. L’outil `patterns` lit les observations locales. Il ne lance, ne reprend et n’annule aucune commande.
 
+Depuis la V3.3, utiliser [`patterns` en mode `diagnosis`](autocrafts-v33.md) pour localiser une attente et distinguer l’évolution des composants de celle du compteur global. `jobs` conserve le récapitulatif des CPU.
+
+## Cadence en jeu
+
+Avec le JAR `shared.93`, l’assistant actif et une partie hors pause, le mod demande un relevé chaque minute, même si le terminal reste ouvert. Dès qu’une grille autorisée signale un CPU occupé, la prochaine demande est prévue 30 secondes après la précédente. Chaque nouvelle réponse doit confirmer cette activité pour maintenir la cadence. En cas de refus, de réponse absente ou de déconnexion, le suivi rapide s’arrête. Les serveurs 18 et 19 et le script client 24 restent compatibles.
+
+Le MCP reste en lecture seule. Garder son processus actif pour comparer les relevés reçus pendant le même autocraft. Les intervalles concernent les demandes du mod. Un scan retardé ou une tâche très courte peuvent laisser une seule mesure exploitable.
+
 ## Lire le réseau
 
 Appeler `patterns` avec ces arguments.
@@ -41,7 +49,7 @@ Les témoins facultatifs des serveurs 17 et 18 peuvent manquer. Une liste vide, 
 
 Le relevé ME doit être autorisé et dater d’au plus six minutes. Chaque échantillon CPU est horodaté pendant la collecte et au plus 65 secondes avant la publication. Le stockage historique conserve une projection des identités, des positions et des compteurs. Il exclut les listes de retours, le contenu du plan et les stocks ME.
 
-Sur les versions 16 à 18, une tendance requiert la même position et les trois identités `grid_epoch`, `cpu_epoch`, `job_epoch`. Un changement d’indice de grille seul est toléré. Le produit, la quantité cible et l’échelle doivent rester identiques. Les unités doivent coïncider quand elles sont fournies. Deux anciens relevés dépourvus d’unité restent comparables. Le temps écoulé doit avancer avec le temps des mesures, à 1,5 seconde près. Une baisse du compteur peut correspondre à du travail ajouté. Elle interrompt la comparaison sans établir qu’un nouvel autocraft a démarré.
+Sur les versions 16 à 19, une tendance requiert la même position et les trois identités `grid_epoch`, `cpu_epoch`, `job_epoch`. Un changement d’indice de grille seul est toléré. Le produit, la quantité cible et l’échelle doivent rester identiques. Les unités doivent coïncider quand elles sont fournies. Deux anciens relevés dépourvus d’unité restent comparables. Le temps écoulé doit avancer avec le temps des mesures, à 1,5 seconde près, sauf [pause ou attente sans retour actif attestée](autocrafts-v33.md#distinguer-une-recette-lente-dun-arrêt). Une baisse du compteur peut correspondre à du travail ajouté. Elle interrompt la comparaison sans établir qu’un nouvel autocraft a démarré.
 
 La fenêtre remonte jusqu’à 20 mesures consécutives dans la dernière heure. Une interruption d’accès observée, une grille incomplète, une trame illisible, un CPU au repos, une identité remplacée ou un intervalle supérieur à six minutes coupe la comparaison. Les actions entre deux échantillons restent inconnues.
 
@@ -51,9 +59,9 @@ Sur macOS, les métadonnées du fichier peuvent changer après sa publication. L
 - `samples`, `window_ms` et `window_progress_delta` couvrent toute la fenêtre comparable. `unchanged_ms` mesure uniquement la suite récente de relevés identiques.
 - Après au moins une minute de valeurs identiques sur une tâche inachevée sans suspension signalée, le diagnostic propose un contrôle P2. Vérifier les entrées, la machine et le retour du produit avant de relancer. Ce signal ne prouve aucun blocage.
 
-Un export tronqué du serveur 16 conserve les observations ponctuelles et interrompt le suivi. En versions 17 et 18, une omission de patterns peut laisser `job_tracking.cpu_coverage_complete` à `true` si le serveur confirme séparément la collecte complète des CPU et si toutes les vérifications locales aboutissent. La couverture des recettes reste partielle.
+Un export tronqué du serveur 16 conserve les observations ponctuelles et interrompt le suivi. En versions 17 à 19, une omission de patterns peut laisser `job_tracking.cpu_coverage_complete` à `true` si le serveur confirme séparément la collecte complète des CPU et si toutes les vérifications locales aboutissent. La couverture des recettes reste partielle.
 
-Quand le serveur 17 ou 18 a exclu un provider avant la lecture, les CPU autorisés restent comparables si leurs listes sont complètes sur les grilles visibles et si les trois identités concordent. `cpu_coverage_complete` reste faux. Sans tâche visible, `jobs_seen` vaut `null`. Un CPU redevenu libre clôt la comparaison. Cette observation ne permet pas de distinguer une livraison, une annulation ou une autre fin de tâche.
+Quand le serveur 17, 18 ou 19 a exclu un provider avant la lecture, les CPU autorisés restent comparables si leurs listes sont complètes sur les grilles visibles et si les trois identités concordent. `cpu_coverage_complete` reste faux. Sans tâche visible, `jobs_seen` vaut `null`. Un CPU redevenu libre clôt la comparaison. Cette observation ne permet pas de distinguer une livraison, une annulation ou une autre fin de tâche.
 
 Si le serveur repère plus de quatre grilles, il publie les quatre plus grandes. Le même suivi partiel s’applique lorsque la trame du format 2 confirme cette limite, sans exclusion de provider ni saturation de leur liste. Les compteurs de providers doivent correspondre à chaque grille, les nœuds doivent être autorisés et toutes les listes de CPU publiées doivent être complètes. Une seule liste de CPU partielle interrompt la série. La comparaison ne fournit aucune information sur les tâches des grilles écartées.
 

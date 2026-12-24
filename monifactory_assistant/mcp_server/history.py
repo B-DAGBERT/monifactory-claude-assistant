@@ -347,6 +347,25 @@ class History:
                 previous = captured
         jobs.compare(report, frames, allow_legacy="version_serveur" not in me)
 
+    def adjacent_activity(self, s, positions):
+        """Une lecture bornée des voisins encore visibles, sans les inventaires de stock."""
+        world, _ = s.surveys()
+        if (
+            not positions
+            or not world
+            or s.revoked
+            or s.conflicts
+            or world.get("erreurs")
+            or world.get("tronque")
+        ):
+            return []
+        self.guard()
+        if not self.path.exists():
+            return []
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.4)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            return activity.recent(db, s, world["t"], _pack(world, "monde"), positions=positions)
+
     def balances(self, s, item, seconds, location=None):
         _, base = s.surveys()
         self.guard()

@@ -16,7 +16,7 @@
 // - pas de const dans un bloc d'une fonction qui contient une fermeture ou un try/catch : let ;
 // - les méthodes d'une chaîne Java masquent celles de JavaScript : str() la convertit.
 
-const VERSION_SERVEUR = 18
+const VERSION_SERVEUR = 19
 const RAYON_CHUNKS = 2            // 5 x 5 chunks autour du joueur (80 blocs de côté)
 const INTERVALLE = 60             // intervalle minimal par joueur, en ticks
 const PRESENCE_MAX = 600         // ticks sans signe de vie du client
@@ -2292,6 +2292,8 @@ const PATTERNS_STOCK_UTILE = 64
 const PATTERNS_BUDGET_MS = 4
 const PATTERNS_ECART = 400         // ticks entre deux relevés d'un même joueur
 const PATTERNS_PAS = 64            // blocs ou objets du stock lus entre deux contrôles du budget
+const CPU_CLES_MAX = 32           // Crafting Status, clés simples par CPU
+const CPU_TACHES_MAX = 32         // getPendingOutputs reparcourt tout le plan pour chaque clé
 const demandesPatterns = Object.create(null)  // nom du joueur -> dernière demande
 const derniersPatterns = Object.create(null)  // nom du joueur -> tick du dernier relevé
 let travailPatterns = null                    // un relevé à la fois
@@ -2509,8 +2511,125 @@ function accesCpu(travail, grille, cpu) {
   return min
 }
 
-// Lecture bornée. Les tâches déjà lancées peuvent ne plus avoir d'entrée dans getTasks().
-// getWaitingFor interroge le compteur AE2 en simulation, sans toucher à l'inventaire.
+// Les quantités suivent CraftingStatus.create d'AE2. getStored et getWaitingFor
+// utilisent SIMULATE. Une valeur indisponible ne prouve pas une quantité nulle.
+function compteurCpu(logique, methode, cle) {
+  try {
+    let n = logique[methode](cle)
+    if (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) return n
+  } catch (e) { /* API facultative */ }
+  return null
+}
+
+// Les tâches déjà lancées peuvent avoir disparu de getTasks(). getAllWaitingFor
+// n'accepte qu'un Set de destination et n'offre pas de pagination. Sets.filter
+// interrompt l'ajout à la première clé hors limite, sans modifier le compteur AE2.
+function clesAttenduesCpu(logique, etat) {
+  let attendues = null
+  try {
+    let Ensemble = Java.loadClass('java.util.LinkedHashSet')
+    let Sets = Java.loadClass('com.google.common.collect.Sets')
+    attendues = new Ensemble()
+    let appels = 0
+    let borne = Sets.filter(attendues, function (cle) { return ++appels <= CPU_CLES_MAX })
+    logique.getAllWaitingFor(borne)
+  } catch (e) { etat.partial = true }
+  return attendues == null ? [] : liste(attendues)
+}
+
+function statutCpu(logique, job, pile, taches, debut) {
+  if (typeof logique.getStored != 'function' && typeof logique.getPendingOutputs != 'function'
+      && typeof logique.getAllWaitingFor != 'function') return
+  let etat = { entries: [], partial: false }
+  let vues = Object.create(null), lectures = 0, fini = false
+
+  // Ne jamais lancer un parcours natif non borné du plan. Même si le plan
+  // dépasse la limite, conserver les retours actifs et les réserves lisibles.
+  let plan = [], lisible = false
+  try {
+    let taille = job.tasks_count
+    if (Number.isSafeInteger(taille) && taille >= 0 && taille <= CPU_TACHES_MAX) {
+      let it = taches.entrySet().iterator()
+      while (plan.length < taille && it.hasNext()) {
+        let pattern = it.next().getKey()
+        let sorties = pattern.getOutputs()
+        if (!Number.isSafeInteger(sorties.length) || sorties.length < 1
+            || sorties.length > PATTERNS_SORTIES) break
+        plan.push({ pattern: pattern, sorties: sorties })
+      }
+      lisible = plan.length === taille && !it.hasNext()
+    }
+  } catch (e) { /* Impossible de garantir le coût de getPendingOutputs. */ }
+  if (!lisible) etat.partial = true
+
+  // Contrôler le temps dès l'énumération, y compris si plusieurs tâches
+  // répètent la même clé. Les retours actifs sont prioritaires.
+  function retenir(cle) {
+    if (fini) return
+    if (etat.entries.length >= CPU_CLES_MAX
+        || (lectures > 0 && lectures % 8 === 0 && Date.now() - debut >= PATTERNS_BUDGET_MS)) {
+      etat.partial = true
+      fini = true
+      return
+    }
+    lectures++
+    if (!cleSimple(cle)) { etat.partial = true; return }
+    let id = str(cle.getId()), unite = estFluide(cle) ? 'mB' : 'item'
+    if (!idPatternValide(id)) { etat.partial = true; return }
+    if (vues[unite + id]) return
+    vues[unite + id] = true
+    let stock = compteurCpu(logique, 'getStored', cle)
+    let actif = compteurCpu(logique, 'getWaitingFor', cle)
+    let prevu = lisible ? compteurCpu(logique, 'getPendingOutputs', cle) : null
+    if (stock == null || actif == null || prevu == null) etat.partial = true
+    if (stock == null && actif == null && prevu == null) return
+    etat.entries.push([id, unite, stock, actif, prevu])
+    if (actif > 0 && job.waiting && job.waiting.length < 8
+        && !job.waiting.some(function (r) { return r[0] === id && r[2] === unite })) {
+      job.waiting.push([id, actif, unite])
+    }
+  }
+
+  try {
+    let attendues = clesAttenduesCpu(logique, etat)
+    for (let i = 0; i < attendues.length && !fini; i++) retenir(attendues[i])
+    retenir(pile.what())
+    for (let i = 0; i < plan.length && !fini; i++) {
+      let sorties = plan[i].sorties
+      for (let j = 0; j < sorties.length && !fini; j++) retenir(sorties[j].what())
+    }
+  } catch (e) { etat.partial = true }
+  if (!fini) {
+    try {
+      let it = logique.getInventory().list.iterator()
+      for (let i = 0; i < CPU_CLES_MAX && !fini && it.hasNext(); i++) retenir(it.next().getKey())
+      if (it.hasNext()) etat.partial = true
+    } catch (e) { etat.partial = true }
+  }
+  // Inclure aussi les entrées absentes des compteurs positifs. Une des variantes
+  // n'est pas nécessairement celle retenue par AE2 lors de l'exécution.
+  try {
+    let options = 0
+    for (let i = 0; i < plan.length && !fini; i++) {
+      let entrees = plan[i].pattern.getInputs()
+      if (!Number.isSafeInteger(entrees.length) || entrees.length < 0 || entrees.length > PATTERNS_ENTREES) {
+        etat.partial = true
+        break
+      }
+      for (let j = 0; j < entrees.length && !fini; j++) {
+        let choix = entrees[j].getPossibleInputs()
+        if (!Number.isSafeInteger(choix.length) || choix.length < 1) { etat.partial = true; break }
+        options += choix.length
+        if (options > CPU_CLES_MAX) break
+        for (let k = 0; k < choix.length && !fini; k++) retenir(choix[k].what())
+      }
+      if (options > CPU_CLES_MAX) { etat.partial = true; break }
+    }
+  } catch (e) { etat.partial = true }
+  job.crafting_status = etat
+}
+
+// Le relevé court des versions 17 et 18 subsiste même sans le complément de la 19.
 function attentesCpu(cpu, resultat, pile) {
   try {
     let logique = cpu.craftingLogic
@@ -2521,34 +2640,43 @@ function attentesCpu(cpu, resultat, pile) {
     }
     let job = resultat.job
     if (job == null || !resultat.busy) return
-    if (typeof logique.isJobSuspended == 'function') job.suspended = logique.isJobSuspended() == true
+    try {
+      let pause = logique.isJobSuspended()
+      if (typeof pause === 'boolean') job.suspended = pause
+    } catch (e) { /* Champ facultatif. */ }
+    let debut = Date.now()
     let peutLire = typeof logique.getWaitingFor == 'function'
     let lignes = [], vues = Object.create(null)
-    function examiner(p) {
+    // Rhino ne lie pas une déclaration de fonction à l'intérieur de ce try.
+    let examiner = function (p) {
       if (p == null || lignes.length >= 8) return
       let cle = p.what()
       if (!cleSimple(cle)) return
       let id = str(cle.getId()), unite = estFluide(cle) ? 'mB' : 'item'
       if (!idPatternValide(id) || vues[unite + id]) return
       vues[unite + id] = true
-      let n = Number(logique.getWaitingFor(cle))
-      if (Number.isSafeInteger(n) && n > 0) lignes.push([id, n, unite])
+      let n = compteurCpu(logique, 'getWaitingFor', cle)
+      if (n > 0) lignes.push([id, n, unite])
     }
     if (peutLire) {
       examiner(pile)
       job.waiting = lignes
       job.waiting_partial = true
     }
-    let enCours = logique.getJob()
-    if (enCours == null || typeof enCours.getTasks != 'function') return
-    let taches = enCours.getTasks()
-    job.tasks_count = Number(taches.size())
-    if (!peutLire) return
-    let it = taches.entrySet().iterator()
-    for (let i = 0; i < 8 && lignes.length < 8 && it.hasNext(); i++) {
-      let sorties = it.next().getKey().getOutputs()
-      for (let j = 0; j < Math.min(2, sorties.length); j++) examiner(sorties[j])
-    }
+    let taches = null
+    try {
+      taches = logique.getJob().getTasks()
+      let taille = taches.size()
+      if (typeof taille === 'number' && Number.isSafeInteger(taille) && taille >= 0) job.tasks_count = taille
+      if (peutLire) {
+        let it = taches.entrySet().iterator()
+        for (let i = 0; i < 8 && lignes.length < 8 && it.hasNext(); i++) {
+          let sorties = it.next().getKey().getOutputs()
+          for (let j = 0; j < Math.min(2, sorties.length); j++) examiner(sorties[j])
+        }
+      }
+    } catch (e) { /* Le CPU peut encore signaler des retours sans plan lisible. */ }
+    statutCpu(logique, job, pile, taches, debut)
   } catch (e) { /* Champ facultatif absent plutôt qu'une attente inventée. */ }
 }
 
@@ -3027,7 +3155,7 @@ function envoyerPatterns(joueur, travail) {
   let detailsRetires = false
   let grosStocks = true
   let json = ''
-  for (let essai = 0; essai < 8; essai++) {
+  for (let essai = 0; essai < 9; essai++) {
     json = JSON.stringify({
       v: 1, version_serveur: VERSION_SERVEUR, n: travail.n, debut: travail.debut,
       t: Date.now(), dimension: travail.dimension, joueur: travail.centre,
@@ -3037,6 +3165,19 @@ function envoyerPatterns(joueur, travail) {
       tronque: travail.tronque, stock_partiel: travail.stockPartiel, erreurs: erreursServeur
     })
     if (dansLimite(json)) break
+    if (essai === 0) {
+      // Préserver d'abord le relevé existant, y compris les attentes courtes.
+      let retire = false
+      travail.grilles.forEach(function (g) {
+        if (g.cpus) g.cpus.forEach(function (cpu) {
+          if (cpu.job && cpu.job.crafting_status) {
+            delete cpu.job.crafting_status
+            retire = true
+          }
+        })
+      })
+      if (retire) continue
+    }
     travail.stockPartiel = true
     if (grosStocks) {
       grosStocks = false

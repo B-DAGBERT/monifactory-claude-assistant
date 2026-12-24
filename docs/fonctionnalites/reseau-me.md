@@ -156,7 +156,9 @@ et les extractions natives effectuées.
 
 ## Diagnostic MCP
 
-En V3.2, contrôler les [occurrences par provider](../mcp/outils.md#v32--couverture-ae2) et [les tâches actives](../mcp/autocrafts-v32.md) indépendamment. Le script serveur 17 et `PatternsMe.Lecture` du JAR solo `shared.92` produisent le format 2. Le lecteur passe par `patterns.survey_of`, `pattern_coverage.counts`, `jobs` et `History.compare_jobs`. Rejouer `tests.test_mcp_v32_coverage`, `tests.test_mcp_v32_solo`, `tests.test_mcp_v32_jobs` et `tests.test_server_patterns`.
+Pour une commande bloquée, [`patterns` en mode `diagnosis`](../mcp/autocrafts-v33.md) utilise `attentesCpu` et `statutCpu` sur le serveur 19, puis `crafting_status.read`, `job_machines.inspect_routes` et `job_diagnosis.diagnose`. `History.adjacent_activity` vérifie les transitions d’état. Les réserves du CPU restent exclues du stock libre. Rejouer `tests.test_mcp_v33_diagnosis`, `tests.test_mcp_v33_history` et `tests.test_mcp_v33_machines`.
+
+En V3.2, contrôler les [occurrences par provider](../mcp/outils.md#v32--couverture-ae2) et [les tâches actives](../mcp/autocrafts-v32.md) indépendamment. Les scripts serveur 17 et 18 et le collecteur solo `PatternsMe.Lecture` des JAR `shared.92` et `shared.93` produisent le format 2. Avec `shared.93`, le [suivi automatique](../mcp/autocrafts-v32.md#cadence-en-jeu) continue dans un terminal ouvert tant que le jeu tourne. Le lecteur passe par `patterns.survey_of`, `pattern_coverage.counts`, `jobs` et `History.compare_jobs`. Rejouer `tests.test_mcp_v32_coverage`, `tests.test_mcp_v32_solo`, `tests.test_mcp_v32_jobs` et `tests.test_server_patterns`.
 
 La V3 simule une nouvelle quantité séparément par grille. Le serveur 16 omet les patterns à représentation incertaine et transmet un témoin vide lors d’un refus détecté. Seuls des identifiants concordants de grille, CPU et tâche permettent une comparaison de progression. Contrôler `first_gap` et la réception séparément. Voir [les contrats](../mcp/outils.md).
 

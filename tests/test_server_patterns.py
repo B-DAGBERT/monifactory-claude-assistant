@@ -111,6 +111,106 @@ class ServerPatternsTests(unittest.TestCase):
         self.assertEqual(stick["i"][0][1:], [2, 12])
         self.assertEqual(frame["reseaux"][0]["stock"]["minecraft:oak_planks"], 12)
 
+    def test_crafting_status_includes_in_flight_outputs_missing_from_plan(self):
+        result = run("identites-demande-v19")
+        self.assertEqual(result["lecturesPrivees"], 0)
+        self.assertEqual(result["appelsAttente"], 2)
+        frame = result["trame"]
+        job = frame["reseaux"][0]["cpus"][0]["job"]
+        status = job["crafting_status"]
+        self.assertFalse(status["partial"])
+        self.assertIn(["gtceu:radon", 1250, "mB"], job["waiting"])
+        self.assertCountEqual(
+            status["entries"],
+            [
+                ["gtceu:radon", "mB", 500, 1250, 0],
+                ["ae2:cell_component_4k", "item", 0, 2, 0],
+                ["ae2:cell_component_16k", "item", 0, 0, 1],
+                ["minecraft:glass", "item", 2, 0, 0],
+                ["example:reserve", "item", 1, 0, 0],
+            ],
+        )
+
+    def test_cpu_private_keys_are_never_counted_and_revocation_drops_the_frame(self):
+        result = run("identites-demande-v19-nbt")
+        self.assertEqual(result["lecturesPrivees"], 0)
+        frame = result["trame"]
+        self.assertNotIn("private:", json.dumps(frame))
+        job = frame["reseaux"][0]["cpus"][0]["job"]
+        self.assertTrue(job["crafting_status"]["partial"])
+        self.assertIn(["gtceu:radon", 1250, "mB"], job["waiting"])
+        revoked = run("identites-demande-v19-retrait")
+        self.assertGreater(revoked["appelsPlan"], 0)
+        self.assertTrue(revoked["trame"]["droits_indisponibles"])
+        self.assertEqual(revoked["trame"]["reseaux"], [])
+        self.assertNotIn("gtceu:radon", json.dumps(revoked["trame"]))
+
+    def test_cpu_malformed_counts_exceptions_and_missing_api_do_not_forge_zeroes(self):
+        result = run("identites-demande-v19-valeurs")
+        self.assertNotIn("Message", json.dumps(result))
+        job = result["trame"]["reseaux"][0]["cpus"][0]["job"]
+        self.assertNotIn("suspended", job)
+        self.assertEqual(
+            job["crafting_status"],
+            {"entries": [["gtceu:radon", "mB", None, 100, None]], "partial": True},
+        )
+        self.assertEqual(job["waiting"], [["gtceu:radon", 100, "mB"]])
+        missing = run("identites-demande-v19-sans-actif")["trame"]["reseaux"][0]["cpus"][0]["job"]
+        self.assertNotIn("waiting", missing)
+        self.assertTrue(missing["crafting_status"]["partial"])
+        self.assertIn(["gtceu:radon", "mB", 500, None, 0], missing["crafting_status"]["entries"])
+        for suffix in ("attentes", "reserve", "variantes"):
+            with self.subTest(suffix=suffix):
+                result = run("identites-demande-v19-" + suffix)
+                self.assertEqual(result["lecturesPrivees"], 0)
+                job = result["trame"]["reseaux"][0]["cpus"][0]["job"]
+                self.assertTrue(job["crafting_status"]["partial"])
+                self.assertIn(["ae2:cell_component_4k", 2, "item"], job["waiting"])
+
+    def test_unbounded_plans_skip_pending_only(self):
+        for suffix in ("plan", "sans-plan", "sorties"):
+            with self.subTest(suffix=suffix):
+                result = run("identites-demande-v19-" + suffix)
+                self.assertEqual(result["lecturesPrivees"], 0)
+                self.assertEqual(result["appelsPlan"], 0)
+                job = result["trame"]["reseaux"][0]["cpus"][0]["job"]
+                self.assertTrue(job["crafting_status"]["partial"])
+                self.assertIn(
+                    ["gtceu:radon", "mB", 500, 1250, None], job["crafting_status"]["entries"]
+                )
+                self.assertIn(["gtceu:radon", 1250, "mB"], job["waiting"])
+
+    def test_cpu_time_budget_prioritizes_active_keys_and_stops_on_duplicate_outputs(self):
+        slow = run("identites-demande-v19-budget")
+        status = slow["trame"]["reseaux"][0]["cpus"][0]["job"]["crafting_status"]
+        self.assertTrue(status["partial"])
+        self.assertEqual(slow["appelsPlan"], 8)
+        self.assertEqual(len(status["entries"]), 8)
+        self.assertTrue(all(entry[3] > 0 for entry in status["entries"]))
+        repeated = run("identites-demande-v19-budget-doublons")
+        job = repeated["trame"]["reseaux"][0]["cpus"][0]["job"]
+        self.assertEqual(job["tasks_count"], 32)
+        self.assertTrue(job["crafting_status"]["partial"])
+        self.assertEqual(repeated["lecturesPrivees"], 0)
+        self.assertEqual(repeated["appelsPlan"], 3)
+
+    def test_waiting_set_and_packet_limits_preserve_the_old_cpu_summary(self):
+        result = run("identites-demande-v19-long")
+        self.assertEqual(result["appelsAttente"], 33)
+        self.assertEqual(result["appelsPlan"], 32)
+        job = result["trame"]["reseaux"][0]["cpus"][0]["job"]
+        self.assertTrue(job["crafting_status"]["partial"])
+        self.assertEqual(len(job["crafting_status"]["entries"]), 32)
+        self.assertEqual(len(job["waiting"]), 8)
+        big = run("identites-demande-v19-taille")["trame"]
+        self.assertLessEqual(len(json.dumps(big, separators=(",", ":")).encode()), 600000)
+        self.assertEqual(big["patterns"], result["trame"]["patterns"])
+        self.assertFalse(big["tronque"])
+        kept = big["reseaux"][0]["cpus"][0]["job"]
+        self.assertNotIn("crafting_status", kept)
+        self.assertEqual(kept["waiting"], job["waiting"])
+        self.assertEqual(kept["progress"], job["progress"])
+
     def test_limit_reasons_and_waiting_for_authorized_keys_only(self):
         frame = run("identites-demande-v17")["trame"]
         self.assertEqual(frame["pattern_format"], 2)
@@ -201,7 +301,7 @@ class ServerPatternsTests(unittest.TestCase):
 
     def test_cached_items_never_sum_different_units_or_tagged_variants(self):
         frame = run("ambigus")["trame"]
-        self.assertEqual(frame["version_serveur"], 18)
+        self.assertEqual(frame["version_serveur"], 19)
         for grid in frame["reseaux"]:
             self.assertEqual(set(grid["stock_ambigu"]), {"test:commun", "test:nbt"})
             self.assertNotIn("test:commun", grid["stock"])
@@ -271,7 +371,7 @@ class ServerPatternsTests(unittest.TestCase):
                     frame,
                     {
                         "v": 1,
-                        "version_serveur": 18,
+                        "version_serveur": 19,
                         "n": 3,
                         "debut": frame["debut"],
                         "t": frame["t"],
