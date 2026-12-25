@@ -182,15 +182,41 @@ if (demande) {
   ], [pile('ae2:cell_component_16k', 1)])
   const c4 = pattern('ae2:processing_pattern', null, [entree(['ae2:cell_component_1k'], 3, 1)], [pile('ae2:cell_component_4k', 1)])
   const lot = [c16]
+  if (scenario.startsWith('identites-demande-v19-specific')) {
+    const ref = m => ({
+      ...cle('example:part'), marker: m, hasTag: () => true,
+      getTag() { lecturesPrivees++; throw Error('private:tag') },
+      equals(other) { return this.marker === other.marker }
+    })
+    const option = key => ({what: () => key,amount: () => 1})
+    const group = {
+      getPossibleInputs: () => [ref('private:a'), ref('private:b'), ref('private:a'), cle('example:part')].map(option),
+      getMultiplier: () => 3
+    }
+    for (let i=0; i<10; i++) {
+      const inputs = i<6 ? [group] : [entree(['example:other'],1,1)]
+      const outputs = i<6 ? [pile('example:plain',2)] : [option(ref('private:a'))]
+      lot.push(pattern('ae2:crafting_pattern','example:recipe_'+i,inputs,outputs))
+    }
+    const keys = Array.from({length:459},(_,i) => 'example:material_'+i)
+    lot.push(pattern('ae2:crafting_pattern','example:hull',[entree(keys,1,1)],[pile('example:hull',1)]))
+    if (scenario.endsWith('-double')) {
+      lot.push(lot[1],lot[11])
+    }
+    if (scenario.endsWith('-budget')) {
+      for (let i=0; i<121; i++) lot.push(lot[2])
+    }
+  }
   if (v17) {
-    const choix = Array.from({length: 257}, (_,i) => 'example:choice_' + i)
+    const choix = Array.from({length: 513}, (_,i) => 'example:choice_' + i)
     const many = (inputs, r) => pattern('ae2:crafting_pattern', r, inputs, [pile('example:result', 1)])
     const variants = n => entree(choix.slice(0,n), 1, 1)
     cle('private:capability').dropSecondary = () => cle('private:separate')
     cle('private:tag').hasTag = () => true
+    delete cle('private:tag').equals
     lot.push(c16, many([variants(256)], 'example:ok'),
-      many([variants(257)], 'example:too_many'),
-      many([variants(256), variants(256), variants(1)], 'example:budget'),
+      many([variants(513)], 'example:too_many'),
+      many([variants(512), variants(512), variants(1)], 'example:budget'),
       many([entree(['private:capability'],1,1)], 'invalid recipe'),
       many([entree(['private:tag'],1,1)], 'example:tagged'))
   }
@@ -401,14 +427,20 @@ if (scenario === 'identites-demande-cinq-grilles') {
   })
   chunks['0,0'].getBlockEntities = () => ({ values: () => collection([noeud(principal), ...autres]) })
 }
-if (scenario.includes('-seize-grilles') || scenario.endsWith('-dixsept-grilles')) {
-  const autres = Array.from({length:14}, (_,i) => {
-    const g = grille(4+i, new Map())
+const auPlafond = scenario.includes('-soixantequatre-grilles') || scenario.endsWith('-soixantecinq-grilles')
+if (auPlafond || scenario.includes('-seize-grilles') || scenario.endsWith('-dixsept-grilles')) {
+  const autres = Array.from({length:auPlafond ? 62 : 14}, (_,i) => {
+    const g = grille(4 + i % 14, new Map())
     g.getCraftingService = petit.getCraftingService
     return {...noeud(g,10), getBlockPos: () => new BlockPos(10,64+i,2)}
   })
   const derniers = [noeud(petit,16)]
   if (scenario.endsWith('-dixsept-grilles')) {
+    const autre = grille(3,new Map())
+    autre.getCraftingService = petit.getCraftingService
+    derniers.push(noeud(autre,17))
+  }
+  if (scenario.endsWith('-soixantecinq-grilles')) {
     // Même taille que la dernière grille. Pas de lecture du détail si elle est écartée.
     const egale = grille(3,new Map())
     egale.getMachineClasses = () => { lecturesPrivees++; throw Error('Au-delà du plafond') }

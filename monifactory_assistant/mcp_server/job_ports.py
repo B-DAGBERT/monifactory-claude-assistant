@@ -51,7 +51,7 @@ def _witnesses(data, topology):
 
 def sample(data, cpus):
     """Enregistrer une seule fois les empreintes des tampons, jamais leur contenu."""
-    if data.get("version_serveur") == 20 and any(c.get("job") for c in cpus):
+    if data.get("version_serveur") in (20, 21) and any(c.get("job") for c in cpus):
         stamps = dict(islice(_witnesses(data, me_ports.read(data)), MAX_WITNESSES))
         if stamps:
             cpus[0]["me_buffers"] = stamps
@@ -249,7 +249,7 @@ def _alternatives(topology, p, inputs, row, machines, cpu):
 def connect(s, survey, cpu, row, machines, provider, batch):
     """La trame de la part décide de la face. Ne jamais tester le dos d'un autre provider."""
     data = s.me()
-    if data.get("version_serveur") != 20:
+    if data.get("version_serveur") not in (20, 21):
         return None
     raw = survey.providers[provider["index"]]
     face = raw.get("face", "block")

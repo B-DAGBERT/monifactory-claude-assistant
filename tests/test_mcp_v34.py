@@ -151,8 +151,10 @@ class Monitoring(Game):
     def test_sixteen_and_five_networks_from_the_real_server_script(self):
         for suffix, size, limited in (
             ("cinq-grilles", 5, False),
-            ("v19-seize-grilles", 16, True),
-            ("v19-dixsept-grilles", 16, True),
+            ("v19-seize-grilles", 16, False),
+            ("v19-dixsept-grilles", 17, False),
+            ("v19-soixantequatre-grilles", 64, False),
+            ("v19-soixantecinq-grilles", 64, True),
         ):
             with self.subTest(suffix=suffix):
                 data = run("identites-demande-" + suffix)["trame"]
@@ -470,6 +472,9 @@ class Monitoring(Game):
         self.addCleanup(db.close)
         archive.prepare(db)
         self.svc.history = archive
+        # Seules les trois captures programmées constituent l'historique.
+        # Le thread de fond pourrait sinon enregistrer un des changements temporaires.
+        self.enterContext(patch.object(archive, "start"))
         for t in (0, 30, 60):
             with self.at(t):
                 archive.capture(db)
@@ -503,7 +508,7 @@ class Monitoring(Game):
         with connection(self.game) as client:
             for kw in (
                 dict(mode="ports", grid=-1),
-                dict(mode="ports", grid=16),
+                dict(mode="ports", grid=64),
                 dict(mode="ports", grid=True),
                 dict(mode="jobs", grid=1),
                 dict(mode="ports", component=CELL),

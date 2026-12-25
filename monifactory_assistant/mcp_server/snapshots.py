@@ -368,7 +368,9 @@ class Snapshot:
             if name == "patterns_me" and grid_limit_reached(data):
                 self.limits.append(
                     (
-                        "Plafond de 16 grilles ME atteint. D’autres réseaux peuvent exister. "
+                        "Plus de 64 grilles ME accessibles. Seules les 64 plus grandes sont retenues. "
+                        if data.get("version_serveur") == 21
+                        else "Plafond de 16 grilles ME atteint. D’autres réseaux peuvent exister. "
                         if data.get("version_serveur") == 20
                         else "Le serveur ne publie que les quatre plus grandes grilles ME. "
                     )

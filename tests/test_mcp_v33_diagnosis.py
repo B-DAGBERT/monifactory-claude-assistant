@@ -219,7 +219,7 @@ class Diagnosis(Game):
             ):
                 self.assertTrue(client.call("patterns", **kw)["isError"])
             ready = client.call("game_status")["structuredContent"]["readiness"]
-            self.assertEqual(ready["server_20"], "reported")
+            self.assertEqual(ready["server_21"], "reported")
             self.assertEqual(ready["crafting_status_seen"], 1)
             result = client.call(
                 "patterns",
@@ -256,7 +256,7 @@ class Diagnosis(Game):
                     self.assertNotIn(FOUR, str(r))
 
     def test_unknown_server_or_invalid_unit_does_not_authorize_status(self):
-        for changes in ({"version_serveur": 21}, {"pattern_format": 1}):
+        for changes in ({"version_serveur": 22}, {"pattern_format": 1}):
             version = changes.get("version_serveur", 19)
             with (
                 patch.dict(self.me, changes),

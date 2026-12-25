@@ -60,10 +60,10 @@ class Recipes(Page):
 
 
 class Patterns(Page):
-    mode: Literal["analysis", "coverage", "jobs", "diagnosis", "variants", "networks", "ports"] = (
-        "analysis"
-    )
-    grid: int | None = Field(default=None, ge=0, le=15, strict=True)
+    mode: Literal[
+        "analysis", "coverage", "jobs", "diagnosis", "variants", "networks", "ports", "specific"
+    ] = "analysis"
+    grid: int | None = Field(default=None, ge=0, le=63, strict=True)
     item: Id | None = None
     position: Point | None = None
     component: Id | None = None
@@ -155,7 +155,7 @@ TOOLS = {
     ),
     "patterns": (
         Patterns,
-        "AE2. diagnosis explique un autocraft bloqué (item final, position du CPU ou component), ses trajets et tendances. networks liste les grilles, ports leurs faces et filtres (grid, position ou item). jobs liste les CPU, coverage les écarts, analysis les recettes, variants les alternatives.",
+        "AE2. diagnosis explique un autocraft bloqué (item final, position du CPU ou component), ses trajets et tendances. networks liste les grilles, ports leurs faces et filtres (grid, position ou item). jobs liste les CPU, coverage les écarts, specific les cartes à NBT sans le contenu des tags, analysis les recettes, variants les alternatives.",
     ),
     "multiblocks": (
         Structures,
@@ -237,10 +237,12 @@ def parse(name, arguments):
     if name == "patterns":
         if q.mode != "diagnosis" and q.component is not None:
             raise ValueError("Composant réservé au mode diagnosis.")
-        if q.mode not in ("diagnosis", "ports") and q.position is not None:
-            raise ValueError("Position réservée au CPU de diagnosis ou au bloc de ports.")
-        if q.mode not in ("networks", "ports") and q.grid is not None:
-            raise ValueError("Indice de grille réservé aux modes networks et ports.")
+        if q.mode not in ("diagnosis", "ports", "specific") and q.position is not None:
+            raise ValueError(
+                "Position réservée au CPU de diagnosis ou au bloc de ports ou specific."
+            )
+        if q.mode not in ("networks", "ports", "specific") and q.grid is not None:
+            raise ValueError("Indice de grille réservé aux modes networks, ports et specific.")
         if q.mode == "variants" and not q.item:
             raise ValueError("Indiquer une sortie AE2 pour ses variantes.")
         if q.mode in ("coverage", "networks") and q.item:

@@ -185,7 +185,7 @@ def read(data):
     """Un doublon de face rend les deux déclarations inutilisables, même sur deux grilles."""
     grids, raw = data.get("reseaux"), data.get("ports")
     if (
-        data.get("version_serveur") != 20
+        data.get("version_serveur") not in (20, 21)
         or not pattern_coverage.grid_selection(data)
         or pattern_coverage.provider_masks(data) is None
         or data.get("erreurs") != []
@@ -256,13 +256,10 @@ def query(data, survey, q):
     if not survey:
         return {"summary": "Aucune grille autorisée exploitable."}
     topology = read(data)
-    expanded = data.get("version_serveur") == 20 or (
-        "version_serveur" not in data and "grid_scan" in data
-    )
-    limit = pattern_coverage.MAX_GRIDS if expanded else 4
+    limit = pattern_coverage.grid_limit(data)
     limited = (
         data["grid_scan"]["limited"]
-        if expanded
+        if limit > 4
         else pattern_coverage.grid_limit_reached(data) or None
     )
     coverage = dict(
@@ -275,7 +272,9 @@ def query(data, survey, q):
     rows, limits = [], []
     selected = getattr(q, "grid", None)
     if not topology.available:
-        limits.append("Faces et filtres ME indisponibles. Vérifier le relevé du script serveur 20.")
+        limits.append(
+            "Faces et filtres ME indisponibles. Vérifier le relevé du script serveur 20 ou 21."
+        )
     elif topology.partial:
         limits.append("Faces ME partiellement relevées. Une face absente reste inconnue.")
     if limited:
@@ -299,7 +298,7 @@ def query(data, survey, q):
                 limits.append("Comptage des providers incohérent sur la grille " + str(i) + ".")
             row = dict(
                 grid=i,
-                access_position=position(g.get("p")) if expanded else None,
+                access_position=position(g.get("p")) if limit > 4 else None,
                 nodes=number(g.get("noeuds")),
                 providers=visible[i] if verified else None,
                 cpus=len(cpus) if usable else None,

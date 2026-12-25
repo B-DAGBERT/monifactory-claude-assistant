@@ -55,10 +55,10 @@ public class PeinturesGregTechTest {
 
     public static void main(String[] args) throws Exception {
         var trame = frame();
-        for (int version = 15; version <= 21; version++) {
+        for (int version = 15; version <= 22; version++) {
             trame.addProperty("v", version);
             assert PeinturesGregTech.cibles(trame, System.currentTimeMillis()).isEmpty()
-                    == (version < 16 || version > 20);
+                    == (version < 16 || version > 21);
         }
         var bus = new MetaMachine();
         var tank = new MetaMachine();

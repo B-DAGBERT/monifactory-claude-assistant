@@ -8,7 +8,7 @@ from collections import Counter
 from .recipes import identifier, number, position
 
 PORT = re.compile(r"gtceu:[a-z0-9]+_(input|output)_(bus|hatch(?:_[49]x)?)")
-PAINT_MODS = ("1.0.0-shared.92", "1.0.0-shared.93", "1.0.0-shared.94")
+PAINT_MODS = ("1.0.0-shared.92", "1.0.0-shared.93", "1.0.0-shared.94", "1.0.0-shared.95")
 PREVIOUS_PAINT_MOD = "1.0.0-shared.91"
 # ColorSprayBehaviour.paintPaintable utilise DyeColor.getMapColor().col (1.20.1).
 DYES = {
@@ -53,7 +53,7 @@ def _measurements(s, world):
     if s.conflicts:
         return {}, "conflicting_surveys"
     server = number(world.get("v"))
-    if server not in (16, 17, 18, 19, 20):
+    if server not in (16, 17, 18, 19, 20, 21):
         return {}, "unsupported_server"
     mod = s.state.get("version_mod")
     if mod not in PAINT_MODS and not (mod == PREVIOUS_PAINT_MOD and server == 16):

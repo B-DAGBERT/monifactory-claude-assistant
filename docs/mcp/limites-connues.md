@@ -1,8 +1,8 @@
 # Limites connues du MCP
 
-## V3.4
+## V3.4.1
 
-Le [suivi des grilles](autocrafts-v34.md) couvre au plus 16 réseaux et 512 ports. La présence d’un filtre, la capacité d’une face et l’acceptation d’une unité simulée ne garantissent pas la livraison d’un lot. Une même quantité observée à plusieurs dates peut masquer des mouvements. Un bloc sans orientation unique conserve sa position, sans destination déduite. Les versions antérieures n’exposent pas ces témoins. Vérifier `ports_partial` et les limites de chaque filtre avant toute conclusion sur une absence.
+Le [suivi des grilles](autocrafts-v34.md) couvre au plus 64 réseaux avec le serveur 21, 16 avec le serveur 20 et 512 ports dans les deux cas. Un scan sans dépassement peut encore rencontrer des blocs masqués ou déchargés. Les [cartes avec NBT](autocrafts-v34.md#patterns-avec-nbt) restent hors du calcul de stock et du diagnostic par ID. La présence d’un filtre, la capacité d’une face et l’acceptation d’une unité simulée ne garantissent pas la livraison d’un lot. Une même quantité observée à plusieurs dates peut masquer des mouvements. Un bloc sans orientation unique conserve sa position, sans destination déduite. Les versions antérieures n’exposent pas ces témoins. Vérifier `ports_partial` et les limites de chaque filtre avant toute conclusion sur une absence.
 
 ## V3.3
 

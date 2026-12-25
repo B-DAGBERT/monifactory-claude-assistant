@@ -247,7 +247,7 @@ def read_survey(data, now_ms=None):
         max(0, int((now_ms - received) / 1000)),
         len(grids),
         _int(data.get("masques")) or 0,
-        data.get("tronque") is True,
+        data.get("tronque") is True or bool(data.get("specific_patterns")),
         data["dimension"],
     )
 

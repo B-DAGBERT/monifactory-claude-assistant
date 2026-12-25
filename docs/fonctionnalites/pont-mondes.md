@@ -30,12 +30,12 @@ Le client lit les Drawers synchronisés à proximité. Les autres indicateurs pr
 
 ## Compteurs des autocrafts
 
-Le serveur dédié 19 ajoute `job.crafting_status` dans le canal existant `assistant_ia_patterns`. Le client 24 et `PatternsMe` conservent les lignes avec la portée de connexion. Au retour au menu ou au changement de monde, les anciennes mesures cessent d’être comparables. Vérifier `tests.test_server_patterns`, `tests.test_mcp_v33_history` et le [passage du serveur au lecteur](../mcp/collecte.md#crafting-status-du-serveur-19).
+Le serveur dédié 19 ajoute `job.crafting_status` dans le canal existant `assistant_ia_patterns`. Le client 24 et `PatternsMe` conservent les lignes avec la portée de connexion. Au retour au menu ou au changement de monde, les anciennes mesures cessent d’être comparables. Vérifier `tests.test_server_patterns`, `tests.test_mcp_v33_history` et le [passage du serveur au lecteur](../mcp/collecte.md#crafting-status-des-serveurs-19-à-21).
 
 ## Lecture des pièces GregTech
 
 Dans `EchangesKubeJS.ReleveMonde`, la peinture est un complément local à la
-trame marquée du serveur 16 à 20 avec `shared.94`, ou 16 et 17 avec `shared.92` ou `shared.93`. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
+trame marquée du serveur 16 à 21 avec `shared.95`, 16 à 20 avec `shared.94`, ou 16 et 17 avec `shared.92` ou `shared.93`. [PeinturesGregTech](../../mod/src/main/java/fr/assistantia/PeinturesGregTech.java)
 consulte uniquement les BlockEntities autorisées déjà chargées. Une nouvelle
 trame ou une déconnexion annule le rappel précédent. Vérifier la révocation,
 le changement de bloc et la reconnexion avec `tests.test_mcp_ports`, puis
@@ -44,7 +44,7 @@ en solo et sur une copie multijoueur.
 
 ## Relevés automatiques AE2
 
-Avec `shared.94`, le service accepte les 16 grilles munies d’un témoin de sélection. Le solo privilégie le script 20 prouvé par un relevé de proximité récent de la même connexion. Les tests de reprise, d’expiration, de révocation et de repli natif figurent dans `tests.test_mcp_v32_solo` et `tests.test_kubejs_exports`. Voir le [contrat des faces](../mcp/autocrafts-v34.md).
+Avec `shared.95`, le service accepte 64 grilles sur le script 21 et 16 sur le script 20, avec un témoin de sélection validé selon la version. Le solo privilégie le script 20 ou 21 prouvé par un relevé de proximité récent de la même connexion. Les tests de reprise, d’expiration, de révocation et de repli natif figurent dans `tests.test_mcp_v32_solo` et `tests.test_kubejs_exports`. Voir le [contrat des faces](../mcp/autocrafts-v34.md).
 
 [Touches.tick](../../mod/src/main/java/fr/assistantia/Touches.java) appelle [PatternsMe.tick](../../mod/src/main/java/fr/assistantia/PatternsMe.java) même si un menu est ouvert. Avec `shared.93`, une vraie pause du jeu suspend les demandes automatiques. Une réponse publiée dans le monde, la connexion et la dimension courants peut rapprocher le relevé suivant de 60 à 30 s si une grille autorisée signale un CPU occupé. La déconnexion vide la demande en attente et réinitialise la cadence. Le canal KubeJS, les droits et les dates de validité restent inchangés.
 

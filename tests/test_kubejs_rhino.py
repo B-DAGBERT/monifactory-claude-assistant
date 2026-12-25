@@ -3,7 +3,9 @@
 Une déclaration ``const`` placée dans un bloc (``if``, ``for``, ``try``…) d'une fonction qui
 contient une autre fonction (fléchée ou non) échoue à chaque appel : « TypeError: redeclaration of
 var ». Reproduit avec rhino-forge 2001.2.3 du pack : ``let`` au même endroit fonctionne, et
-``const`` dans un bloc d'une fonction sans fermeture aussi. En novembre 2026, ce piège a bloqué
+``const`` dans un simple ``if`` sans fermeture aussi. Dans une boucle sans fermeture, une
+``const`` peut conserver la valeur du premier tour et masquer les autres variantes AE2.
+En novembre 2026, le premier piège a bloqué
 toutes les données du serveur (coffres de sortie des machines, drawers…).
 """
 
@@ -94,10 +96,14 @@ def _genre_accolade(code, position):
             j -= 1
         mots = re.findall(r"[A-Za-z_$][\w$]*", avant[:j])
         dernier = mots[-1] if mots else ""
+        if dernier in {"for", "while"}:
+            return "boucle"
         if dernier in MOTS_BLOC:
             return "bloc"
         return "fonction"  # function f(...) {, function (...) {, méthode d'objet
     mot = re.search(r"([A-Za-z_$][\w$]*)$", avant)
+    if mot and mot.group(1) == "do":
+        return "boucle"
     if mot and mot.group(1) in MOTS_BLOC:
         return "bloc"
     if mot and mot.group(1) == "return" or not avant or avant[-1] in "=(:,[?":
@@ -105,8 +111,8 @@ def _genre_accolade(code, position):
     return "bloc"
 
 
-def const_dans_un_bloc_de_fermeture(code):
-    """Lignes des ``const`` déclarés dans un bloc d'une fonction qui contient une fermeture.
+def const_incompatibles_rhino(code):
+    """Lignes des ``const`` dans une boucle ou un bloc imbriqué avec fermeture.
 
     Un ``catch`` crée lui aussi une portée imbriquée : rhino-forge 2001.2.3 lève la même erreur
     (vérifié avec le jar du pack en décembre 2026, sur ``liste()`` du script serveur).
@@ -134,8 +140,19 @@ def const_dans_un_bloc_de_fermeture(code):
         elif t == "const":
             interieur = [g for g in pile if g != "objet"]
             en_tete_de_boucle = re.search(r"\bfor\s*\(\s*$", propre[: m.start()]) is not None
-            if en_tete_de_boucle or interieur and interieur[-1] == "bloc":
-                fonctions[-1]["consts"].append(propre.count("\n", 0, m.start()) + 1)
+            ligne = propre.count("\n", 0, m.start()) + 1
+            # Une fonction créée dans la boucle a son propre cadre à chaque appel.
+            dans_boucle = False
+            for genre in reversed(interieur):
+                if genre == "fonction":
+                    break
+                if genre == "boucle":
+                    dans_boucle = True
+                    break
+            if en_tete_de_boucle or dans_boucle:
+                fautes.append(ligne)
+            elif interieur and interieur[-1] == "bloc":
+                fonctions[-1]["consts"].append(ligne)
     if fonctions[0]["fermeture"]:
         fautes.extend(fonctions[0]["consts"])
     return sorted(fautes)
@@ -147,15 +164,26 @@ class RhinoConstTests(unittest.TestCase):
         echoue = "function f(x){ const n = [() => x].length; if (true) { const erreur = 1 } }"
         avec_let = "function f(x){ const n = [() => x].length; if (true) { let erreur = 1 } }"
         sans_fermeture = "function f(x){ if (true) { const erreur = 1; return 1 } }"
-        self.assertEqual(const_dans_un_bloc_de_fermeture(echoue), [1])
-        self.assertEqual(const_dans_un_bloc_de_fermeture(avec_let), [])
-        self.assertEqual(const_dans_un_bloc_de_fermeture(sans_fermeture), [])
+        self.assertEqual(const_incompatibles_rhino(echoue), [1])
+        self.assertEqual(const_incompatibles_rhino(avec_let), [])
+        self.assertEqual(const_incompatibles_rhino(sans_fermeture), [])
         # Cas 5 : un catch suffit, comme dans liste() du script serveur v6.
         avec_catch = "function f(x){ try { x() } catch (e) {} if (x) { const it = 1 } }"
-        self.assertEqual(const_dans_un_bloc_de_fermeture(avec_catch), [1])
+        self.assertEqual(const_incompatibles_rhino(avec_catch), [1])
         # Par prudence, l'en-tête d'une boucle compte comme un bloc.
         boucle = "function f(l){ const g = () => 1; for (const x of l) { g() } }"
-        self.assertEqual(const_dans_un_bloc_de_fermeture(boucle), [1])
+        self.assertEqual(const_incompatibles_rhino(boucle), [1])
+
+    def test_loop_const_keeps_the_first_option_even_without_a_closure_on_rhino(self):
+        # Sur les 459 alternatives du banc, Rhino en a conservé une avec const, 459 avec let.
+        for start in ("for (let i=0; i<n; i++)", "while (next())", "do"):
+            source = "function f() { " + start + " {\n if (ok) { const opt = cle() } } }"
+            self.assertEqual(const_incompatibles_rhino(source), [2])
+            self.assertEqual(const_incompatibles_rhino(source.replace("const", "let")), [])
+        self.assertEqual(
+            const_incompatibles_rhino("while (next()) { items.map(x => { const y=x; return y }) }"),
+            [],
+        )
 
     def test_detector_ignores_strings_regexes_objects_and_arrow_bodies(self):
         code = (
@@ -167,12 +195,12 @@ class RhinoConstTests(unittest.TestCase):
             "  return o\n"
             "}\n"
         )
-        self.assertEqual(const_dans_un_bloc_de_fermeture(code), [])
+        self.assertEqual(const_incompatibles_rhino(code), [])
 
-    def test_kubejs_scripts_have_no_block_const_in_functions_with_closures(self):
+    def test_kubejs_scripts_have_no_unsafe_const_declarations(self):
         for script in SCRIPTS:
             with self.subTest(script=script.name):
-                lignes = const_dans_un_bloc_de_fermeture(script.read_text(encoding="utf-8"))
+                lignes = const_incompatibles_rhino(script.read_text(encoding="utf-8"))
                 self.assertEqual(
                     lignes,
                     [],

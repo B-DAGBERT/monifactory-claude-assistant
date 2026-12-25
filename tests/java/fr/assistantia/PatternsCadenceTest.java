@@ -160,6 +160,17 @@ public class PatternsCadenceTest {
             assert !autocraftEnCours(trame);
         }
         assert !autocraftEnCours(grilles(17, actif));
+        for (int n : new int[] {16, 17, 63, 64, 65}) {
+            var large = grilles(n, actif);
+            large.addProperty("version_serveur", 21);
+            large.getAsJsonObject("grid_scan").addProperty("limited", false);
+            assert autocraftEnCours(large) == (n <= 64);
+            large.getAsJsonObject("grid_scan").addProperty("limited", true);
+            large.addProperty("tronque", true);
+            assert autocraftEnCours(large) == (n == 64);
+            large.addProperty("tronque", false);
+            assert !autocraftEnCours(large);
+        }
         var incomplete = grilles(16, actif);
         incomplete.addProperty("tronque", false);
         assert !autocraftEnCours(incomplete);

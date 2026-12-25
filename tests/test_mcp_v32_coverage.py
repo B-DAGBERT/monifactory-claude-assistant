@@ -86,9 +86,9 @@ class ProviderCoverage(Game):
             info["reasons"],
             {"variant_limit": 1, "variant_budget": 1, "secondary_key": 1, "tagged_input": 1},
         )
-        self.assertEqual(result["observations"][0]["rejections"][0]["variants"], 257)
+        self.assertEqual(result["observations"][0]["rejections"][0]["variants"], 513)
         self.assertTrue(status["readiness"]["cpu_coverage_complete"])
-        self.assertEqual(status["readiness"]["server_20"], "reported")
+        self.assertEqual(status["readiness"]["server_21"], "reported")
         self.assertEqual(status["readiness"]["patterns_omitted"], 4)
         self.assertEqual(status["readiness"]["identified_jobs_seen"], 1)
         self.assertEqual(job["observations"][0]["job"]["waiting"][0]["amount"], 2)
@@ -106,7 +106,7 @@ class ProviderCoverage(Game):
                 self.assertEqual(
                     "server_18_for_matrix" in status["readiness"]["next_checks"], version == 17
                 )
-                self.assertEqual(status["compatibility"]["recommended_server"], 20)
+                self.assertEqual(status["compatibility"]["recommended_server"], 21)
                 self.assertIn(version, status["compatibility"]["supported_server"])
                 self.assertEqual(self.call("jobs")["job_tracking"]["identified"], 1)
                 self.assertEqual(self.call()["pattern_coverage"]["masked_providers"], 1)
@@ -194,7 +194,7 @@ class ProviderCoverage(Game):
         good = run("identites-demande-v17-masque")["trame"]
         for edit in (
             {"version_serveur": 16},
-            {"version_serveur": 21},
+            {"version_serveur": 22},
             {"v": True},
             {"pattern_format": 1},
             {"droits_indisponibles": True},
@@ -266,7 +266,7 @@ class ProviderCoverage(Game):
             self.assertTrue(patterns.survey_of(wrong).truncated)
         for wrong in (dict(data, version_serveur=16), dict(data, pattern_format=1)):
             self.assertNotIn("example:result", str(patterns.survey_of(wrong).patterns))
-        data["patterns"][1]["i"][0][0].append("example:overflow")
+        data["patterns"][1]["i"][0][0].extend(f"example:overflow{i}" for i in range(257))
         self.assertNotIn("example:result", str(patterns.survey_of(data).patterns))
 
     def test_units_and_counts_stay_separate(self):

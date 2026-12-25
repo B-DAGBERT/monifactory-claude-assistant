@@ -1,4 +1,14 @@
-# V3.4 · Suivre les autocrafts entre les grilles ME
+# V3.4.1 · Suivre les autocrafts entre les grilles ME
+
+## Patterns avec NBT
+
+Sur le script serveur 21, commencer par `{"mode":"coverage"}` dans `patterns`. Le nombre `associations` comprend les occurrences avec NBT, comptées aussi dans `specific_occurrences`. Les définitions simples restent dans `definitions`. Par provider, `gap` vaut le nombre de cartes moins les associations et les doublons. Contrôler aussi les masques, la troncature et `count_conflict`. Un écart nul à lui seul ne prouve pas une couverture complète.
+
+1. Utiliser `{"mode":"specific","detail":"summary"}` pour retrouver le provider, la grille et le rang de chaque carte spécifique. L’indice `index` part de zéro dans la liste AE2. La case du terminal peut être différente.
+2. Affiner avec `grid`, `position` ou l’ID `item` d’une entrée ou d’une sortie. En détail normal, regrouper les lignes par `provider_index`, `index`, `direction` et `slot`. Suivre `offset` puis le curseur pour réunir les options par groupes de huit. Pour les grandes listes des cartes simples, utiliser `variants` avec l’ID du produit.
+3. Dans `options`, une valeur `variant_ref` non nulle désigne une clé AE2 spécifique. Comparer les références uniquement sur la même grille dans le même relevé. Le serveur compare les clés avec `AEKey.equals` et garde le contenu NBT sur place. Deux jetpacks de même ID peuvent exiger des variantes différentes.
+
+Une carte spécifique est localisable sans contribuer aux calculs de stock ou de fabrication par ID. L’analyse peut donc rester partielle même quand toutes les cartes sont comptées. Le serveur admet 128 occurrences spécifiques et 1 024 références par relevé, dont 64 au plus pour un même ID sur une grille. Une entrée peut présenter 512 options et une carte 1 024 au total. Un dépassement retire la carte entière et incrémente les omissions. Les plafonds de transmission et les contrôles d’accès restent actifs.
 
 ## Trouver la première entrée à vérifier
 
@@ -12,7 +22,7 @@ Commencer par `patterns` en mode `diagnosis`. Le résultat contient un résumé 
 | Inspecter les faces d’un bloc fictif du réseau 1                          | `{"mode":"ports","grid":1,"position":[0,64,1],"detail":"detailed"}`                       |
 | Où le gaz figure-t-il dans les réglages, tampons ou simulations publiés ? | `{"mode":"ports","item":"gtceu:helium","detail":"detailed"}`                              |
 
-`position` filtre le CPU dans `diagnosis`, le bloc qui porte la part dans `ports`. `grid` est un indice de 0 à 15 valable sur le relevé courant. Les identités internes permettent la comparaison malgré un changement d’ordre. Repartir du début si la preuve de pagination change. Lire les pages jusqu’à `next_cursor=null`. Quand un trajet est condensé, reprendre la position de chaque interface et sa grille dans `ports`.
+`position` filtre le CPU dans `diagnosis`, le bloc qui porte la part dans `ports`. `grid` est un indice de 0 à 63 valable sur le relevé courant. Le script 20 utilise les indices 0 à 15. Les identités internes permettent la comparaison malgré un changement d’ordre. Repartir du début si la preuve de pagination change. Lire les pages jusqu’à `next_cursor=null`. Quand un trajet est condensé, reprendre la position de chaque interface et sa grille dans `ports`.
 
 ## Exemple de diagnostic
 
@@ -36,7 +46,7 @@ Un CPU qui avance, des compteurs qui changent ou une recette en cours priment su
 
 ## Contrat et protection des données
 
-- Le serveur 20 inspecte les chunks déjà chargés sur un rayon de quatre chunks. Il conserve les 16 plus grandes grilles accessibles selon leur nombre de nœuds. `grid_scan.seen` indique combien sont retenues. Dès 16, `limited=true` avertit que d’autres peuvent exister. Le point d’accès `reseaux[].p` est un bloc autorisé qui permet de découvrir la grille. Les câbles nus ne sont pas cartographiés.
+- Le serveur 21 inspecte les chunks déjà chargés dans un rayon de quatre chunks. Il conserve les 64 plus grandes grilles accessibles selon leur nombre de nœuds. `grid_scan.seen` indique combien sont retenues. `limited=true` indique qu’au moins une autre grille a été écartée. Le serveur 20 avertissait dès 16 grilles, même en l’absence de dépassement. Le point d’accès `reseaux[].p` est un bloc autorisé qui permet de découvrir la grille. Les câbles nus ne sont pas cartographiés.
 - Chaque grille conserve ses stocks et ses CPU séparément. Maximum de 16 CPU par grille, 400 providers et 2 000 définitions par relevé. L’historique des CPU visibles reste comparable si leurs preuves sont valides et si le seul défaut de couverture des grilles est la saturation. Le serveur 19 conserve sa sélection de quatre. Un refus de droit ou une mesure incohérente interrompt la comparaison concernée.
 - Jusqu’à 512 ports et 160 000 octets réservés au maximum pour ces lignes dans une enveloppe de 600 000 octets. Les ports peuvent être réduits avant le retrait des compteurs détaillés. `ports_partial` signale les lacunes. Une ligne absente reste inconnue. Le budget de 4 ms est contrôlé entre des groupes d’opérations. Une opération JVM peut le dépasser.
 - L’interface ou le bus porte un identifiant de bloc, une grille, une face et un instant. `block` désigne un bloc plein sans direction unique. Les filtres sont limités à 32 clés simples, les tampons à 16. Une quantité de filtre égale à zéro peut décrire un type sans consigne. Les cartes fuzzy, les clés avec NBT et les listes incomplètes empêchent les conclusions de filtrage exact.

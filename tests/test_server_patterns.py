@@ -95,7 +95,13 @@ class ServerPatternsTests(unittest.TestCase):
 
     def test_partial_patterns_never_receive_stock_or_credit(self):
         frame = run("incomplets")["trame"]
-        self.assertEqual(frame["patterns_omis"], 10)
+        self.assertEqual(frame["patterns_omis"], 8)
+        specific = frame.pop("specific_patterns")
+        self.assertEqual(len(specific), 2)
+        self.assertEqual(specific[0]["i"], [[["test:entree", ["test:tag", 1]], 1]])
+        self.assertEqual(specific[1]["o"], [[["test:tag", 1], 1]])
+        self.assertEqual([x["index"] for x in specific], [1, 2])
+        self.assertNotIn("test:sans_api", json.dumps(specific))
         self.assertTrue(frame["tronque"] and frame["stock_partiel"])
         self.assertEqual(frame["patterns"], self.frame["patterns"])
         self.assertEqual(sorted(frame["fluides"]), sorted(self.frame["fluides"]))
@@ -226,7 +232,7 @@ class ServerPatternsTests(unittest.TestCase):
         )
         self.assertEqual(
             provider["rejets"][0],
-            {"i": 3, "r": "example:too_many", "variants": 257, "code": "variant_limit"},
+            {"i": 3, "r": "example:too_many", "variants": 513, "code": "variant_limit"},
         )
         self.assertEqual(len(frame["patterns"][1]["i"][0][0]), 256)
         job = frame["reseaux"][0]["cpus"][0]["job"]
@@ -301,7 +307,7 @@ class ServerPatternsTests(unittest.TestCase):
 
     def test_cached_items_never_sum_different_units_or_tagged_variants(self):
         frame = run("ambigus")["trame"]
-        self.assertEqual(frame["version_serveur"], 20)
+        self.assertEqual(frame["version_serveur"], 21)
         for grid in frame["reseaux"]:
             self.assertEqual(set(grid["stock_ambigu"]), {"test:commun", "test:nbt"})
             self.assertNotIn("test:commun", grid["stock"])
@@ -371,7 +377,7 @@ class ServerPatternsTests(unittest.TestCase):
                     frame,
                     {
                         "v": 1,
-                        "version_serveur": 20,
+                        "version_serveur": 21,
                         "n": 3,
                         "debut": frame["debut"],
                         "t": frame["t"],

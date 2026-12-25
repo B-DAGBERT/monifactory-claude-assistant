@@ -23,6 +23,7 @@ from . import (
     ports,
     power,
     recipes,
+    specific_patterns,
     stock,
     transport,
 )
@@ -367,7 +368,7 @@ class Service:
         s = None
         prepare_patterns = (
             name == "patterns"
-            and getattr(q, "mode", None) not in ("coverage", "jobs", "diagnosis", "variants")
+            and getattr(q, "mode", "analysis") == "analysis"
             and (self.reader.index is None or not self.reader.index.valid())
         )
         if prepare_patterns:
@@ -562,7 +563,7 @@ class Service:
                     return patterns.coverage(data, q.detail)
                 if mode == "variants":
                     return patterns.variants(data, q.item)
-                if mode in ("jobs", "diagnosis", "networks", "ports"):
+                if mode in ("jobs", "diagnosis", "networks", "ports", "specific"):
                     if mode != "jobs":
                         version = data.get("version_serveur")
                         if version and any(
@@ -576,6 +577,10 @@ class Service:
                             return {
                                 "summary": "Relevés incompatibles. Attendre une nouvelle mesure."
                             }
+                    if mode == "specific":
+                        return specific_patterns.query(
+                            data, patterns.survey_of(data, validate_counts=False), q
+                        )
                     survey = patterns.survey_of(data)
                     if mode in ("networks", "ports"):
                         return me_ports.query(data, survey, q)

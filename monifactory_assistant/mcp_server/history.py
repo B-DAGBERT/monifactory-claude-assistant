@@ -347,7 +347,7 @@ class History:
                 frames.append(frame)
                 previous = captured
         jobs.compare(report, frames, allow_legacy="version_serveur" not in me)
-        if me.get("version_serveur") == 20:
+        if me.get("version_serveur") in (20, 21):
             job_ports.attach_history(s, frames)
 
     def adjacent_activity(self, s, positions):

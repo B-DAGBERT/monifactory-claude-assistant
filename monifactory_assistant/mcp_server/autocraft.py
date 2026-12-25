@@ -100,14 +100,14 @@ def _conflicting_inputs(patterns, survey, grid, counts):
 
 
 def _zero_inputs(data, survey, grid, relevant):
-    """Un zéro explicite des serveurs 16 à 20 porte sur la clé simple lue dans le cache AE2.
+    """Un zéro explicite des serveurs 16 à 21 porte sur la clé simple lue dans le cache AE2.
 
     Le relevé agrégé n'énumère que des piles positives. Conserver la distinction
     entre absence de clé et compte nul, y compris si le parseur fusionne deux slots.
     """
     network = data["reseaux"][grid]
     if (
-        number(data.get("version_serveur")) not in (16, 17, 18, 19, 20)
+        number(data.get("version_serveur")) not in (16, 17, 18, 19, 20, 21)
         or number(data.get("patterns_omis")) != 0
         or data.get("stock_partiel") is not False
         or not isinstance(data.get("fluides"), list)

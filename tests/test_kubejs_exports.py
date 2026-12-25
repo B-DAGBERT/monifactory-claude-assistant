@@ -172,7 +172,9 @@ public class EchangesKubeJSTest {
   check(!EchangesKubeJS.serveurPatterns(W,S,DIM,local-1),"clock regression");
   check(!EchangesKubeJS.serveurPatterns(W,"old",DIM,local+1_000),"other connection");
   check(!EchangesKubeJS.serveurPatterns(W,S,"other",local+1_000),"other dimension");
-  for(String version:new String[]{"19","21","20.2","null","true","\"20\""}) {
+  receptionSolo("21.0",local,true);
+  check(EchangesKubeJS.serveurPatterns(W,S,DIM,local+10_000),"fresh local v21");
+  for(String version:new String[]{"19","22","21.1","20.2","null","true","\"20\""}) {
    receptionSolo(version,local,true);
    check(!EchangesKubeJS.serveurPatterns(W,S,DIM,local+10_000),"unsupported v"+version);
   }

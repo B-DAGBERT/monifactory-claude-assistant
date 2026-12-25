@@ -61,6 +61,7 @@ def readiness(world=None, base=None, me=None, conflict=False):
         "server_18": compare(18),
         "server_19": compare(19),
         "server_20": compare(20),
+        "server_21": compare(21),
         "crafting_status_seen": None,
         "pattern_format": number((me or {}).get("pattern_format")),
         "patterns_omitted": number((me or {}).get("patterns_omis")),
@@ -91,6 +92,16 @@ def readiness(world=None, base=None, me=None, conflict=False):
         checks.append("server_19_for_crafting_status")
     if (version or result["patterns_server"]) in (15, 16, 17, 18, 19):
         checks.append("server_20_for_me_ports")
+    if (
+        version == 20
+        and me
+        and (
+            me.get("patterns_omis")
+            or isinstance(me.get("grid_scan"), dict)
+            and me["grid_scan"].get("limited") is True
+        )
+    ):
+        checks.append("server_21_for_grids_and_variants")
     if base:
         result["active_tick_counters"] = sum(
             number(m.get("active_ticks")) is not None for m in base["machines"]
@@ -98,7 +109,14 @@ def readiness(world=None, base=None, me=None, conflict=False):
         if any(not number(m.get("machine_epoch")) for m in base["machines"]):
             checks.append("machine_identity")
     if me:
-        if result["patterns_server"] == 20:
+        if result["patterns_server"] == 21:
+            from .patterns import coverage
+
+            info = coverage(me, "summary").get("pattern_coverage", {})
+            result["specific_occurrences"] = (
+                info.get("specific_occurrences") if not info.get("count_conflict") else None
+            )
+        if result["patterns_server"] in (20, 21):
             from .me_ports import read
 
             topology = read(me)
@@ -118,7 +136,7 @@ def readiness(world=None, base=None, me=None, conflict=False):
         )
         if status_count:
             result["crafting_status_seen"] = status_count
-        if result["patterns_server"] in (19, 20) and cpus["busy_seen"] and not status_count:
+        if result["patterns_server"] in (19, 20, 21) and cpus["busy_seen"] and not status_count:
             checks.append("check_crafting_status")
         cpu_samples = not (
             cpus["cpus_partial"]
@@ -202,7 +220,7 @@ def producers(s):
         for k, v in versions.items()
         if v is not None
         and v != EXPECTED[k]
-        and not (k == "server" and v in (16, 17, 18, 19, 20))
+        and not (k == "server" and v in (16, 17, 18, 19, 20, 21))
         and not (k == "mod" and v in SUPPORTED_MODS)
     ]
     status = "unknown" if None in versions.values() else "matched"
@@ -256,8 +274,8 @@ def producers(s):
             "expected": EXPECTED,
             "status": status,
             "different": mismatch,
-            "supported_server": [15, 16, 17, 18, 19, 20],
-            "recommended_server": 20,
+            "supported_server": [15, 16, 17, 18, 19, 20, 21],
+            "recommended_server": 21,
             "supported_mod": list(SUPPORTED_MODS),
         },
         "collection_errors": errors,

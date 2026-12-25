@@ -4,7 +4,7 @@ Le serveur MCP local donne accès aux relevés de **ta propre instance** en lect
 
 Le [guide de relevé en jeu](mesures-v3.md) précise les délais, les données requises et les situations où le serveur dédié doit évoluer.
 
-Le lecteur **3.4** suit [les grilles ME et les faces des providers](autocrafts-v34.md). Demander « Où attend mon autocraft ? » pour confronter les composants du CPU aux interfaces, filtres et entrées des machines. Les 16 grilles et le diagnostic des faces nécessitent le **script serveur 20** et le mod **shared.94** pour le suivi complet. Le [diagnostic des compteurs](autocrafts-v33.md) reste disponible avec le script 19. Le [suivi des tâches](autocrafts-v32.md) et les [écarts par provider](outils.md#v32--couverture-ae2) restent utilisables sur les versions précédentes selon les champs publiés.
+Le lecteur **3.4.1** suit [les grilles ME et les faces des providers](autocrafts-v34.md). Demander « Où attend mon autocraft ? » pour confronter les composants du CPU aux interfaces, filtres et entrées des machines. Le **script serveur 21** et **shared.95** permettent de suivre jusqu’à 64 grilles et de [localiser les patterns avec NBT](autocrafts-v34.md#patterns-avec-nbt). Le script 20 conserve les faces et le plafond de 16 grilles. Le [diagnostic des compteurs](autocrafts-v33.md) reste disponible avec le script 19. Le [suivi des tâches](autocrafts-v32.md) et les [écarts par provider](outils.md#v32--couverture-ae2) restent utilisables sur les versions précédentes selon les champs publiés.
 
 Le lecteur suit aussi les [tampons](flux-v32.md) et les [échéances de prévision](previsions-v32.md). Un nouveau processus charge le lecteur du dépôt. Voir la [qualification](qualification-v3.md).
 

@@ -70,7 +70,7 @@ def cpu_samples_allowed(data, status):
             and not data.get("patterns_omis")
             and "cpu_survey_complete" not in data
         )
-    # Les scripts 17 à 20 invalident leur témoin global quand ils limitent
+    # Les scripts 17 à 21 invalident leur témoin global quand ils limitent
     # les grilles ou écartent un provider avant lecture.
     # Les clusters publiés ont toutefois été contrôlés individuellement à l'envoi.
     if masked or grid_limit_reached(data):

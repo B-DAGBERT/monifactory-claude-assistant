@@ -214,7 +214,7 @@ public final class EchangesKubeJS {
                 JsonElement version = trame.get("v"), date = trame.get("t");
                 if (version instanceof JsonPrimitive v
                         && v.isNumber()
-                        && v.getAsDouble() == 20
+                        && (v.getAsDouble() == 20 || v.getAsDouble() == 21)
                         && date instanceof JsonPrimitive t
                         && t.isNumber()) {
                     double ms = t.getAsDouble();

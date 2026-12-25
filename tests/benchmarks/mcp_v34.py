@@ -15,7 +15,7 @@ from tests.test_server_patterns import run
 
 def fixture(size):
     me = run("identites-demande-v19-charge-" + size)["trame"]
-    assert me["version_serveur"] == 20
+    assert me["version_serveur"] == 21
     print(size, len(encode(me)), "octets")
     # Conserver tous les décalages de l'horloge simulée du banc JavaScript.
     delta = now_ms() - 300 - me["t"]
@@ -26,8 +26,8 @@ def fixture(size):
         for cpu in grid["cpus"]:
             cpu["sample_ms"] += delta
     data = frames()
-    data["monde"].update(v=20, blocs=[])
-    data["base"].update(machines=[], tuyaux=[], types_tuyaux=[], version_serveur=20)
+    data["monde"].update(v=21, blocs=[])
+    data["base"].update(machines=[], tuyaux=[], types_tuyaux=[], version_serveur=21)
     data["patterns_me"] = me
     return data
 

@@ -2,14 +2,15 @@
 
 Ce bilan est historique. Voir la [qualification V3](qualification-v3.md), la [comparaison V2 et V3](comparaison-v2-v3.md) ainsi que la [qualification V2](qualification-v2.md).
 
-## Rejouer la version 3.4
+## Rejouer la version 3.4.1
 
 Avec JDK 17 et les dépendances MCP du dépôt, partir de la racine.
 
 ```sh
 node --check serveur/assistant_ia_serveur.js
 node --check tests/js/serveur_ports34.js
-python -m unittest -v tests.test_server_me34 tests.test_server_ports34 tests.test_mcp_v34 tests.test_mcp_v32_solo
+node --check tests/js/serveur_patterns.js
+python -m unittest -v tests.test_kubejs_rhino tests.test_server_me34 tests.test_server_ports34 tests.test_mcp_v34 tests.test_mcp_v341 tests.test_mcp_v32_solo
 python -m tests.benchmarks.mcp_v34
 python -m unittest discover -s tests -v
 python -m monifactory_assistant.commands.scenarios tous

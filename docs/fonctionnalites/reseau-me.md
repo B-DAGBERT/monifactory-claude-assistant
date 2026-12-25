@@ -156,7 +156,7 @@ et les extractions natives effectuées.
 
 ## Diagnostic MCP
 
-Avec le [lecteur V3.4](../mcp/autocrafts-v34.md), `networks` et `ports` montrent les grilles et les faces. Sur le serveur 20, `diagnosis` compare le lot prévu aux capacités de l’entrée GT, aux filtres et aux tampons. Vérifier `tests.test_mcp_v34`, `tests.test_server_me34`, `tests.test_server_ports34` et `tests.test_mcp_v32_solo`.
+Avec le [lecteur V3.4.1](../mcp/autocrafts-v34.md), `networks` et `ports` montrent les grilles et les faces. Le script 21 passe de 16 à 64 grilles et distingue les variantes à NBT en mode `specific` sans les ajouter au stock par ID. Sur les serveurs 20 et 21, `diagnosis` compare le lot prévu aux capacités de l’entrée GT, aux filtres et aux tampons. Vérifier `tests.test_mcp_v341`, `tests.test_mcp_v34`, `tests.test_server_me34`, `tests.test_server_ports34` et `tests.test_mcp_v32_solo`.
 
 Pour une commande bloquée, [`patterns` en mode `diagnosis`](../mcp/autocrafts-v33.md) utilise `attentesCpu` et `statutCpu` sur le serveur 19, puis `crafting_status.read`, `job_machines.inspect_routes` et `job_diagnosis.diagnose`. `History.adjacent_activity` vérifie les transitions d’état. Les réserves du CPU restent exclues du stock libre. Rejouer `tests.test_mcp_v33_diagnosis`, `tests.test_mcp_v33_history` et `tests.test_mcp_v33_machines`.
 

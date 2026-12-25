@@ -49,7 +49,7 @@ import net.minecraftforge.fml.loading.FMLPaths;
 /**
  * Patterns AE2 des réseaux ME autour du joueur, pour la vérification de l'IA de Discussion. Le
  * script serveur répond sur le canal assistant_ia_patterns. En solo, le mod effectue la lecture sur
- * le serveur intégré si le script 20 est absent ou ne répond pas. L'ouverture du menu de
+ * le serveur intégré si le script 20 ou 21 est absent ou ne répond pas. L'ouverture du menu de
  * l'assistant relance le relevé (au plus toutes les 20 s). La lecture automatique continue dans les
  * menus chaque minute, ou toutes les 30 s pendant un autocraft visible. Les noms affichés
  * s'ajoutent ici avant l'écriture de patterns_me.json, lu seulement par l'assistant. Sans réseau ME
@@ -67,7 +67,10 @@ public final class PatternsMe {
     static final long ECART_MIN_MS = 20_000;
     static final int PARTIES_MAX = 40;
     static final int RAYON_CHUNKS = 4;
+    // Le secours solo synchrone conserve son budget. Le script 21 répartit la lecture sur les
+    // ticks.
     static final int RESEAUX_MAX = 16;
+    static final int RESEAUX_SCRIPT_21 = 64;
     static final int RESEAUX_ANCIENS_MAX = 4;
     static final int PROVIDERS_MAX = 400;
     static final int PATTERNS_MAX = 2000;
@@ -261,7 +264,8 @@ public final class PatternsMe {
                     || !attenteSolo.monde().equals(monde)
                     || !attenteSolo.session().equals(session)
                     || !attenteSolo.dimension().equals(attendue)
-                    || !entier(trame.get("version_serveur"), 20)
+                    || !(entier(trame.get("version_serveur"), 20)
+                            || entier(trame.get("version_serveur"), 21))
                     || !entier(trame.get("n"), attenteSolo.n())) return false;
             attenteSolo = null;
         }
@@ -306,17 +310,22 @@ public final class PatternsMe {
             return false;
         JsonPrimitive oui = new JsonPrimitive(true);
         JsonArray reseaux = tableau(trame, "reseaux");
-        if (reseaux.size() > RESEAUX_MAX) return false;
+        boolean v21 = entier(trame.get("version_serveur"), 21);
+        int plafond = v21 ? RESEAUX_SCRIPT_21 : RESEAUX_MAX;
+        if (reseaux.size() > plafond) return false;
         if (reseaux.size() > RESEAUX_ANCIENS_MAX
+                || v21
                 || entier(trame.get("version_serveur"), 20)
                 || trame.has("grid_scan")) {
-            if (trame.has("version_serveur") && !entier(trame.get("version_serveur"), 20))
+            if (trame.has("version_serveur") && !v21 && !entier(trame.get("version_serveur"), 20))
                 return false;
             if (!(trame.get("grid_scan") instanceof JsonObject scan)
-                    || !entier(scan.get("seen"), reseaux.size())
-                    || !new JsonPrimitive(reseaux.size() == RESEAUX_MAX)
-                            .equals(scan.get("limited"))) return false;
-            if (reseaux.size() == RESEAUX_MAX && !oui.equals(trame.get("tronque"))) return false;
+                    || !entier(scan.get("seen"), reseaux.size())) return false;
+            boolean limite = oui.equals(scan.get("limited"));
+            if (!limite && !new JsonPrimitive(false).equals(scan.get("limited"))) return false;
+            if (limite && (reseaux.size() != plafond || !oui.equals(trame.get("tronque"))))
+                return false;
+            if (!v21 && !limite && reseaux.size() == plafond) return false;
         }
         for (JsonElement element : reseaux) {
             if (!element.isJsonObject()) continue;

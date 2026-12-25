@@ -33,7 +33,7 @@ _PROVIDER_BLOCKS = {
 _MOLECULAR_MISMATCH = "molecular_pattern_mismatch"
 
 
-def _raw_pattern(row, modern=False):
+def _raw_pattern(row, modern=False, wide=False):
     """Le parseur du jeu tolère des lignes manquantes. Ici, ne jamais les chiffrer à zéro."""
     if not isinstance(row, dict):
         return False
@@ -49,7 +49,7 @@ def _raw_pattern(row, modern=False):
             isinstance(line, list)
             and len(line) in (2, 3)
             and isinstance(line[0], list)
-            and 1 <= len(line[0]) <= (256 if modern else 6)
+            and 1 <= len(line[0]) <= (512 if wide else 256 if modern else 6)
             and all(identifier(key) for key in line[0])
             and number(line[1])
             and (len(line) == 2 or line[2] is None or number(line[2]) is not None)
@@ -59,7 +59,7 @@ def _raw_pattern(row, modern=False):
             isinstance(line, list) and len(line) == 2 and identifier(line[0]) and number(line[1])
             for line in outputs
         )
-        and sum(len(line[0]) for line in inputs) <= 512
+        and sum(len(line[0]) for line in inputs) <= (1024 if wide else 512)
         and all(number(i) is not None for i in providers)
         and (not modern or all(number(line[1]) < 2**53 for line in inputs + outputs))
         and (not modern or len(providers) == len(set(providers)))
@@ -98,6 +98,7 @@ def survey_of(data: dict, *, validate_counts=True) -> Survey | None:
     if len(patterns) > 2000 or len(providers) > 400:
         raise ValueError("Relevé de patterns hors limites.")
     modern = pattern_coverage.extended(data)
+    wide = modern and data.get("version_serveur") == 21
     if modern:
         fluids = data.get("fluides")
         if (
@@ -110,7 +111,7 @@ def survey_of(data: dict, *, validate_counts=True) -> Survey | None:
         fluids = set(fluids)
     valid = []
     for row in patterns:
-        if not _raw_pattern(row, modern):
+        if not _raw_pattern(row, modern, wide):
             continue
         if modern:
             if any(
@@ -141,7 +142,11 @@ def survey_of(data: dict, *, validate_counts=True) -> Survey | None:
             # La troisième valeur de chaque entrée vient du cache global de la grille.
             row = {**row, "i": [line[:2] for line in row["i"]]}
         valid.append(row)
+    # La vue de couverture vérifie aussi le lot NBT. Les autres vues ne doivent
+    # jamais assimiler une variante spécifique à une recette par ID simple.
     source = {**data, "patterns": valid}
+    if not validate_counts:
+        source.pop("specific_patterns", None)
     if data.get("masques"):
         source.update(reseaux=[{} for _ in grids], noms={}, tronque=True)
     survey = read_survey(source)
@@ -156,7 +161,9 @@ def survey_of(data: dict, *, validate_counts=True) -> Survey | None:
             and len(pattern.outputs) <= 8
             and len(pattern.providers) <= 16
             and all(
-                len(ids) <= (256 if modern else 6) and all(identifier(i) for i in ids) and number(q)
+                len(ids) <= (512 if wide else 256 if modern else 6)
+                and all(identifier(i) for i in ids)
+                and number(q)
                 for ids, q in pattern.inputs
             )
             and all(identifier(i) and number(q) for i, q in pattern.outputs)
@@ -565,7 +572,7 @@ def _cpu_status(data: dict, item: str | None, by_grid: dict, *, limit=16) -> tup
                     details.update(job_info.waiting(job))
                     if (
                         "unit" in details
-                        and data.get("version_serveur") in (19, 20)
+                        and data.get("version_serveur") in (19, 20, 21)
                         and pattern_coverage.extended(data)
                     ):
                         status = crafting_status.read(job.get("crafting_status"), details)
@@ -707,6 +714,10 @@ def query(
         limits.append("Comparaison EMI indisponible.")
     if data.get("patterns_omis"):
         limits.append("Des occurrences ont été omises. Consulter patterns en mode coverage.")
+    if data.get("specific_patterns"):
+        limits.append(
+            "Cartes à NBT exclues du calcul par ID. Les consulter avec patterns en mode specific."
+        )
     if data.get("stock_partiel") or survey.truncated or survey.masked or data.get("erreurs"):
         limits.append("Relevé AE2 partiel, protégé ou tronqué.")
     by_grid = _by_grid(survey)

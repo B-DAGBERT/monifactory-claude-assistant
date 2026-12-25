@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections import Counter
 
+from . import specific_patterns
 from .recipes import identifier, number, position
 
-FORMAT_2_SERVERS = (17, 18, 19, 20)
-MAX_GRIDS = 16
+FORMAT_2_SERVERS = (17, 18, 19, 20, 21)
+MAX_GRIDS = 64
 
 REASONS = frozenset(
     {
@@ -46,21 +47,36 @@ def withheld(raw):
     )
 
 
+def grid_limit(data):
+    version = data.get("version_serveur")
+    if version == 21:
+        return MAX_GRIDS
+    if version == 20 or version is None and "grid_scan" in data:
+        return 16
+    return 4
+
+
 def grid_selection(data):
-    """Seule la collecte élargie prouve la portée et les points d'accès des 16 grilles."""
+    """Le serveur 21 signale une éviction réelle, le 20 une saturation possible."""
     grids = data.get("reseaux")
     if not isinstance(grids, list) or not grids:
         return False
     version = data.get("version_serveur")
-    if version != 20 and (version is not None or "grid_scan" not in data):
+    maximum = grid_limit(data)
+    if maximum == 4:
         return len(grids) <= 4
     scan = data.get("grid_scan")
     if (
         not extended(data)
         or not isinstance(scan, dict)
         or number(scan.get("seen")) != len(grids)
-        or len(grids) > MAX_GRIDS
-        or scan.get("limited") is not (len(grids) == MAX_GRIDS)
+        or len(grids) > maximum
+        or type(scan.get("limited")) is not bool
+        or scan["limited"]
+        and len(grids) != maximum
+        or version != 21
+        and not scan["limited"]
+        and len(grids) == maximum
         or scan["limited"]
         and (data.get("tronque") is not True or data.get("cpu_survey_complete", False) is not False)
     ):
@@ -83,7 +99,7 @@ def provider_masks(data):
     masked = number(data.get("masques", 0))
     if not masked:
         return masked
-    # Sur les dédiés 17 à 20, etapeProvider saute le candidat AVANT de lire ses cartes.
+    # Sur les dédiés 17 à 21, etapeProvider saute le candidat AVANT de lire ses cartes.
     # Un refus à la revalidation remplace au contraire toute la trame par un avis vide.
     return masked if _valid_selection(data, masked) else None
 
@@ -93,7 +109,12 @@ def grid_limit_reached(data):
     grids = data.get("reseaux")
     return (
         isinstance(grids, list)
-        and len(grids) == (MAX_GRIDS if data.get("version_serveur") == 20 else 4)
+        and len(grids) == grid_limit(data)
+        and (
+            data.get("version_serveur") != 21
+            or isinstance(data.get("grid_scan"), dict)
+            and data["grid_scan"].get("limited") is True
+        )
         and data.get("tronque") is True
         and number(data.get("masques")) == 0
         and provider_masks(data) == 0
@@ -164,10 +185,14 @@ def _details(provider, total, omitted, remaining):
     return result, len(result) == len(entries) == omitted
 
 
-def counts(data, survey, detail=None):
+def counts(data, survey, detail=None, *, cards=None):
     """Les anciennes trames ne distinguent pas deux encodages identiques d'une omission."""
     modern = extended(data)
     associations = Counter(n for p in survey.patterns for n in p.providers)
+    if cards is None:
+        cards = specific_patterns.read(data, survey)
+    specific = Counter(meta["provider_index"] for meta, _, _ in cards or [])
+    associations.update(specific)
     declared = number(data.get("patterns_omis"))
     incomplete = (
         not survey.grids
@@ -180,7 +205,7 @@ def counts(data, survey, detail=None):
         and data.get("version_serveur") != 16
         or any(g.get("node_authorized") is not True for g in data["reseaux"])
     )
-    invalid = any(n >= len(survey.providers) for n in associations)
+    invalid = cards is None or any(n >= len(survey.providers) for n in associations)
     reasons = Counter()
     grid_counts = Counter()
     rows = []
@@ -223,6 +248,8 @@ def counts(data, survey, detail=None):
             for k, field in (("b", "block"), ("m", "group_icon")):
                 if identifier(provider.get(k)):
                     row[field] = provider[k]
+        if specific[idx]:
+            row["specific_occurrences"] = specific[idx]
         if modern:
             entries, ok = _details(provider, n, omitted, 256 - reasons.total())
             detailed &= ok
@@ -248,13 +275,24 @@ def counts(data, survey, detail=None):
     )
     if detail is None:
         return complete
-    rows.sort(key=lambda r: (not r["count_conflict"], -(r["gap"] or 0), r["provider_index"]))
+    rows.sort(
+        key=lambda r: (
+            not r["count_conflict"],
+            -(r["gap"] or 0),
+            -r.get("specific_occurrences", 0),
+            r["provider_index"],
+        )
+    )
     limits = []
+    if specific:
+        limits.append(
+            "Les occurrences à NBT sont comptées séparément. Consulter le mode specific pour leurs clés."
+        )
     if invalid:
         limits.append("CONFLICT Les comptes par provider ne concordent pas avec la trame.")
     if not modern:
         limits.append(
-            "Sans le format 2, un écart peut aussi venir de doublons. Les serveurs 17 à 20 précisent les motifs."
+            "Sans le format 2, un écart peut aussi venir de doublons. Les serveurs 17 à 21 précisent les motifs."
         )
     elif rejected:
         limits.append(
@@ -268,8 +306,9 @@ def counts(data, survey, detail=None):
         label = f"{missing} provider(s) sans total exploitable."
     else:
         label = f"{gaps} écart(s) sur {total} occurrences."
+    extra = f" simples et {specific.total()} occurrence(s) à NBT" if specific else ""
     return {
-        "summary": f"{len(survey.patterns)} définitions sur {len(rows)} providers. {label}",
+        "summary": f"{len(survey.patterns)} définitions{extra} sur {len(rows)} providers. {label}",
         "observations": rows,
         "limitations": limits,
         "pattern_coverage": {
@@ -278,6 +317,9 @@ def counts(data, survey, detail=None):
             "masked_providers": survey.masked,
             "occurrences": None if missing else total,
             "associations": associations.total(),
+            "specific_occurrences": specific.total()
+            if cards is not None and data.get("version_serveur") == 21
+            else None,
             "gap": None if missing else gaps,
             "providers_with_gap": sum((r["gap"] or 0) > 0 for r in rows),
             "omissions_reported": declared,

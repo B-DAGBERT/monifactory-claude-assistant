@@ -308,7 +308,7 @@ def inspect_routes(s, survey, cpu, item, unit, *, batch=None):
             port = job_ports.connect(
                 s, survey, cpu, {"item": item, "unit": unit}, machines, provider, batch
             )
-            if version == 20 and port:
+            if version in (20, 21) and port:
                 target = port.get("target")
                 if target and target["block"].startswith("gtceu:"):
                     neighbors = _neighbors(
@@ -319,7 +319,7 @@ def inspect_routes(s, survey, cpu, item, unit, *, batch=None):
                             "Le bloc visé par le provider a changé depuis le relevé ME."
                         )
                         neighbors = []
-            elif version != 20:
+            elif version not in (20, 21):
                 neighbors = _neighbors(s, provider, machines, nearby, cpu_ms, item, unit)
             else:
                 report["missing_port"] = True

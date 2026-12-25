@@ -1,4 +1,4 @@
-"""Relevés KubeJS v20 sur réseaux AE2 simulés, sans action dans le jeu."""
+"""Relevés KubeJS v21 sur réseaux AE2 simulés, sans action dans le jeu."""
 
 import json
 import unittest
@@ -9,7 +9,7 @@ from tests.test_server_patterns import run
 class GridScanTests(unittest.TestCase):
     def test_fifth_grid_is_read_with_its_own_access_point_stock_and_cpu_coverage(self):
         frame = run("identites-demande-cinq-grilles")["trame"]
-        self.assertEqual(frame["version_serveur"], 20)
+        self.assertEqual(frame["version_serveur"], 21)
         self.assertEqual(frame["pattern_format"], 2)
         self.assertEqual(frame["grid_scan"], {"seen": 5, "limited": False})
         grids = frame["reseaux"]
@@ -23,21 +23,25 @@ class GridScanTests(unittest.TestCase):
         for g in grids[:4]:
             self.assertNotIn("ae2:cell_component_1k", g["stock"])
 
-    def test_sixteen_is_a_lower_bound_and_rejected_grids_never_contribute(self):
-        for count in ("seize", "dixsept"):
+    def test_only_overflow_marks_the_grid_scan_and_rejected_grids_never_contribute(self):
+        for count in ("soixantequatre", "soixantecinq"):
             with self.subTest(count=count):
                 result = run("identites-demande-v19-" + count + "-grilles")
                 frame = result["trame"]
                 self.assertEqual(result["lecturesPrivees"], 0)
-                self.assertEqual(frame["grid_scan"], {"seen": 16, "limited": True})
-                self.assertTrue(frame["tronque"])
-                self.assertTrue(frame["ports_partial"])
-                self.assertFalse(frame["cpu_survey_complete"])
+                limited = count == "soixantecinq"
+                self.assertEqual(frame["grid_scan"], {"seen": 64, "limited": limited})
+                self.assertIs(frame["tronque"], limited)
+                self.assertIs(frame["ports_partial"], limited)
+                self.assertIs(frame["cpu_survey_complete"], not limited)
                 grids = frame["reseaux"]
-                self.assertEqual(len(grids), 16)
-                self.assertEqual([g["noeuds"] for g in grids], [30] + list(range(17, 2, -1)))
-                self.assertEqual(len({tuple(g["p"]) for g in grids}), 16)
-                self.assertEqual(len({g["grid_epoch"] for g in grids}), 16)
+                self.assertEqual(len(grids), 64)
+                self.assertEqual(
+                    [g["noeuds"] for g in grids],
+                    [30] + sorted([4 + i % 14 for i in range(62)], reverse=True) + [3],
+                )
+                self.assertEqual(len({tuple(g["p"]) for g in grids}), 64)
+                self.assertEqual(len({g["grid_epoch"] for g in grids}), 64)
                 self.assertEqual(grids[-1]["stock"], {"ae2:cell_component_1k": 99})
                 self.assertTrue(all(g["node_authorized"] and not g["cpus_partial"] for g in grids))
                 cpu = grids[0]["cpus"][0]
@@ -46,9 +50,9 @@ class GridScanTests(unittest.TestCase):
                 self.assertLessEqual(len(json.dumps(frame, separators=(",", ":")).encode()), 600000)
 
     def test_larger_network_in_last_chunk_displaces_small_grid_before_any_details_are_read(self):
-        result = run("identites-demande-v19-seize-grilles-tardive")
+        result = run("identites-demande-v19-soixantequatre-grilles-tardive")
         frame = result["trame"]
-        self.assertEqual(frame["grid_scan"], {"seen": 16, "limited": True})
+        self.assertEqual(frame["grid_scan"], {"seen": 64, "limited": True})
         grids = frame["reseaux"]
         self.assertEqual(result["lecturesPrivees"], 0)
         self.assertEqual(grids[0]["p"], [17, 64, 2])
@@ -61,9 +65,9 @@ class GridScanTests(unittest.TestCase):
         self.assertTrue(all("ae2:cell_component_1k" not in g["stock"] for g in grids))
 
     def test_masked_provider_on_saturated_scan_does_not_remove_accessible_cpu(self):
-        result = run("identites-demande-v19-seize-grilles-masque")
+        result = run("identites-demande-v19-soixantequatre-grilles-masque")
         frame = result["trame"]
-        self.assertEqual(frame["grid_scan"], {"seen": 16, "limited": True})
+        self.assertEqual(frame["grid_scan"], {"seen": 64, "limited": False})
         self.assertFalse(frame["cpu_survey_complete"])
         self.assertEqual(frame["masques"], 1)
         self.assertEqual(result["lecturesPrivees"], 0)
